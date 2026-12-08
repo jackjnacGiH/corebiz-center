@@ -179,7 +179,6 @@ let keywordCache: { pairs: RewritePair[]; expires: number } | null = null;
 
 let globalBotCache: { enabled: boolean; expires: number } | null = null;
 const channelBotCache = new Map<string, { enabled: boolean; expires: number }>();
-const convBotCache = new Map<string, { enabled: boolean; expires: number }>();
 let learningSettingsCache: { value: LearningSettings; expires: number } | null = null;
 
 type Lang = "th" | "en";
@@ -505,35 +504,35 @@ async function uploadImageToStorage(admin: SupabaseClient, conversationId: strin
 async function isGlobalBotEnabled(admin: SupabaseClient): Promise<boolean> {
   const now = Date.now();
   if (globalBotCache && globalBotCache.expires > now) return globalBotCache.enabled;
-  let enabled = true;
   try {
     const { data, error } = await admin.from("org_settings").select("bot_enabled").eq("id", true).maybeSingle();
     if (error) throw error;
-    if (data && (data as Record<string, unknown>).bot_enabled === false) enabled = false;
-  } catch (_e) { enabled = false; /* fail closed: emergency stop must be reliable */ }
-  globalBotCache = { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS };
-  return enabled;
+    const enabled = !(data && (data as Record<string, unknown>).bot_enabled === false);
+    globalBotCache = { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS };
+    return enabled;
+  } catch (_e) {
+    // Fail closed without caching transient errors so a short DB blip never causes a 30s outage.
+    return false;
+  }
 }
 
 async function isChannelBotEnabled(admin: SupabaseClient, channel: string): Promise<boolean> {
   const now = Date.now();
   const cached = channelBotCache.get(channel);
   if (cached && cached.expires > now) return cached.enabled;
-  let enabled = true;
   try {
     const { data, error } = await admin.from("ai_personas").select("bot_enabled").eq("channel", channel).maybeSingle();
     if (error) throw error;
-    if (data && (data as Record<string, unknown>).bot_enabled === false) enabled = false;
-  } catch (_e) { enabled = false; }
-  channelBotCache.set(channel, { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS });
-  return enabled;
+    const enabled = !(data && (data as Record<string, unknown>).bot_enabled === false);
+    channelBotCache.set(channel, { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS });
+    return enabled;
+  } catch (_e) {
+    return false;
+  }
 }
 
 async function isConversationBotEnabled(admin: SupabaseClient, convId: string): Promise<boolean> {
   const now = Date.now();
-  const cached = convBotCache.get(convId);
-  if (cached && cached.expires > now) return cached.enabled;
-  let enabled = true;
   try {
     const { data, error } = await admin.from("chat_conversations")
       .select("bot_enabled, bot_auto_resume_at")
@@ -549,14 +548,14 @@ async function isConversationBotEnabled(admin: SupabaseClient, convId: string): 
           bot_pause_reason: null,
           bot_auto_resume_at: null,
         }).eq("id", convId);
-        enabled = !resumeErr;
-      } else {
-        enabled = false;
+        return !resumeErr;
       }
+      return false;
     }
-  } catch (_e) { enabled = false; }
-  convBotCache.set(convId, { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS });
-  return enabled;
+    return true;
+  } catch (_e) {
+    return false;
+  }
 }
 
 async function getKeywordRewritePairs(admin: SupabaseClient): Promise<RewritePair[]> {

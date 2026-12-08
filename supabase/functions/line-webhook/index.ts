@@ -119,7 +119,6 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ACTIVE_CHANNEL_CACHE_MS = 15_000;
 const BOT_FLAG_CACHE_MS = 30_000;
-const BOT_CONVERSATION_CACHE_MAX = 1_000;
 const DB_REGION = Deno.env.get("LINE_RAG_DB_REGION")?.trim() || "ap-southeast-2";
 const DB_REGION_PERCENT = Math.max(0, Math.min(
   100,
@@ -133,7 +132,6 @@ type SafeTimings = Record<string, number>;
 let activeChannelCache: CacheEntry<LineChannel> | null = null;
 let globalBotFlagCache: CacheEntry<boolean> | null = null;
 let channelBotFlagCache: CacheEntry<boolean> | null = null;
-const conversationBotFlagCache = new Map<string, CacheEntry<boolean>>();
 
 interface LineChannel {
   id: string;
@@ -858,9 +856,6 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
       ? globalBotFlagCache.value : undefined;
     const cachedChannel = !forceFresh && channelBotFlagCache && channelBotFlagCache.expiresAt > now
       ? channelBotFlagCache.value : undefined;
-    const convEntry = conversationBotFlagCache.get(conversationId);
-    const cachedConversation = !forceFresh && convEntry && convEntry.expiresAt > now ? convEntry.value : undefined;
-    if (convEntry && convEntry.expiresAt <= now) conversationBotFlagCache.delete(conversationId);
 
     const globalPromise: Promise<boolean | null> = cachedGlobal !== undefined
       ? Promise.resolve(cachedGlobal)
@@ -886,38 +881,33 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
         channelBotFlagCache = { value, expiresAt: Date.now() + BOT_FLAG_CACHE_MS };
         return value;
       })();
-    const conversationPromise: Promise<boolean | null> = cachedConversation !== undefined
-      ? Promise.resolve(cachedConversation)
-      : (async () => {
-        const result = await admin.from("chat_conversations")
-          .select("bot_enabled, bot_auto_resume_at")
-          .eq("id", conversationId)
-          .maybeSingle();
-        if (result.error || !result.data) {
-          console.warn("conversation bot flag query failed; pausing bot", { code: result.error?.code ?? "not_found" });
-          return null;
+    // Always read per-room bot state fresh so staff takeover pauses immediately
+    // and short auto-resume windows (e.g. 5m) take effect without stale cache lag.
+    const conversationPromise: Promise<boolean | null> = (async () => {
+      const result = await admin.from("chat_conversations")
+        .select("bot_enabled, bot_auto_resume_at")
+        .eq("id", conversationId)
+        .maybeSingle();
+      if (result.error || !result.data) {
+        console.warn("conversation bot flag query failed; pausing bot", { code: result.error?.code ?? "not_found" });
+        return null;
+      }
+      const row = result.data as { bot_enabled?: boolean | null; bot_auto_resume_at?: string | null };
+      let value = row.bot_enabled !== false;
+      if (!value && row.bot_auto_resume_at) {
+        const resumeAt = Date.parse(row.bot_auto_resume_at);
+        if (Number.isFinite(resumeAt) && resumeAt <= Date.now()) {
+          const { error: resumeErr } = await admin.from("chat_conversations").update({
+            bot_enabled: true,
+            bot_paused_at: null,
+            bot_pause_reason: null,
+            bot_auto_resume_at: null,
+          }).eq("id", conversationId);
+          if (!resumeErr) value = true;
         }
-        const row = result.data as { bot_enabled?: boolean | null; bot_auto_resume_at?: string | null };
-        let value = row.bot_enabled !== false;
-        if (!value && row.bot_auto_resume_at) {
-          const resumeAt = Date.parse(row.bot_auto_resume_at);
-          if (Number.isFinite(resumeAt) && resumeAt <= Date.now()) {
-            const { error: resumeErr } = await admin.from("chat_conversations").update({
-              bot_enabled: true,
-              bot_paused_at: null,
-              bot_pause_reason: null,
-              bot_auto_resume_at: null,
-            }).eq("id", conversationId);
-            if (!resumeErr) value = true;
-          }
-        }
-        if (conversationBotFlagCache.size >= BOT_CONVERSATION_CACHE_MAX) {
-          const oldestKey = conversationBotFlagCache.keys().next().value;
-          if (oldestKey) conversationBotFlagCache.delete(oldestKey);
-        }
-        conversationBotFlagCache.set(conversationId, { value, expiresAt: Date.now() + BOT_FLAG_CACHE_MS });
-        return value;
-      })();
+      }
+      return value;
+    })();
 
     const [globalOn, channelOn, conversationOn] = await Promise.all([
       globalPromise, channelPromise, conversationPromise,
