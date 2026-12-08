@@ -26,6 +26,7 @@ function numMatchesSet(raw, allowedSet) {
 /**
  * Audit generated answer against the request-scoped GroundedFactLedger.
  * Catches fabricated SKUs, prices, stock counts, MOQs, or QT/SO/DN doc codes.
+ * @param {{ answer?: string, query?: string, ledger?: any, lang?: string, enabled?: boolean }} [opts]
  */
 export function verifyAnswerAgainstLedger({
   answer,

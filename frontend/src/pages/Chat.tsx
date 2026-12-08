@@ -995,9 +995,8 @@ export default function Chat() {
         let cancelled = false;
         setFeedbackByMsg({});
         setQueuedMsgIds({});
-        void chatFeedbackApi
-            .listForConversation(selectedId)
-            .then((rows) => {
+        void chatFeedbackApi?.listForConversation?.(selectedId)
+            ?.then((rows) => {
                 if (cancelled) return;
                 const map: Record<string, ChatMessageFeedback> = {};
                 for (const r of rows) {
@@ -1005,7 +1004,7 @@ export default function Chat() {
                 }
                 setFeedbackByMsg(map);
             })
-            .catch(() => {
+            ?.catch(() => {
                 /* best-effort — ignore if feedback table not yet migrated */
             });
         return () => { cancelled = true; };
@@ -1513,14 +1512,13 @@ export default function Chat() {
                 if (lastBotMsg) {
                     const deltaMs = Date.parse(sent.created_at) - Date.parse(lastBotMsg.created_at);
                     if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= STAFF_OVERRIDE_WINDOW_MS) {
-                        void chatFeedbackApi
-                            .recordStaffOverride({
+                        void chatFeedbackApi?.recordStaffOverride?.({
                                 conversationId,
                                 botMessageId: lastBotMsg.id,
                                 botMessageText: lastBotMsg.content,
                                 staffReplyText: text,
                             })
-                            .catch(() => { /* best-effort background learning */ });
+                            ?.catch(() => { /* best-effort background learning */ });
                     }
                 }
             }

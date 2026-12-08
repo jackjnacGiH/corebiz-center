@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { requireStaff, embeddingInputError, knowledgeInputError } from '../supabase/functions/_shared/staff-auth.mjs';
+import { requireStaff, embeddingInputError, knowledgeInputError, buildCorsHeaders } from '../supabase/functions/_shared/staff-auth.mjs';
 import { uploadPrivateChatAttachment } from '../supabase/functions/_shared/chat-attachment-storage.mjs';
 import { attachmentPaths, rewriteAttachmentMessage, migrateManifest, rollbackManifest } from '../scripts/migrate-chat-private-attachments.mjs';
 
@@ -59,7 +59,7 @@ test('actual deployed-derived write/push handlers reject forbidden identities be
         exports:{},Request,Response,Headers,console,crypto,
         Deno:{env:{get:name=>({SUPABASE_URL:'https://audit.test',SUPABASE_SERVICE_ROLE_KEY:'internal-key',SUPABASE_ANON_KEY:'public-key',OPENAI_API_KEY:'test-only'}[name])},serve:fn=>{handler=fn;}},
         fetch:async()=>{fetches++;throw new Error('No external calls allowed');},
-        require:name=>name.includes('supabase-js')?{createClient:()=>db}:name.endsWith('staff-auth.mjs')?{requireStaff,embeddingInputError,knowledgeInputError}:{},
+        require:name=>name.includes('supabase-js')?{createClient:()=>db}:name.endsWith('staff-auth.mjs')?{requireStaff,embeddingInputError,knowledgeInputError,buildCorsHeaders}:{},
       });
       const response=await handler(new Request('https://audit.test',{method:'POST',headers:{Authorization:'Bearer user'},body:'{}'}));
       assert.equal(response.status,403,`${slug} ${role}`);

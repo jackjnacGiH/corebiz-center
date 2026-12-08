@@ -94,6 +94,8 @@ async function embedSingleOpenAI({ apiKey, text, timeoutMs = QUERY_TIMEOUT_MS, f
 /**
  * Embed a single query using Gemini gemini-embedding-001 (1536d) with OpenAI fallback.
  * With allowNull=true (default), never throws on 429/timeout/error so callers fall back to FTS/trigram.
+ * @param {{ geminiKey?: string | null, openaiKey?: string | null, text: string, taskType?: string, allowNull?: boolean, timeoutMs?: number, fetchImpl?: typeof fetch }} opts
+ * @returns {Promise<{ vector: number[] | null, provider: string | null, model: string | null, errorCode: string | null, elapsedMs: number }>}
  */
 export async function embedQueryWithFallback({
   geminiKey = null,
@@ -233,6 +235,8 @@ async function embedBatchOpenAI({ apiKey, texts, timeoutMs = BATCH_TIMEOUT_MS, f
 
 /**
  * Embed a batch of KB document chunks (1536d) using Gemini primary with OpenAI fallback.
+ * @param {{ geminiKey?: string | null, openaiKey?: string | null, texts: string[], taskType?: string, timeoutMs?: number, fetchImpl?: typeof fetch }} opts
+ * @returns {Promise<{ vectors: number[][], provider: string | null, model: string | null, elapsedMs: number }>}
  */
 export async function embedDocumentsBatch({
   geminiKey = null,

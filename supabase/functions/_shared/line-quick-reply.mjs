@@ -13,7 +13,7 @@ function buildButtonLabel(num, optionText) {
   const prefix = `${num}. `;
   if (optionText === "ไม่มีสินค้าที่ต้องการในตัวเลือก") return truncateLabel(prefix, "ไม่มีในตัวเลือก");
   if (optionText === "None of these products match") return truncateLabel(prefix, "None of these");
-  if (optionText === "ต้องการใบเสนอราคา") return truncateLabel(prefix, "ขอใบเสนอราคา");
+  if (optionText === "ต้องการใบเสนอราคา") return truncateLabel(prefix, "ต้องการใบเสนอราคา");
   if (optionText === "ไม่ต้องการ") return truncateLabel(prefix, "ไม่ต้องการ");
   if (optionText === "Request a quotation") return truncateLabel(prefix, "Request quote");
   if (optionText === "No quotation") return truncateLabel(prefix, "No quote");
@@ -30,6 +30,8 @@ function buildButtonLabel(num, optionText) {
  * Prefers structured `quick_replies` from rag-chat when provided.
  * Fallback parser strictly accepts clean `1.`, `2.`, `3.` lines <= 120 chars (no bullet emojis, no instruction steps)
  * and uses the clean exact product name for `action.text`.
+ * @param {string} text
+ * @param {Array<{ label?: string, text: string }> | null} [structuredQuickReplies=null]
  */
 export function extractQuickReplies(text, structuredQuickReplies = null) {
   if (Array.isArray(structuredQuickReplies) && structuredQuickReplies.length > 0) {
@@ -97,6 +99,8 @@ export function extractQuickReplies(text, structuredQuickReplies = null) {
  * Convert markdown text + image tags into up to 5 LINE messages.
  * Caps image messages to at most 4 so the final text bubble holding Quick Replies
  * is NEVER dropped by LINE's 5-message limit.
+ * @param {string} text
+ * @param {Array<{ label?: string, text: string }> | null} [structuredQuickReplies=null]
  */
 export function textToLineMessages(text, structuredQuickReplies = null) {
   const IMG_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;

@@ -63,6 +63,7 @@ export function hasLeadingGreeting(answer) {
 /**
  * Detect excessive repetition against recent bot replies on the same intent,
  * or warm escalation when unresolved_streak >= 2.
+ * @param {{ draft?: string, recentBotReplies?: string[], sameIntent?: boolean, unresolvedStreak?: number, threshold?: number, lang?: string }} [opts]
  */
 export function detectRepetition({
   draft,

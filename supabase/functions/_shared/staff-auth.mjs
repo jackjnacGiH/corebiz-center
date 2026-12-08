@@ -59,6 +59,10 @@ async function sha256Hex(value) {
 /**
  * Verify a Supabase service_role or sb_secret_* token against either the runtime
  * SUPABASE_SERVICE_ROLE_KEY (0ms fast path) or GoTrue /auth/v1/admin/users (cached 60s).
+ * @param {string} supabaseUrl
+ * @param {string} token
+ * @param {string | null} [serviceKey=null]
+ * @param {typeof fetch} [fetchImpl=fetch]
  */
 export async function verifyServiceRoleToken(supabaseUrl, token, serviceKey = null, fetchImpl = fetch) {
   if (!token || typeof token !== "string") return false;

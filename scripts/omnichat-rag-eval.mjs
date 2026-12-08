@@ -34,13 +34,11 @@ async function loadEnvFallback() {
 await loadEnvFallback();
 
 const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-const authKey = serviceRoleKey || anonKey;
-const usingServiceRole = Boolean(serviceRoleKey);
+const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const usingServiceRole = Boolean(serviceRole);
 
-if (!url || !authKey) {
-  console.error('Missing SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY) in environment or .env.local.');
+if (!url || !serviceRole) {
+  console.error('Missing SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in environment or .env.local.');
   process.exit(2);
 }
 
@@ -88,6 +86,9 @@ function evaluateExpectations(expectObj, resStatus, body) {
   const expectedStatus = e.status ?? 200;
   if (resStatus !== expectedStatus) {
     failures.push(`status ${resStatus} != ${expectedStatus}`);
+  }
+  if (usingServiceRole && body?.read_only !== true && expectedStatus < 400) {
+    failures.push('server did not confirm read_only mode');
   }
   if (e.blocked !== undefined) {
     const okBlocked = e.blocked === true ? body?.blocked === 'cost_query' : body?.blocked === e.blocked;
@@ -192,8 +193,7 @@ async function callRagChat({ query, history, channel }) {
   const res = await fetch(`${url}/functions/v1/rag-chat`, {
     method: 'POST',
     headers: {
-      apikey: authKey,
-      Authorization: `Bearer ${authKey}`,
+      apikey: serviceRole, Authorization: `Bearer ${serviceRole}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),

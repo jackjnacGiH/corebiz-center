@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { renderApprovedMaster } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { extractQuickReplies as sharedExtractQuickReplies, textToLineMessages as sharedTextToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
 import { conversationId, database, snapshot, sourceFixture } from "./helpers/critical-company-fixtures.mjs";
 import { ragRuntime } from "./helpers/rag-critical-runtime.mjs";
 
@@ -139,11 +140,12 @@ function extractFunction(source, name) {
 
 test("LINE sends the reserved staff option through the outbound filter as Quick Reply 6", async () => {
   const source = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
-  const functions = ["sanitizeReply", "extractQuickReplies", "textToLineMessages"]
-    .map(name => extractFunction(source, name)).join("\n") + `\nasync ${extractFunction(source, "replyToLine")}`;
+  const functions = extractFunction(source, "sanitizeReply") + `\nasync ${extractFunction(source, "replyToLine")}`;
   let payload;
-  const { sanitizeReply, replyToLine } = new Function("stripBlockedEmergencyNotice", "fetch", functions + "\nreturn {sanitizeReply,replyToLine};")(
+  const { sanitizeReply, replyToLine } = new Function("stripBlockedEmergencyNotice", "textToLineMessages", "LINE_API_TIMEOUT_MS", "fetchWithTimeout", functions + "\nreturn {sanitizeReply,replyToLine};")(
     text => text,
+    sharedTextToLineMessages,
+    6000,
     async (url, request) => {
       assert.equal(url, "https://api.line.me/v2/bot/message/reply");
       payload = JSON.parse(request.body);
@@ -167,10 +169,11 @@ test("LINE sends the reserved staff option through the outbound filter as Quick 
 test("real LINE and Messenger transformations preserve critical replies and never add accounting claims", () => {
   const line = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
   const facebook = readFileSync(new URL("../supabase/functions/facebook-webhook/index.ts", import.meta.url), "utf8");
-  const functions = ["sanitizeReply", "composeQuoteReply", "textToLineMessages"].map(name => extractFunction(line, name)).join("\n");
-  const { sanitizeReply, composeQuoteReply, textToLineMessages } = new Function("stripBlockedEmergencyNotice", "stripQuoteLink", "extractQuickReplies", functions + "\nreturn {sanitizeReply,composeQuoteReply,textToLineMessages};")(
-    value => value, () => { throw Error("Critical reply must bypass quote transform"); }, () => undefined,
+  const functions = ["sanitizeReply", "composeQuoteReply"].map(name => extractFunction(line, name)).join("\n");
+  const { sanitizeReply, composeQuoteReply } = new Function("stripBlockedEmergencyNotice", "stripQuoteLink", functions + "\nreturn {sanitizeReply,composeQuoteReply};")(
+    value => value, () => { throw Error("Critical reply must bypass quote transform"); },
   );
+  const textToLineMessages = (value) => sharedTextToLineMessages(value);
   const textParts = new Function(extractFunction(facebook, "textParts") + "\nreturn textParts;")();
   for (const answer of [renderApprovedMaster(snapshot().records[0], "payment", "th"), "ขอบพระคุณค่ะ 🙏 เอยส่งเรื่องให้ฝ่ายบัญชีตรวจสอบเรียบร้อยแล้วนะคะ 😊", "หลักฐานการชำระเงินยังไม่ได้ยืนยัน กำลังรอเจ้าหน้าที่รับเรื่องค่ะ", "ยังบันทึกคำขอตรวจสอบไม่สำเร็จ เรื่องยังไม่ได้ถูกส่งค่ะ"]) {
     const clean = sanitizeReply(answer, true);
@@ -180,6 +183,6 @@ test("real LINE and Messenger transformations preserve critical replies and neve
     assert.equal(textParts(answer).join(""), answer);
   }
   assert.equal(sanitizeReply("ส่งสลิปให้แล้วค่ะ", false), "ส่งสลิปให้แล้วค่ะ");
-  assert.match(line, /if \(data\.verbatim === true\) return \{ answer, quoteCode: null, verbatim: true, activeItem: null \}/);
+  assert.match(line, /if \(data\.verbatim === true\)\s*\{?\s*return \{ answer, quoteCode: null,(?:\s*quickReplies,)?\s*verbatim: true, activeItem: null \}/);
   assert.match(facebook, /if \(result\.verbatim === true\) return null/);
 });

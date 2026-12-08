@@ -2846,7 +2846,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       const skuToolCalls = [{ name: "find_products", args: { query: sku }, result_meta: { disposition: unavailable ? "unavailable" : "not_found", selected_skus: [] } }];
       finishContextReply(lang === "th"
         ? unavailable ? `ขณะนี้ยังตรวจข้อมูล SKU ${sku} จากระบบไม่ได้ค่ะ กรุณาลองอีกครั้งนะคะ`
-          : `เอยกำลังให้คุณเชอร์รี่ช่วยตรวจสอบและจัดหา/สั่งผลิตสินค้า SKU ${sku} ให้นะคะ หากมีรายละเอียดเพิ่มเติมแจ้งได้เลยค่ะ`
+          : `เอยกำลังให้คุณเชอร์รี่ช่วยตรวจสอบรหัสสินค้า ${sku} และจัดหา/สั่งผลิตให้นะคะ หากมีรายละเอียดเพิ่มเติมแจ้งได้เลยค่ะ`
         : unavailable ? `I cannot verify SKU ${sku} right now. Please try again.`
           : `Let me ask Khun Cherry to check sourcing/made-to-order options for SKU ${sku} and get back to you shortly.`,
       unavailable ? "catalog:exact_sku_unavailable" : "catalog:exact_sku_not_found", skuToolCalls);
@@ -2886,7 +2886,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         : receipt.state === "received" ? "A staff member accepted the request. Verification is still pending."
         : receipt.state === "read_only" ? "Read-only test: no staff request was sent."
         : "There is no verified receipt for the staff request yet. Please try again here.";
-    const reviewToolCalls = kind === "human_request"
+    const reviewToolCalls = !declinedOptions && kind === "human_request"
       ? [{
           name: "capture_lead",
           args: { interest: kind, note: query },
@@ -3549,9 +3549,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           const request = normalizeExactPriceRequest(effectiveArgs.sku, effectiveArgs.qty);
           if (request.ok) {
             const requestKey = `${request.sku}\u0000${request.quantity}`;
-            const okPrice = isSuccessfulExactPriceResult(result);
-            exactPriceOutcomes.set(requestKey, okPrice ? result : null);
-            if (okPrice) recordExactPrice(ledger, result);
+            exactPriceOutcomes.set(requestKey, isSuccessfulExactPriceResult(result) ? result : null);
+            if (isSuccessfulExactPriceResult(result)) recordExactPrice(ledger, result);
           }
         } else if (call.name === "request_quote") {
           if (isTrustedQuoteResult(result)) {

@@ -19,7 +19,8 @@ function readEnvFlag(name, fallback = true) {
 /**
  * Select optimal Gemini model tier + thinking budget for the turn.
  * Simple turns -> gemini-2.5-flash-lite (thinkingBudget: 0)
- * Complex turns -> gemini-3.5-flash-lite (thinkingBudget: 256) with fallback to gemini-2.5-flash-lite (thinkingBudget: 0)
+ * Complex turns -> gemini-3.5-flash-lite (thinkingLevel: low) with fallback to gemini-2.5-flash-lite (thinkingBudget: 0)
+ * @param {{ query?: string, images?: unknown[], history?: unknown[], hasProductHint?: boolean, needsQuote?: boolean, isRepair?: boolean, smartRoutingEnabled?: boolean }} [opts]
  */
 export function selectGeminiRoute({
   query = "",
@@ -88,6 +89,7 @@ export function selectGeminiRoute({
  * Order prompt blocks for Gemini Implicit Context Caching:
  * - Static immutable prefix (SAFETY_RULES + PERSONA + TOOLING_GUIDE) first.
  * - Dynamic turn context (structured_state, learning_guidance, knowledgeContext, activeItem) appended at the end / user context block.
+ * @param {{ staticSystemPrompt: string, dynamicBlocks?: string[], appendDynamicToSystem?: boolean }} opts
  */
 export function buildCacheFriendlyPrompt({
   staticSystemPrompt,
@@ -223,6 +225,9 @@ export async function streamGeminiOnce({
   }
 }
 
+/**
+ * @param {{ apiKey: string, route?: any, systemPrompt: string, contents: any[], tools?: unknown[], onText?: (chunk: string) => void, forceZeroThinking?: boolean, fetchImpl?: typeof fetch, delayFn?: (ms: number) => Promise<void> }} opts
+ */
 export async function streamGeminiWithRoute({
   apiKey,
   route,

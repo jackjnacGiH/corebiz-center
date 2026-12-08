@@ -111,6 +111,9 @@ function collectStateFacets(structuredState, current) {
  * Uses persisted structured_state (confirmed_facts/products/active_intent) and walks
  * recent conversation turns across multi-turn clarifications to avoid a 3-turn loop,
  * while failing closed when no clarification or active product context exists.
+ * @param {string} query
+ * @param {any[]} history
+ * @param {Record<string, any> | null} [structuredState=null]
  */
 export function mergeFacetOnlyProductQuery(query, history, structuredState = null) {
   const current = String(query ?? "").trim();
