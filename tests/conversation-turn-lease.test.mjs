@@ -81,10 +81,23 @@ test("a busy conversation times out safely without running another event", async
   assert.equal(executed, false);
 });
 
-test("LINE holds its lease across actual inbound storage, history, RAG and delivery", () => {
+test("LINE persists inbound text immediately for burst coalescing while holding lease through RAG and delivery", () => {
   const source = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
   const handler = source.slice(source.indexOf("async function handleEvent("));
-  assert.ok(handler.indexOf("withConversationTurn(admin, conversationId") < handler.indexOf('saveMessage(admin, conversationId, "customer"'));
+  assert.ok(handler.indexOf("saveCustomerTextMessage(") < handler.indexOf("withConversationTurn(admin, conversationId"));
+  assert.ok(handler.indexOf("withConversationTurn(admin, conversationId") < handler.indexOf("callRagChat("));
   assert.match(source, /conversation_turn_token: turnToken/);
   assert.equal((handler.match(/currentConversationTurn\(admin, conversationId, lease.token\)/g) ?? []).length, 2);
+});
+
+test("acquireConversationTurn uses stepped backoff instead of hammering DB every 200ms", async () => {
+  const db = conversationDatabase();
+  let now = Date.now();
+  await acquireConversationTurn(db, "test-chat", { now: () => now });
+  const delays = [];
+  await assert.rejects(withConversationTurn(db, "test-chat", async () => {}, {
+    now: () => now,
+    wait: async ms => { delays.push(ms); now += ms; },
+  }), /busy_retryable/);
+  assert.deepEqual(delays.slice(0, 5), [250, 500, 750, 1000, 1000]);
 });

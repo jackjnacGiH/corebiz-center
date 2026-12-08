@@ -133,6 +133,7 @@ import {
 import { buildCorsHeaders, timingSafeEqualStr, verifyServiceRoleToken } from "../_shared/staff-auth.mjs";
 import { embedQueryWithFallback } from "../_shared/embeddings.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../_shared/gemini-router.mjs";
+import { isPureGreetingText } from "../_shared/line-burst.mjs";
 import { detectRepetition, hasLeadingGreeting, stripDuplicateGreeting } from "../_shared/anti-repetition.mjs";
 import {
   buildQuickRepliesFromOptions,
@@ -251,6 +252,7 @@ type RequestTelemetry = {
   routingVariant: RoutingVariant;
   contentKind: "text" | "image";
   turnToken?: string | null;
+  botFlagsVerified?: boolean;
 };
 
 /** Keep non-critical analytics and learning writes off the customer response
@@ -2524,6 +2526,7 @@ Deno.serve(async (req: Request) => {
     });
   }
   const readOnly = readOnlyState.enabled;
+  telemetry.botFlagsVerified = internalServiceCall && body.bot_flags_verified === true && !readOnly;
   let conversationId: string | null = internalConversationId;
   const persistMessages = !internalConversationId && !readOnly;
   if (!readOnly && !conversationId && sessionId) conversationId = await upsertLivechatConversation(admin, sessionId, displayName);
@@ -2636,12 +2639,14 @@ async function handleQuery(
 
 async function handleQueryCore(admin: SupabaseClient, query: string, images: ImagePart[], history: Array<{ role: string; content: string }>, match_count: number, matchThreshold: number, lang: Lang, channel: string, conversationId: string | null, trustedConversationId: string | null, persistMessages: boolean, readOnly: boolean, telemetry: RequestTelemetry, send: (event: Record<string, unknown>) => void, trustedCaller = false) {
   const botFlagsStartedAt = Date.now();
-  const [globalOn, channelOn, convOn] = await Promise.all([
-    isGlobalBotEnabled(admin),
-    isChannelBotEnabled(admin, channel),
-    conversationId ? isConversationBotEnabled(admin, conversationId) : Promise.resolve(true),
-  ]);
-  const botFlagsMs = Date.now() - botFlagsStartedAt;
+  const [globalOn, channelOn, convOn] = telemetry.botFlagsVerified
+    ? [true, true, true]
+    : await Promise.all([
+      isGlobalBotEnabled(admin),
+      isChannelBotEnabled(admin, channel),
+      conversationId ? isConversationBotEnabled(admin, conversationId) : Promise.resolve(true),
+    ]);
+  const botFlagsMs = telemetry.botFlagsVerified ? 0 : Date.now() - botFlagsStartedAt;
   const scheduleSimpleRun = (
     model: string,
     outcome: string,
@@ -2775,6 +2780,23 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
     send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:doc_status_lead", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
     scheduleSimpleRun("guardrail:doc_status_lead", "doc_status_lead", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
+
+  // Deterministic fast-path for pure greetings (e.g. "สวัสดีครับ") with no
+  // product/price/quote intent so welcome messages reply immediately without
+  // heavy setup queries or an LLM round-trip.
+  if (query && images.length === 0 && isPureGreetingText(query)) {
+    const answer = lang === "th"
+      ? "สวัสดีค่ะ ยินดีต้อนรับสู่ J NAC Thailand นะคะ 😊 เอยพร้อมช่วยเช็กสินค้า ราคา สต็อก หรือทำใบเสนอราคาให้ได้เลยค่ะ สนใจสินค้าตัวไหนแจ้งเอยได้เลยนะคะ"
+      : "Hello! Welcome to J NAC Thailand 😊 I'm Oey — happy to help with product options, pricing, stock, or quotations. What product are you looking for today?";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:greeting_fastpath", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:greeting_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:greeting_fastpath", "ok", firstTokenMs);
     return;
   }
 

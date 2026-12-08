@@ -65,7 +65,7 @@ test("image slips and missing classifications stop operational tools before disp
 test("product images and ordinary messages keep their existing answer flow", async () => {
   for (const image of [false, true]) {
     const runtime = await ragRuntime(database(), [{ text: (image ? "[[IMAGE:product]] " : "") + "Synthetic product explanation" }]);
-    const { data } = await runtime.request({ query: image ? "" : "hello", ...(image ? { images: [{ mimeType: "image/png", data: "dGVzdA==" }] } : {}), conversation_id: conversationId, stream: false });
+    const { data } = await runtime.request({ query: image ? "" : "thank you", ...(image ? { images: [{ mimeType: "image/png", data: "dGVzdA==" }] } : {}), conversation_id: conversationId, stream: false });
     assert.equal(data.answer, "Synthetic product explanation");
     assert.equal(data.verbatim, false);
   }
@@ -89,7 +89,7 @@ test("tool-only image classification preserves product lookup without another cl
 
 test("unexpected generated critical values never reach streamed or persisted text", async () => {
   const runtime = await ragRuntime(database(), [{ text: "Bank account: INVENTED", tools: [{ name: "capture_lead", args: {} }] }]);
-  const { data } = await runtime.request({ query: "hello", session_id: "synthetic-session", stream: true });
+  const { data } = await runtime.request({ query: "thank you", session_id: "synthetic-session", stream: true });
   assert.doesNotMatch(data.answer, /INVENTED/);
   assert.match(data.answer, /staff queue/);
   assert.deepEqual(runtime.trace.dispatched, []);
@@ -99,7 +99,7 @@ test("unexpected generated critical values never reach streamed or persisted tex
 test("unverified critical tool notes cannot create a generic lead or leak through public tool events", async () => {
   const db = database();
   const runtime = await ragRuntime(db, [{ text: "", tools: [{ name: "capture_lead", args: { note: "Bank account: INVENTED" } }] }]);
-  const { data, events } = await runtime.request({ query: "hello", conversation_id: conversationId, stream: true });
+  const { data, events } = await runtime.request({ query: "thank you", conversation_id: conversationId, stream: true });
   assert.match(data.answer, /staff queue/);
   assert.doesNotMatch(JSON.stringify(events), /INVENTED/);
   assert.deepEqual(runtime.trace.dispatched, []);
@@ -113,7 +113,7 @@ test("read-only critical requests suppress real work and raw errors are not expo
   assert.equal(db.calls.length, 0);
   for (const stream of [false, true]) {
     const broken = await ragRuntime(database(), [{ error: "PRIVATE PROVIDER BODY Bank account: INVENTED" }]);
-    const response = await broken.request({ query: "hello", stream });
+    const response = await broken.request({ query: "thank you", stream });
     assert.doesNotMatch(JSON.stringify(response), /PRIVATE|INVENTED/);
   }
 });
@@ -123,7 +123,7 @@ test("the last gate catches sensitive values introduced by a downstream response
   const runtime = await ragRuntime(db, [{ text: "Ordinary answer" }], {
     withQuoteQuickReplies: () => "Account number: TRANSFORMED-INVENTION",
   });
-  const { data } = await runtime.request({ query: "hello", session_id: "synthetic-session", stream: true });
+  const { data } = await runtime.request({ query: "thank you", session_id: "synthetic-session", stream: true });
   assert.doesNotMatch(data.answer, /TRANSFORMED-INVENTION/);
   assert.match(data.answer, /staff queue/);
   assert.equal(data.verbatim, true);
