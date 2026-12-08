@@ -86,16 +86,27 @@ import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supa
 import { runDurableChatDelivery } from "../_shared/chat-delivery.mjs";
 import { uploadPrivateChatAttachment } from "../_shared/chat-attachment-storage.mjs";
 import { currentConversationTurn, withConversationTurn } from "../_shared/conversation-turn-lease.mjs";
+import { buildCorsHeaders, timingSafeEqualStr } from "../_shared/staff-auth.mjs";
+import { resolveQuoteCode, textToLineMessages } from "../_shared/line-quick-reply.mjs";
 
 const TOKEN_OPTIMIZATION_ENABLED = Deno.env.get("CHAT_TOKEN_OPTIMIZATION_ENABLED") !== "false";
 const CHAT_HISTORY_FETCH_LIMIT = 65; // Current inbound row + at most 64 preceding rows.
 const CHAT_HISTORY_ITEM_LIMIT = TOKEN_OPTIMIZATION_ENABLED ? 64 : 64;
+const LINE_API_TIMEOUT_MS = 6_000;
+const RAG_CHAT_TIMEOUT_MS = 18_000;
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-line-signature",
-};
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, "TimeoutError")),
+    timeoutMs,
+  );
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const LOADING_SECONDS = 20;
 const IMAGE_FOLLOWUP_WINDOW_MS = 12_000;
@@ -159,7 +170,7 @@ async function verifySignature(body: string, signature: string, secret: string):
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(body));
   const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)));
-  return b64 === signature;
+  return timingSafeEqualStr(b64, signature);
 }
 
 async function getActiveChannel(admin: SupabaseClient): Promise<LineChannel | null> {
@@ -276,7 +287,11 @@ async function saveMessage(admin: SupabaseClient, conversationId: string, sender
 
 async function getLineUserProfile(accessToken: string, userId: string): Promise<{ displayName?: string; pictureUrl?: string } | null> {
   try {
-    const res = await fetch(`https://api.line.me/v2/bot/profile/${userId}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const res = await fetchWithTimeout(
+      `https://api.line.me/v2/bot/profile/${userId}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      LINE_API_TIMEOUT_MS,
+    );
     if (!res.ok) return null;
     return await res.json();
   } catch { return null; }
@@ -284,9 +299,11 @@ async function getLineUserProfile(accessToken: string, userId: string): Promise<
 
 async function downloadLineImage(accessToken: string, messageId: string): Promise<{ mimeType: string; data: string } | null> {
   try {
-    const res = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await fetchWithTimeout(
+      `https://api-data.line.me/v2/bot/message/${messageId}/content`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      LINE_API_TIMEOUT_MS,
+    );
     if (!res.ok) { console.warn("LINE content fetch failed:", res.status); return null; }
     const mimeType = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
     const buf = new Uint8Array(await res.arrayBuffer());
@@ -323,9 +340,11 @@ async function uploadImageToStorage(admin: SupabaseClient, conversationId: strin
 // downloadLineImage but keeps the real mime type and allows larger files.
 async function downloadLineFile(accessToken: string, messageId: string): Promise<{ mimeType: string; base64: string; size: number } | null> {
   try {
-    const res = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await fetchWithTimeout(
+      `https://api-data.line.me/v2/bot/message/${messageId}/content`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      LINE_API_TIMEOUT_MS,
+    );
     if (!res.ok) { console.warn("LINE file fetch failed:", res.status); return null; }
     const mimeType = (res.headers.get("content-type") || "application/octet-stream").split(";")[0].trim();
     const buf = new Uint8Array(await res.arrayBuffer());
@@ -361,14 +380,18 @@ async function uploadFileToStorage(admin: SupabaseClient, conversationId: string
 
 async function startLineLoading(accessToken: string, userId: string): Promise<void> {
   try {
-    const res = await fetch("https://api.line.me/v2/bot/chat/loading/start", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
+    const res = await fetchWithTimeout(
+      "https://api.line.me/v2/bot/chat/loading/start",
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ chatId: userId, loadingSeconds: LOADING_SECONDS }),
       },
-      body: JSON.stringify({ chatId: userId, loadingSeconds: LOADING_SECONDS }),
-    });
+      LINE_API_TIMEOUT_MS,
+    );
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       console.warn("LINE loading/start failed:", res.status, body.slice(0, 200));
@@ -484,6 +507,8 @@ async function updateLineTelemetry(admin: SupabaseClient, input: {
   console.warn("LINE telemetry row not visible before retry budget expired", { requestId: input.requestId });
 }
 
+type QuickReplyOption = { label: string; text: string; sku?: string };
+
 async function callRagChat(
   supabaseUrl: string,
   serviceKey: string,
@@ -494,26 +519,30 @@ async function callRagChat(
   routingVariant: RoutingVariant,
   images: Array<{ mimeType: string; data: string }> = [],
   turnToken: string | null = null,
-): Promise<{ answer: string; quoteCode: string | null; verbatim: boolean; activeItem: unknown }> {
+): Promise<{ answer: string; quoteCode: string | null; quickReplies: QuickReplyOption[] | null; verbatim: boolean; activeItem: unknown }> {
   const headers: Record<string, string> = {
     "Authorization": `Bearer ${serviceKey}`,
     "apikey": serviceKey,
     "Content-Type": "application/json",
   };
   if (routingVariant === "db_region") headers["x-region"] = DB_REGION;
-  const res = await fetch(`${supabaseUrl}/functions/v1/rag-chat`, {
-    method: "POST",
-    headers,
-    // conversation_id is accepted by rag-chat only when its service-role
-    // credential matches. This gives LINE safe continuity memory without
-    // letting a browser caller attach another customer's conversation.
-    body: JSON.stringify({
-      query, history, images, stream: false, channel: "line",
-      conversation_id: conversationId, request_id: requestId,
-      routing_variant: routingVariant,
-      conversation_turn_token: turnToken,
-    }),
-  });
+  const res = await fetchWithTimeout(
+    `${supabaseUrl}/functions/v1/rag-chat`,
+    {
+      method: "POST",
+      headers,
+      // conversation_id is accepted by rag-chat only when its service-role
+      // credential matches. This gives LINE safe continuity memory without
+      // letting a browser caller attach another customer's conversation.
+      body: JSON.stringify({
+        query, history, images, stream: false, channel: "line",
+        conversation_id: conversationId, request_id: requestId,
+        routing_variant: routingVariant,
+        conversation_turn_token: turnToken,
+      }),
+    },
+    RAG_CHAT_TIMEOUT_MS,
+  );
   let data: Record<string, unknown> = {};
   try { data = await res.json() as Record<string, unknown>; } catch { /* status handling below */ }
   if (!res.ok) {
@@ -527,140 +556,20 @@ async function callRagChat(
     throw new Error(`rag_chat_http_${res.status}`);
   }
   const answer = (data.answer as string) || "";
-  if (data.verbatim === true) return { answer, quoteCode: null, verbatim: true, activeItem: null };
-  // If the bot's request_quote tool created a draft quote, rag-chat exposes
-  // its code in tool_calls[].result_summary — pull it out so we can send the
-  // customer a public (no-login) link to view + download the PDF.
-  let quoteCode: string | null = null;
-  const calls = Array.isArray(data.tool_calls)
-    ? (data as { tool_calls: Array<Record<string, unknown>> }).tool_calls : [];
-  for (const c of calls) {
-    const summary = String(c?.result_summary ?? "");
-    if (!/"quote_created":true/.test(summary)) continue;
-    const m = /"quote_code":\s*"(QT-[^"]+)"/.exec(summary);
-    if (m) { quoteCode = m[1]; break; }
+  const quickReplies = Array.isArray(data.quick_replies) ? data.quick_replies as QuickReplyOption[] : null;
+  if (data.verbatim === true) {
+    return { answer, quoteCode: null, quickReplies, verbatim: true, activeItem: null };
   }
-  return { answer, quoteCode, verbatim: false, activeItem: data.active_item ?? null };
+  const quoteCode = resolveQuoteCode(data);
+  return { answer, quoteCode, quickReplies, verbatim: false, activeItem: data.active_item ?? null };
 }
 
-function extractQuickReplies(text: string) {
-  if (!text) return undefined;
-  const lines = text.split(/\r?\n/);
-  const items: Array<{
-    type: "action";
-    action: {
-      type: "message";
-      label: string;
-      text: string;
-    };
-  }> = [];
-
-  let nextIndex = 1;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    // Pattern 1: Numbered lists, e.g., "1. ล้อขัด...", "1) ล้อขัด...", "1 ล้อขัด..."
-    // We restrict the number digits to 1 or 2 (max 13 in practice)
-    const numMatch = trimmed.match(/^\s*(\d{1,2})[\.\)\s-]\s*(.+)$/);
-    const bulletMatch = trimmed.match(/^\s*(?:✨|•|·|-|\*|🔸|🔹|✅|👉)\s*(.+)$/);
-
-    let optionText = "";
-    let parsedNum = 0;
-
-    if (numMatch) {
-      parsedNum = parseInt(numMatch[1], 10);
-      if (parsedNum > 0 && parsedNum <= 13) {
-        optionText = numMatch[2].trim();
-      }
-    } else if (bulletMatch) {
-      optionText = bulletMatch[1].trim();
-    }
-
-    if (optionText) {
-      // Avoid matching lines that look like sentences or are too short/long
-      if (optionText.length >= 3 && optionText.length <= 300) {
-        const staffOption = parsedNum === 6 && items.length > 0 && items.length <= 5
-          && /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(optionText);
-        // Use the sequential nextIndex for the button label prefix to keep it clean (e.g. 1, 2, 3...)
-        const prefix = `${staffOption ? 6 : nextIndex}. `;
-        const maxLabelLen = 20 - prefix.length;
-        const model = /\b(?:[A-Z]{2,6}\d+[A-Z0-9-]*|MIRKA\s+GOLD|Eco)\b/iu.exec(optionText)?.[0] ?? "";
-        const grit = /#\s*\d{1,5}[A-Z]?\b/iu.exec(optionText)?.[0] ?? "";
-        const backing = /หลัง(?:อ่อน|แข็ง)/u.exec(optionText)?.[0] ?? "";
-        // Product names share a long Thai prefix; expose the differentiating
-        // model/grit in the 20-character LINE button label.
-        let labelName = [model, grit].filter(Boolean).join(" ") || backing || optionText;
-        if (staffOption) labelName = optionText === "ไม่มีสินค้าที่ต้องการในตัวเลือก" ? "ไม่มีในตัวเลือก" : "None of these";
-        if (labelName.length > maxLabelLen) {
-          labelName = labelName.slice(0, maxLabelLen - 1) + "…";
-        }
-        const label = `${prefix}${labelName}`;
-
-        if (!items.some(item => item.action.text === optionText)) {
-          items.push({
-            type: "action",
-            action: {
-              type: "message",
-              label: label,
-              text: optionText,
-            },
-          });
-          nextIndex++;
-        }
-        if (staffOption) break;
-      }
-    }
-  }
-
-  // LINE only allows between 1 and 13 quick reply items.
-  // A single scored candidate also requires an explicit customer selection.
-  if (items.length >= 2 || (items.length === 1 && /^\s*1[.)]\s+/m.test(text))) {
-    return { items: items.slice(0, 13) };
-  }
-  return undefined;
-}
-
-function textToLineMessages(text: string): LineMessage[] {
-  const IMG_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
-  const out: LineMessage[] = [];
-  let lastIndex = 0;
-  let m: RegExpExecArray | null;
-  IMG_RE.lastIndex = 0;
-
-  function pushTextChunk(raw: string) {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    for (let i = 0; i < trimmed.length; i += 4900) {
-      out.push({ type: "text", text: trimmed.slice(i, i + 4900) });
-    }
-  }
-
-  while ((m = IMG_RE.exec(text)) !== null) {
-    if (m.index > lastIndex) pushTextChunk(text.slice(lastIndex, m.index));
-    out.push({ type: "image", originalContentUrl: m[2], previewImageUrl: m[2] });
-    lastIndex = IMG_RE.lastIndex;
-  }
-  if (lastIndex < text.length) pushTextChunk(text.slice(lastIndex));
-
-  if (out.length === 0) out.push({ type: "text", text: "..." });
-
-  // Extract quick replies from the input text
-  const quickReplies = extractQuickReplies(text);
-  if (quickReplies) {
-    // Attach to the last text message in out
-    for (let i = out.length - 1; i >= 0; i--) {
-      if (out[i].type === "text") {
-        (out[i] as any).quickReply = quickReplies;
-        break;
-      }
-    }
-  }
-
-  return out.slice(0, 5);
-}
-
-async function replyToLine(accessToken: string, replyToken: string, texts: string | string[]): Promise<boolean> {
+async function replyToLine(
+  accessToken: string,
+  replyToken: string,
+  texts: string | string[],
+  structuredQuickReplies: QuickReplyOption[] | null = null,
+): Promise<boolean> {
   const arr = (Array.isArray(texts) ? texts : [texts])
     .map(stripBlockedEmergencyNotice)
     .filter((text) => text.length > 0);
@@ -668,12 +577,18 @@ async function replyToLine(accessToken: string, replyToken: string, texts: strin
     console.warn("LINE reply blocked by outbound safety filter");
     return false;
   }
-  const messages = arr.flatMap((t) => textToLineMessages(t)).slice(0, 5);
-  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
-    method: "POST",
-    headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ replyToken, messages }),
-  });
+  const messages = arr
+    .flatMap((t, idx) => textToLineMessages(t, idx === arr.length - 1 ? structuredQuickReplies : null))
+    .slice(0, 5);
+  const res = await fetchWithTimeout(
+    "https://api.line.me/v2/bot/message/reply",
+    {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ replyToken, messages }),
+    },
+    LINE_API_TIMEOUT_MS,
+  );
   if (!res.ok) {
     console.error("LINE reply failed:", res.status, await res.text().catch(() => ""));
     if (res.status >= 500) throw new Error("line_send_outcome_unknown");
@@ -833,12 +748,28 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
     const conversationPromise: Promise<boolean | null> = cachedConversation !== undefined
       ? Promise.resolve(cachedConversation)
       : (async () => {
-        const result = await admin.from("chat_conversations").select("bot_enabled").eq("id", conversationId).maybeSingle();
+        const result = await admin.from("chat_conversations")
+          .select("bot_enabled, bot_auto_resume_at")
+          .eq("id", conversationId)
+          .maybeSingle();
         if (result.error || !result.data) {
           console.warn("conversation bot flag query failed; pausing bot", { code: result.error?.code ?? "not_found" });
           return null;
         }
-        const value = (result.data as Record<string, unknown>).bot_enabled !== false;
+        const row = result.data as { bot_enabled?: boolean | null; bot_auto_resume_at?: string | null };
+        let value = row.bot_enabled !== false;
+        if (!value && row.bot_auto_resume_at) {
+          const resumeAt = Date.parse(row.bot_auto_resume_at);
+          if (Number.isFinite(resumeAt) && resumeAt <= Date.now()) {
+            const { error: resumeErr } = await admin.from("chat_conversations").update({
+              bot_enabled: true,
+              bot_paused_at: null,
+              bot_pause_reason: null,
+              bot_auto_resume_at: null,
+            }).eq("id", conversationId);
+            if (!resumeErr) value = true;
+          }
+        }
         if (conversationBotFlagCache.size >= BOT_CONVERSATION_CACHE_MAX) {
           const oldestKey = conversationBotFlagCache.keys().next().value;
           if (oldestKey) conversationBotFlagCache.delete(oldestKey);
@@ -861,8 +792,9 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: CORS_HEADERS });
+  const cors = buildCorsHeaders(req, "x-line-signature");
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -875,7 +807,7 @@ Deno.serve(async (req: Request) => {
   if (!channel) {
     console.warn("no active LINE channel configured");
     return new Response(JSON.stringify({ ok: false, error: "no_active_channel" }), {
-      status: 200, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 200, headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
@@ -883,14 +815,13 @@ Deno.serve(async (req: Request) => {
   if (!valid) {
     console.warn("invalid LINE signature");
     return new Response(JSON.stringify({ ok: false, error: "invalid_signature" }), {
-      status: 401, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 401, headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
   let payload: { events?: LineEvent[] } = {};
   try { payload = JSON.parse(rawBody); } catch { /* empty */ }
 
-  let retryRequired = false;
   for (const ev of payload.events ?? []) {
     if (ev.type !== "message" || !ev.message?.id) continue;
     try {
@@ -902,18 +833,23 @@ Deno.serve(async (req: Request) => {
           if (!row.conversation_id || !await shouldBotReply(admin, row.conversation_id, true)) {
             await delivery.update("ignored"); return;
           }
+          const replayQr = Array.isArray(row.reply_metadata?.quick_replies) ? row.reply_metadata.quick_replies : null;
           await delivery.send(row.reply_text, row.reply_metadata,
-            (text: string) => ev.replyToken ? replyToLine(channel.channel_access_token, ev.replyToken, text) : Promise.resolve(false));
+            (text: string) => ev.replyToken ? replyToLine(channel.channel_access_token, ev.replyToken, text, replayQr) : Promise.resolve(false));
         },
       });
     } catch (e) {
-      retryRequired = true;
-      console.error("LINE delivery remains retryable", { messageId: ev.message.id, code: (e as Error).message });
+      // Never return HTTP 503 on upstream 429/LLM errors so LINE does not trigger redelivery storms.
+      console.error("LINE delivery fallback after error", { messageId: ev.message.id, code: (e as Error).message });
+      if (ev.replyToken) {
+        const fallbackText = "ขณะนี้มีผู้ใช้งานค่อนข้างเยอะ เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานช่วยดูแลต่อให้นะคะ 🙏😊";
+        await replyToLine(channel.channel_access_token, ev.replyToken, fallbackText).catch(() => false);
+      }
     }
   }
 
   return new Response(JSON.stringify({ ok: true }), {
-    status: retryRequired ? 503 : 200, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+    status: 200, headers: { "Content-Type": "application/json", ...cors },
   });
 });
 
@@ -966,6 +902,7 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
 
     let aiReply: string;
     let quoteCode: string | null = null;
+    let quickReplies: QuickReplyOption[] | null = null;
     let ragCalled = false;
     let verbatimReply = false;
     let activeItem: unknown = null;
@@ -978,16 +915,22 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
       phaseTimings.before_rag_ms = Date.now() - processingStartedAt;
       const ragStartedAt = Date.now();
       await delivery.update("processing", { metadata: { work_started: true } });
-      const rag = await callRagChat(
-        supabaseUrl, serviceKey, "", priorHistory, conversationId,
-        requestId, routingVariant, [img], lease.token,
-      );
+      try {
+        const rag = await callRagChat(
+          supabaseUrl, serviceKey, "", priorHistory, conversationId,
+          requestId, routingVariant, [img], lease.token,
+        );
+        ragCalled = true;
+        verbatimReply = rag.verbatim;
+        activeItem = rag.activeItem;
+        aiReply = sanitizeReply(rag.answer, rag.verbatim);
+        quoteCode = rag.quoteCode;
+        quickReplies = rag.quickReplies;
+      } catch (ragErr) {
+        console.warn("LINE image callRagChat fallback:", (ragErr as Error).message);
+        aiReply = "เอยได้รับรูปภาพแล้วนะคะ ขณะนี้ระบบประมวลผลค่อนข้างหนาแน่น เดี๋ยวเอยส่งเรื่องให้คุณเชอร์รี่ช่วยตรวจสอบและติดต่อกลับโดยเร็วค่ะ 😊";
+      }
       phaseTimings.rag_ms = Date.now() - ragStartedAt;
-      ragCalled = true;
-      verbatimReply = rag.verbatim;
-      activeItem = rag.activeItem;
-      aiReply = sanitizeReply(rag.answer, rag.verbatim);
-      quoteCode = rag.quoteCode;
     }
     let lineReplyMs: number | null = null;
     let replyCompletedAt = Date.now();
@@ -1007,9 +950,10 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
         delivered = await delivery.send(replyText, {
           channel_id: channel.id, channel_name: channel.name, from_image: true,
           quote_link: Boolean(linkMsg), quote_code: quoteCode,
+          quick_replies: quickReplies,
           verified_product: activeItem,
           critical_response: verbatimReply,
-        }, (text: string) => replyToLine(channel.channel_access_token, ev.replyToken!, text));
+        }, (text: string) => replyToLine(channel.channel_access_token, ev.replyToken!, text, quickReplies));
         const replyAttemptMs = Date.now() - replyStartedAt;
         phaseTimings.line_reply_attempt_ms = replyAttemptMs;
         phaseTimings.line_reply_ok = delivered ? 1 : 0;
@@ -1017,8 +961,7 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
       } else {
         phaseTimings.line_reply_ok = 0;
         console.warn("LINE message event has no reply token", { requestId });
-        await delivery.update("reply_pending", { text: replyText, metadata: { from_image: true, quote_code: quoteCode } });
-        throw new Error("line_reply_token_missing");
+        await delivery.update("reply_pending", { text: replyText, metadata: { from_image: true, quote_code: quoteCode, quick_replies: quickReplies } });
       }
       replyCompletedAt = Date.now();
     }
@@ -1100,10 +1043,22 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
   phaseTimings.before_rag_ms = Date.now() - processingStartedAt;
   const ragStartedAt = Date.now();
   await delivery.update("processing", { metadata: { work_started: true } });
-  const rag = await callRagChat(
-    supabaseUrl, serviceKey, msg.text, priorHistory, conversationId,
-    requestId, routingVariant, [], lease.token,
-  );
+  let rag: { answer: string; quoteCode: string | null; quickReplies: QuickReplyOption[] | null; verbatim: boolean; activeItem: unknown };
+  try {
+    rag = await callRagChat(
+      supabaseUrl, serviceKey, msg.text, priorHistory, conversationId,
+      requestId, routingVariant, [], lease.token,
+    );
+  } catch (ragErr) {
+    console.warn("LINE text callRagChat fallback:", (ragErr as Error).message);
+    rag = {
+      answer: "ขณะนี้มีผู้ใช้งานค่อนข้างเยอะ เอยขอรับเรื่องไว้ให้คุณเชอร์รี่และทีมงานช่วยตรวจสอบและติดต่อกลับโดยเร็วนะคะ 🙏😊",
+      quoteCode: null,
+      quickReplies: null,
+      verbatim: false,
+      activeItem: null,
+    };
+  }
   phaseTimings.rag_ms = Date.now() - ragStartedAt;
   // rag-chat may return HTTP 200 with an empty model completion. Keep the
   // customer informed even if its catalog recovery cannot produce a reply.
@@ -1129,8 +1084,8 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
       const replyStartedAt = Date.now();
       delivered = await delivery.send(replyText, {
         channel_id: channel.id, channel_name: channel.name, verified_product: rag.activeItem, critical_response: rag.verbatim,
-        quote_link: Boolean(linkMsg), quote_code: rag.quoteCode,
-      }, (text: string) => replyToLine(channel.channel_access_token, ev.replyToken!, text));
+        quote_link: Boolean(linkMsg), quote_code: rag.quoteCode, quick_replies: rag.quickReplies,
+      }, (text: string) => replyToLine(channel.channel_access_token, ev.replyToken!, text, rag.quickReplies));
       const replyAttemptMs = Date.now() - replyStartedAt;
       phaseTimings.line_reply_attempt_ms = replyAttemptMs;
       phaseTimings.line_reply_ok = delivered ? 1 : 0;
@@ -1138,8 +1093,7 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
     } else {
       phaseTimings.line_reply_ok = 0;
       console.warn("LINE message event has no reply token", { requestId });
-      await delivery.update("reply_pending", { text: replyText, metadata: { quote_code: rag.quoteCode } });
-      throw new Error("line_reply_token_missing");
+      await delivery.update("reply_pending", { text: replyText, metadata: { quote_code: rag.quoteCode, quick_replies: rag.quickReplies } });
     }
     replyCompletedAt = Date.now();
 

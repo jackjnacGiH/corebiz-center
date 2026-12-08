@@ -1,5 +1,6 @@
 import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeFlapDiscName, normalizeProductSearchQuery, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
 import { formatProductOptions, numberedChoices, pendingProductQuestion, PRODUCT_OPTIONS_MENU_RE } from "./product-turn-context.mjs";
+import { computeAvailableStock } from "./fact-ledger.mjs";
 
 const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const PRODUCT_RE = /กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|จาานราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|\b(?:SA331|PS36|MIRKA|MIKA)\b/iu;
@@ -315,7 +316,8 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
     ? `${name} สี${verifiedColor}` : name;
   const sku = clean(product.sku);
   const unit = clean(product.unit) || (lang === "th" ? "ชิ้น" : "piece");
-  const stock = product.stock == null ? NaN : Number(product.stock);
+  const rawStock = computeAvailableStock(product);
+  const stock = rawStock == null ? NaN : rawStock;
   const stockText = Number.isFinite(stock)
     ? lang === "th" ? `สต็อกที่ตรวจได้ ${stock} ${unit}${stock === 0 ? " (สินค้าสั่งผลิต)" : ""}` : `Current stock: ${stock} ${unit}${stock === 0 ? " (made to order / สินค้าสั่งผลิต)" : ""}`
     : "";
@@ -362,7 +364,8 @@ export function withQuoteQuickReplies(answer, lang = "th") {
 
 /** Only label a product made-to-order when the current lookup verified zero stock. */
 export function withVerifiedZeroStockLabel(answer, product, lang = "th") {
-  const stock = product?.stock == null ? NaN : Number(product.stock);
+  const rawStock = computeAvailableStock(product);
+  const stock = rawStock == null ? NaN : rawStock;
   const text = String(answer ?? "");
   if (stock !== 0 || /สินค้าสั่งผลิต|made.to.order/iu.test(text)) return text;
   const name = clean(lang === "th" ? product.name_th || product.name_en : product.name_en || product.name_th);

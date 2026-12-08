@@ -1,15 +1,15 @@
 /**
- * Edge Function: rag-search v10
- * Calls the openai-embed Edge Function for query embedding so it
- * uses the EXACT same code path as chunk embedding (no batch/single
- * mismatch). Avoids Deno-specific OpenAI fetch quirks.
+ * Edge Function: rag-search v11
+ * Uses _shared/embeddings.mjs (allowNull: true) + match_knowledge_hybrid RPC
+ * so search degrades cleanly to FTS/Trigram when embeddings fail, and respects language='mixed'.
  */
-import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { requireStaff } from '../_shared/staff-auth.mjs';
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { buildCorsHeaders, requireStaff } from "../_shared/staff-auth.mjs";
+import { embedQueryWithFallback } from "../_shared/embeddings.mjs";
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 interface ReqBody {
   query: string;
@@ -19,104 +19,105 @@ interface ReqBody {
   debug?: boolean;
 }
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-async function embedViaSelfFn(text: string, jwt: string): Promise<{ embedding: number[]; tokens: number }> {
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/openai-embed`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${jwt}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ texts: [text] }),
-  });
-  if (!res.ok) throw new Error(`openai-embed ${res.status}: ${await res.text()}`);
-  const data = await res.json() as {
-    embeddings: number[][];
-    tokens?: number;
-  };
-  return { embedding: data.embeddings[0], tokens: data.tokens ?? 0 };
-}
-
-async function rpcMatchKnowledge(params: {
-  query_embedding: string;
-  match_threshold: number;
-  match_count: number;
-  filter_language: string | null;
-  filter_visibility: string;
-}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/match_knowledge`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      'apikey': SUPABASE_SERVICE_ROLE_KEY,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(params),
-  });
-  if (!res.ok) throw new Error(`RPC ${res.status}: ${await res.text()}`);
-  return await res.json();
+async function readSecret(admin: SupabaseClient, name: string): Promise<string | null> {
+  try {
+    const { data, error } = await admin.rpc("get_api_secret_internal", { p_name: name });
+    if (!error && data) return String(data);
+  } catch { /* fallback to env */ }
+  return Deno.env.get(name) ?? null;
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: CORS });
+  const cors = buildCorsHeaders(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors });
 
   try {
-    const admin = createClient(SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
-    const auth = await requireStaff(admin,req);
-    if (auth.error) return new Response(JSON.stringify({error:auth.error}),{status:auth.status,headers:{...CORS,'Content-Type':'application/json'}});
-    // Forward the verified admin JWT so embedding spend is budgeted per user.
-    const authHeader = req.headers.get('Authorization') ?? '';
-    const jwt = authHeader.replace(/^Bearer\s+/i, '');
-
-    const body = await req.json() as ReqBody;
-    if (typeof body.query !== "string" || !body.query.trim() || body.query.length > 12000) {
-      return new Response(JSON.stringify({ error: 'query is required' }), {
-        status: 400, headers: { ...CORS, 'Content-Type': 'application/json' },
+    const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const auth = await requireStaff(admin, req, ["owner", "admin", "staff"], SUPABASE_SERVICE_ROLE_KEY);
+    if (auth.error) {
+      return new Response(JSON.stringify({ error: auth.error }), {
+        status: auth.status,
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
-    const t0 = Date.now();
-    const { embedding, tokens } = await embedViaSelfFn(body.query, jwt);
-    const embed_ms = Date.now() - t0;
+    const body = await req.json() as ReqBody;
+    if (typeof body.query !== "string" || !body.query.trim() || body.query.length > 12000) {
+      return new Response(JSON.stringify({ error: "query is required" }), {
+        status: 400,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
 
-    const embStr = '[' + embedding.join(',') + ']';
+    const [geminiKey, openaiKey] = await Promise.all([
+      readSecret(admin, "GEMINI_API_KEY"),
+      readSecret(admin, "OPENAI_API_KEY"),
+    ]);
+
+    const embedRes = await embedQueryWithFallback({
+      geminiKey,
+      openaiKey,
+      text: body.query,
+      allowNull: true,
+    });
+    const embStr = embedRes.vector ? "[" + embedRes.vector.join(",") + "]" : null;
+    const matchCount = Math.max(1, Math.min(30, Number(body.match_count) || 5));
+    const matchThreshold = body.match_threshold ?? 0.3;
+    const filterLanguage = body.language ?? null;
 
     const t1 = Date.now();
-    const matches = await rpcMatchKnowledge({
+    let matches: unknown[] | null = null;
+    const { data: hybridData, error: hybridErr } = await admin.rpc("match_knowledge_hybrid", {
+      query_text: body.query.trim(),
       query_embedding: embStr,
-      match_threshold: body.match_threshold ?? 0.4,
-      match_count: Math.max(1,Math.min(30,Number(body.match_count) || 5)),
-      filter_language: body.language ?? null,
-      filter_visibility: 'public',
+      match_threshold: matchThreshold,
+      match_count: matchCount,
+      filter_language: filterLanguage,
+      filter_visibility: "public",
     });
+
+    if (hybridErr) {
+      if ((hybridErr.code === "42883" || hybridErr.code === "PGRST202") && embStr) {
+        const { data: legacyData, error: legacyErr } = await admin.rpc("match_knowledge", {
+          query_embedding: embStr,
+          match_threshold: matchThreshold,
+          match_count: matchCount,
+          filter_language: filterLanguage,
+          filter_visibility: "public",
+        });
+        if (legacyErr) throw legacyErr;
+        matches = legacyData as unknown[];
+      } else {
+        throw hybridErr;
+      }
+    } else {
+      matches = hybridData as unknown[];
+    }
     const search_ms = Date.now() - t1;
 
     return new Response(
       JSON.stringify({
         matches: matches ?? [],
-        embed_ms,
+        embed_ms: embedRes.elapsedMs,
         search_ms,
-        tokens,
-        model: 'text-embedding-3-small',
+        provider: embedRes.provider,
+        model: embedRes.model,
+        embed_error_code: embedRes.errorCode,
         debug: body.debug ? {
-          dim: embedding.length,
-          first5: embedding.slice(0, 5).map(n => Number(n.toFixed(6))),
+          dim: embedRes.vector?.length ?? 0,
+          first5: embedRes.vector ? embedRes.vector.slice(0, 5).map((n) => Number(n.toFixed(6))) : [],
         } : undefined,
       }),
-      { headers: { ...CORS, 'Content-Type': 'application/json' } },
+      { headers: { ...cors, "Content-Type": "application/json" } },
     );
   } catch (err) {
-    console.error('rag-search error:', err);
+    console.error("rag-search error:", err);
     return new Response(
-      JSON.stringify({ error: (err as Error).message ?? 'internal error' }),
-      { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } },
+      JSON.stringify({ error: (err as Error).message ?? "internal error" }),
+      { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
     );
   }
 });
-

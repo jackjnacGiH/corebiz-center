@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
     Bot,
     Send,
@@ -545,12 +546,12 @@ export default function KnowledgeChat() {
                         <div className="mx-6 mb-2 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
                             <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
                             <span className="flex-1">{err}</span>
-                            <a
-                                href="/rag"
+                            <Link
+                                to="/rag"
                                 className="text-red-700 hover:underline font-semibold inline-flex items-center gap-1"
                             >
                                 <ExternalLink size={11} /> ตรวจ knowledge base
-                            </a>
+                            </Link>
                         </div>
                     )}
 

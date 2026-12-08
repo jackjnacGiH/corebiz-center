@@ -2,6 +2,7 @@ import {
   extractModelCodes,
   normalizeProductSearchQuery,
   productIdentitySearchText,
+  productMatchFacets,
 } from "./product-selection.mjs";
 
 const DIMENSION_UNIT_SOURCE = '(?:"|นิ้ว|inch(?:es)?|in\\b|มม\\.?|mm\\b)\\.?';
@@ -66,46 +67,116 @@ function hasStrongProductIdentity(value) {
     PRODUCT_HINT_RE.test(identity);
 }
 
-function cleanHistory(history) {
+function cleanHistory(history, maxItems = 12) {
   return (Array.isArray(history) ? history : [])
     .map((item) => ({
       role: item?.role === "assistant" ? "assistant" : "user",
       content: String(item?.content ?? "").trim(),
     }))
     .filter((item) => item.content)
-    .slice(-6);
+    .slice(-maxItems);
+}
+
+const BACKING_ONLY_RE = /^(?:หลัง(?:อ่อน|แข็ง|กาว)|สักหลาด|velcro|hook\s*(?:and|&)\s*loop|adhesive|\bpsa\b)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
+
+function isFacetOnlyReply(text) {
+  return EXPLICIT_VARIANT_RE.test(text) || BACKING_ONLY_RE.test(text);
+}
+
+function collectStateFacets(structuredState, current) {
+  if (!structuredState || typeof structuredState !== "object") return { identity: "", facets: [] };
+  const products = Array.isArray(structuredState.products) ? structuredState.products : [];
+  const lastProduct = products.at(-1);
+  const currentFacets = productMatchFacets(current);
+  const identity = String(lastProduct?.name || lastProduct?.sku || "").trim();
+  const facts = Array.isArray(structuredState.confirmed_facts) ? structuredState.confirmed_facts : [];
+  const factMap = new Map();
+  for (const fact of facts) {
+    const idx = String(fact ?? "").indexOf("=");
+    if (idx > 0) factMap.set(fact.slice(0, idx).toLowerCase(), fact.slice(idx + 1).trim());
+  }
+  const size = currentFacets.size.length ? "" : (lastProduct?.size || factMap.get("size") || "");
+  const grit = currentFacets.grit.length ? "" : (lastProduct?.grit || factMap.get("grit") || "");
+  const backing = currentFacets.backing.length ? "" : (factMap.get("backing") || "");
+  const holes = currentFacets.holes.length ? "" : (factMap.get("holes") || "");
+  const formattedGrit = grit && !/^#|เบอร์/i.test(String(grit)) ? `#${grit}` : grit;
+  return {
+    identity,
+    facets: [size, formattedGrit, backing, holes].filter(Boolean),
+  };
 }
 
 /**
- * Carry the immediately preceding product identity into a facet-only reply.
- * The adjacency + clarification checks deliberately fail closed so an older
- * product cannot bleed into a new topic.
+ * Carry the active product identity + prior confirmed facets into a facet-only reply.
+ * Uses persisted structured_state (confirmed_facts/products/active_intent) and walks
+ * recent conversation turns across multi-turn clarifications to avoid a 3-turn loop,
+ * while failing closed when no clarification or active product context exists.
  */
-export function mergeFacetOnlyProductQuery(query, history) {
+export function mergeFacetOnlyProductQuery(query, history, structuredState = null) {
   const current = String(query ?? "").trim();
-  if (!current || !EXPLICIT_VARIANT_RE.test(current)) return current;
+  if (!current || !isFacetOnlyReply(current)) return current;
 
   const normalizedCurrent = normalizeProductSearchQuery(current);
   const currentIdentity = productIdentitySearchText(normalizedCurrent);
   if (hasStrongProductIdentity(currentIdentity)) return current;
 
-  const recent = cleanHistory(history);
+  const recent = cleanHistory(history, 12);
   const clarification = recent.at(-1);
-  const priorCustomer = recent.at(-2);
+  const stateInfo = collectStateFacets(structuredState, normalizedCurrent);
+  const hasStateContext = Boolean(stateInfo.identity && (
+    structuredState?.active_intent
+    || (Array.isArray(structuredState?.pending_questions) && structuredState.pending_questions.length > 0)
+    || (clarification?.role === "assistant" && (VARIANT_QUESTION_RE.test(clarification.content) || PRODUCT_OPTIONS_MENU_RE.test(clarification.content)))
+  ));
+
+  if (hasStateContext) {
+    const baseIdentity = productIdentitySearchText(normalizeProductSearchQuery(stateInfo.identity)).trim() || stateInfo.identity;
+    const baseFacets = productMatchFacets(baseIdentity);
+    const extraFacets = stateInfo.facets.filter((facet) => {
+      const f = productMatchFacets(facet);
+      if (f.size.length && baseFacets.size.length) return false;
+      if (f.grit.length && baseFacets.grit.length) return false;
+      return true;
+    });
+    return [baseIdentity, ...extraFacets, normalizedCurrent].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+
   if (
-    clarification?.role !== "assistant" ||
-    priorCustomer?.role !== "user" ||
-    !VARIANT_QUESTION_RE.test(clarification.content)
+    clarification?.role !== "assistant"
+    || (!VARIANT_QUESTION_RE.test(clarification.content) && !PRODUCT_OPTIONS_MENU_RE.test(clarification.content))
   ) return current;
 
-  const normalizedPrior = normalizeProductSearchQuery(priorCustomer.content);
-  const priorIdentity = productIdentitySearchText(normalizedPrior).trim();
-  if (!priorIdentity) return current;
+  // Walk backwards through prior user turns to find the product anchor and any
+  // intermediate facet answers (e.g., turn 1 product -> turn 2 size -> turn 3 grit).
+  const currentFacets = productMatchFacets(normalizedCurrent);
+  const intermediateFacets = [];
+  let anchorIdentity = "";
+  for (let i = recent.length - 2; i >= 0; i--) {
+    const turn = recent[i];
+    if (turn.role !== "user") continue;
+    const normTurn = normalizeProductSearchQuery(turn.content);
+    const turnIdentity = productIdentitySearchText(normTurn).trim();
+    if (hasStrongProductIdentity(turnIdentity)) {
+      if (extractModelCodes(turnIdentity).length > 1) return current;
+      anchorIdentity = turnIdentity;
+      break;
+    }
+    if (isFacetOnlyReply(turn.content)) {
+      const tf = productMatchFacets(normTurn);
+      if (!currentFacets.size.length && tf.size.length) intermediateFacets.unshift(tf.size[0]);
+      if (!currentFacets.grit.length && tf.grit.length) intermediateFacets.unshift(tf.grit[0]);
+      if (!currentFacets.backing.length && tf.backing.length) intermediateFacets.unshift(tf.backing[0]);
+      if (!currentFacets.holes.length && tf.holes.length) intermediateFacets.unshift(tf.holes[0]);
+    }
+  }
 
-  const modelCodes = extractModelCodes(priorIdentity);
-  if (modelCodes.length > 1 || !hasStrongProductIdentity(priorIdentity)) return current;
-
-  return `${priorIdentity} ${normalizedCurrent}`.replace(/\s+/g, " ").trim();
+  if (!anchorIdentity) return current;
+  const dedupedIntermediate = [...new Set(intermediateFacets)].filter((f) => !anchorIdentity.includes(f));
+  return [anchorIdentity, ...dedupedIntermediate, normalizedCurrent]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function candidateLabel(candidate, lang) {
@@ -123,7 +194,9 @@ function candidateLabel(candidate, lang) {
 export function pendingProductQuestion(result, lang = "th", offset = 0) {
   const row = result && typeof result === "object" ? result : {};
   const provided = lang === "th" ? row.clarification_question_th : row.clarification_question_en;
-  if (typeof provided === "string" && provided.trim()) return formatProductOptions(provided.trim(), lang, offset);
+  if (typeof provided === "string" && provided.trim() && numberedChoices(provided).length > 0) {
+    return formatProductOptions(provided.trim(), lang, offset);
+  }
 
   const candidates = Array.isArray(row.clarification_candidates)
     ? row.clarification_candidates.map((candidate) => candidateLabel(candidate, lang)).filter(Boolean).slice(0, 5)
@@ -134,6 +207,33 @@ export function pendingProductQuestion(result, lang = "th", offset = 0) {
       ? `พบสินค้าที่ชื่อใกล้เคียงกันค่ะ รบกวนเลือกสินค้าที่ต้องการนะคะ\n${choices}`
       : `I found similar product names. Please choose the product you mean:\n${choices}`;
     return formatProductOptions(answer, lang, offset);
+  }
+
+  const availableValues = row.available_values && typeof row.available_values === "object"
+    ? row.available_values
+    : null;
+  if (availableValues) {
+    const fieldOrder = ["model", "backing", "size", "grit", "holes"];
+    const fieldLabelsTh = { model: "รุ่น", backing: "ชนิดหลัง", size: "ขนาด", grit: "เบอร์ความละเอียด", holes: "จำนวนรู" };
+    const fieldLabelsEn = { model: "model", backing: "backing", size: "size", grit: "grit", holes: "hole pattern" };
+    const targetField = fieldOrder.find((f) => Array.isArray(availableValues[f]) && availableValues[f].length > 0)
+      ?? Object.keys(availableValues).find((f) => Array.isArray(availableValues[f]) && availableValues[f].length > 0);
+    if (targetField) {
+      const vals = [...new Set(availableValues[targetField].map((v) => String(v ?? "").trim()).filter(Boolean))];
+      if (vals.length > 0) {
+        const numbered = vals.map((v, i) => `${i + 1}. ${v}`).join("\n");
+        const intro = typeof provided === "string" && provided.trim()
+          ? provided.trim()
+          : lang === "th"
+          ? `สินค้านี้มีหลาย${fieldLabelsTh[targetField] ?? "ตัวเลือก"}ค่ะ เลือกที่ต้องการได้เลยนะคะ`
+          : `This product has multiple ${fieldLabelsEn[targetField] ?? "options"}. Please choose one:`;
+        return formatProductOptions(`${intro}\n${numbered}`, lang, offset);
+      }
+    }
+  }
+
+  if (typeof provided === "string" && provided.trim()) {
+    return formatProductOptions(provided.trim(), lang, offset);
   }
 
   return lang === "th"

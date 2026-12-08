@@ -19,7 +19,7 @@ export function criticalIntent(query) {
   if (RECEIPT.test(text)) return "payment_receipt";
   if (BANK.test(text) || BANK.test(text.replace(/\s+/gu, ""))) return "payment";
   if (CUSTOMER_BILLING.test(text)) return null;
-  if (ADDRESS.test(text) || /โลเคชั่น|โลเคชัน|โลเคชั่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
+  if (ADDRESS.test(text) || /โลเคช[ัิ]้?่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
   if (COMPANY.test(text)) return "company";
   return null;
 }

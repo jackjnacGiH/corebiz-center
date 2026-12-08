@@ -1,27 +1,18 @@
 /**
- * replace-knowledge v3
+ * replace-knowledge v4
  *
- * v3 fix: write user's chosen category to the dedicated `category` column
- * (added in migration knowledge_chunks_add_category_column). v2 wrote it
- * only to metadata.category which the frontend list view didn't read —
- * so category changes appeared lost on reload.
- *
- * source_type stays preserved from existing chunks (constrained to
- * 'obsidian'|'manual'|'upload'|'crawl'). source_path is intentionally
- * NOT renamed when category changes — stable links matter.
+ * Computes ALL embeddings BEFORE calling replace_knowledge_chunks_atomic
+ * so existing KB chunks are never deleted on upstream embedding failure.
  */
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const OPENAI_EMBED_MODEL = "text-embedding-3-small";
-
-import { requireStaff, embeddingInputError, knowledgeInputError } from '../_shared/staff-auth.mjs';
-
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin":  "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+import {
+  buildCorsHeaders,
+  embeddingInputError,
+  knowledgeInputError,
+  requireStaff,
+} from "../_shared/staff-auth.mjs";
+import { embedDocumentsBatch } from "../_shared/embeddings.mjs";
 
 interface ReqBody {
   source_path: string;
@@ -34,38 +25,50 @@ interface ReqBody {
 }
 
 Deno.serve(async (req: Request) => {
+  const cors = buildCorsHeaders(req);
+  const jsonError = (message: string, status: number) =>
+    new Response(JSON.stringify({ error: message }), {
+      status,
+      headers: { "Content-Type": "application/json", ...cors },
+    });
+
   if (req.method === "OPTIONS") {
-    return new Response(null, { headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: cors });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const admin = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
   try {
     if (req.method !== "POST") return jsonError("method_not_allowed", 405);
-    const auth = await requireStaff(admin, req);
+    const auth = await requireStaff(admin, req, ["owner", "admin"], serviceKey);
     if (auth.error) return jsonError(auth.error, auth.status);
+
     const body: ReqBody = await req.json();
     const bodyError = knowledgeInputError(body, true);
     if (bodyError) return jsonError(bodyError, 400);
+
     const source_path = (body.source_path ?? "").trim();
-    const title       = (body.title ?? "").trim();
-    const content     = (body.content ?? "").trim();
-    const category    = (body.category ?? "manual").trim() || "manual";
-    const tags        = body.tags       ?? [];
-    const language    = body.language   ?? "th";
-    const visibility  = body.visibility ?? "public";
+    const title = (body.title ?? "").trim();
+    const content = (body.content ?? "").trim();
+    const category = (body.category ?? "manual").trim() || "manual";
+    const tags = body.tags ?? [];
+    const language = body.language ?? "th";
+    const visibility = body.visibility ?? "public";
 
     if (!source_path) return jsonError("source_path required", 400);
-    if (!title)       return jsonError("title required", 400);
-    if (!content)     return jsonError("content required", 400);
+    if (!title) return jsonError("title required", 400);
+    if (!content) return jsonError("content required", 400);
 
-    const openaiKey = await readSecret(admin, "OPENAI_API_KEY");
-    if (!openaiKey) {
-      return jsonError("OPENAI_API_KEY ยังไม่ได้ตั้ง — Settings → Integrations", 500);
+    const [geminiKey, openaiKey] = await Promise.all([
+      readSecret(admin, "GEMINI_API_KEY"),
+      readSecret(admin, "OPENAI_API_KEY"),
+    ]);
+    if (!geminiKey && !openaiKey) {
+      return jsonError("GEMINI_API_KEY / OPENAI_API_KEY ยังไม่ได้ตั้ง — Settings → Integrations", 500);
     }
 
     // Preserve original source_type (constrained to ingestion mechanism).
@@ -86,17 +89,35 @@ Deno.serve(async (req: Request) => {
       return jsonError("ไม่มีเนื้อหาหลังแยก chunks", 400);
     }
 
-    const inputError = embeddingInputError(sections.map(s => s.body));
-    if (inputError || content.length > 200000 || source_path.length > 512) return jsonError(inputError ?? "content_too_large", 400);
-    const { data: withinBudget, error: budgetError } = await admin.rpc("consume_embedding_budget_internal", { p_actor_id: auth.actor.id, p_characters: sections.reduce((n,s) => n+s.body.length,0) });
-    if (budgetError) return jsonError("embedding_budget_unavailable",503);
-    if (!withinBudget) return jsonError("embedding_rate_limited",429);
-    const embeddings = await embedBatchOpenAI(
-      openaiKey,
-      sections.map((s) => s.body),
-    );
+    const inputError = embeddingInputError(sections.map((s) => s.body));
+    if (inputError || content.length > 200000 || source_path.length > 512) {
+      return jsonError(inputError ?? "content_too_large", 400);
+    }
 
-    if (embeddings.length !== sections.length || embeddings.some(e => e.length !== 1536 || e.some(n => !Number.isFinite(n)))) throw new Error("invalid_embeddings");
+    if (auth.actor?.id) {
+      const { data: withinBudget, error: budgetError } = await admin.rpc("consume_embedding_budget_internal", {
+        p_actor_id: auth.actor.id,
+        p_characters: sections.reduce((n, s) => n + s.body.length, 0),
+      });
+      if (budgetError && budgetError.code !== "42883" && budgetError.code !== "PGRST202") {
+        return jsonError("embedding_budget_unavailable", 503);
+      }
+      if (withinBudget === false) return jsonError("embedding_rate_limited", 429);
+    }
+
+    // Compute ALL embeddings FIRST before touching DB rows.
+    const embedResult = await embedDocumentsBatch({
+      geminiKey,
+      openaiKey,
+      texts: sections.map((s) => s.body),
+      taskType: "RETRIEVAL_DOCUMENT",
+    });
+    const embeddings = embedResult.vectors;
+    if (embeddings.length !== sections.length || embeddings.some((e) => e.length !== 1536 || e.some((n) => !Number.isFinite(n)))) {
+      throw new Error("invalid_embeddings");
+    }
+
+    const embeddingVersion = embedResult.provider === "gemini" ? "gemini-1536-v1" : "openai-1536-v1";
     const now = new Date().toISOString();
     const rows = sections.map((s, i) => ({
       source_path,
@@ -114,13 +135,29 @@ Deno.serve(async (req: Request) => {
         section_heading: s.heading ?? null,
         updated_via: "replace-knowledge",
       },
-      embedding: embeddings[i],
+      embedding: "[" + embeddings[i].join(",") + "]",
+      embedding_model: embedResult.model,
+      embedding_dimensions: 1536,
+      embedding_version: embeddingVersion,
+      embedded_at: now,
       created_at: now,
       updated_at: now,
     }));
 
-    const { error: insErr } = await admin.rpc("replace_knowledge_atomic", { p_source_path: source_path, p_rows: rows, p_actor_id: auth.actor.id });
-    if (insErr) throw insErr;
+    const { error: atomicErr } = await admin.rpc("replace_knowledge_chunks_atomic", {
+      p_source_path: source_path,
+      p_chunks: rows,
+    });
+    if (atomicErr && (atomicErr.code === "42883" || atomicErr.code === "PGRST202")) {
+      const { error: legacyErr } = await admin.rpc("replace_knowledge_atomic", {
+        p_source_path: source_path,
+        p_rows: rows,
+        p_actor_id: auth.actor.id,
+      });
+      if (legacyErr) throw legacyErr;
+    } else if (atomicErr) {
+      throw atomicErr;
+    }
 
     return new Response(
       JSON.stringify({
@@ -128,9 +165,11 @@ Deno.serve(async (req: Request) => {
         source_type,
         category,
         chunks_count: sections.length,
+        embedding_provider: embedResult.provider,
+        embedding_model: embedResult.model,
         total_tokens: rows.reduce((acc, r) => acc + (r.token_count ?? 0), 0),
       }),
-      { headers: { "Content-Type": "application/json", ...CORS_HEADERS } },
+      { headers: { "Content-Type": "application/json", ...cors } },
     );
   } catch (e) {
     console.error("replace-knowledge error:", e);
@@ -139,12 +178,14 @@ Deno.serve(async (req: Request) => {
 });
 
 async function readSecret(admin: SupabaseClient, name: string): Promise<string | null> {
-  const { data, error } = await admin.rpc("get_api_secret_internal", { p_name: name });
-  if (error) {
-    console.warn(`readSecret(${name}) failed:`, error.message);
-    return null;
+  try {
+    const { data, error } = await admin.rpc("get_api_secret_internal", { p_name: name });
+    if (!error && data) return String(data);
+    if (error) console.warn(`readSecret(${name}) failed:`, error.message);
+  } catch (e) {
+    console.warn(`readSecret(${name}) error:`, (e as Error).message);
   }
-  return (data as string | null) ?? null;
+  return Deno.env.get(name) ?? null;
 }
 
 function chunkByH2(content: string): Array<{ heading: string | null; body: string }> {
@@ -176,18 +217,6 @@ function chunkByH2(content: string): Array<{ heading: string | null; body: strin
   return out;
 }
 
-async function embedBatchOpenAI(apiKey: string, inputs: string[]): Promise<number[][]> {
-  const res = await fetch("https://api.openai.com/v1/embeddings", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ input: inputs, model: OPENAI_EMBED_MODEL }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(`OpenAI embed ${res.status}: ${JSON.stringify(data).slice(0, 300)}`);
-  return ((data?.data ?? []) as Array<{ embedding: number[]; index: number }>).sort((a,b) => a.index-b.index).map((d) => d.embedding);
-}
-
 function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 3));
 }
@@ -200,11 +229,3 @@ function simpleHash(s: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
-
-function jsonError(message: string, status: number) {
-  return new Response(JSON.stringify({ error: message }), {
-    status,
-    headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-  });
-}
-

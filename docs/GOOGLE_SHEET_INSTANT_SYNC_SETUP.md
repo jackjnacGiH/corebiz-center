@@ -25,11 +25,11 @@
 2. เลื่อนลง section **Script Properties** → กด **Add script property**
 3. ใส่:
    - Property: `SYNC_SECRET`
-   - Value: `479d1e629d1c8a0d0741a72f035f1056e67efb9b7096d92223d64a86e62e6022`
+   - Value: `<ROTATED_SYNC_SECRET_PLACEHOLDER>`
 4. กด **Save script properties**
 
-> ⚠️ ค่า secret นี้ตรงกับใน Edge Function `sync-inventory-from-sheet`
-> ถ้าวันนึงต้อง rotate ต้องเปลี่ยนทั้ง 2 ที่พร้อมกัน
+> ⚠️ อย่าเก็บ secret จริงในเอกสารนี้ — ให้ตั้งค่า secret ที่ rotate แล้วให้ตรงกันทั้งใน **Apps Script Properties** (`SYNC_SECRET`) และ **Supabase Secrets** (`supabase secrets set SYNC_SECRET=<ROTATED_VALUE>` สำหรับ Edge Function `sync-inventory-from-sheet`)
+> ถ้าวันนึงต้อง rotate ให้เปลี่ยนทั้ง 2 ที่พร้อมกัน
 
 ## 4. ติดตั้ง trigger `onEditTrigger`
 
