@@ -829,6 +829,10 @@ export default function Chat() {
             void loadConvs({ showLoading: false });
         }, CONVERSATION_REFRESH_DELAY_MS);
     }, [loadConvs]);
+    const scheduleConversationRefreshRef = useRef(scheduleConversationRefresh);
+    useLayoutEffect(() => {
+        scheduleConversationRefreshRef.current = scheduleConversationRefresh;
+    }, [scheduleConversationRefresh]);
 
     useEffect(() => {
         const filters = { channel, status, search: debouncedSearch };
@@ -897,7 +901,7 @@ export default function Chat() {
                     if (CHAT_REALTIME_DELTA_ENABLED && payload.eventType === 'UPDATE' && row.id) {
                         const existing = conversationsRef.current.find((conversation) => conversation.id === row.id);
                         if (!existing) {
-                            scheduleConversationRefresh();
+                            scheduleConversationRefreshRef.current();
                             return;
                         }
                         const filters = conversationFiltersRef.current;
@@ -912,15 +916,15 @@ export default function Chat() {
                         setConversations((current) => current
                             .map((conversation) => conversation.id === row.id ? merged : conversation)
                             .sort(compareConversations));
-                        if (filters.search) scheduleConversationRefresh();
+                        if (filters.search) scheduleConversationRefreshRef.current();
                         return;
                     }
-                    scheduleConversationRefresh();
+                    scheduleConversationRefreshRef.current();
                 },
             )
             .subscribe();
         return () => { void supabase.removeChannel(ch); };
-    }, [scheduleConversationRefresh]);
+    }, []);
 
     const markConversationRead = useCallback(async (
         conversationId: string,
@@ -984,6 +988,12 @@ export default function Chat() {
             );
         }
     }, [chatCacheUserId]);
+    const markConversationReadRef = useRef(markConversationRead);
+    const cacheMessagePageRef = useRef(cacheMessagePage);
+    useLayoutEffect(() => {
+        markConversationReadRef.current = markConversationRead;
+        cacheMessagePageRef.current = cacheMessagePage;
+    }, [markConversationRead, cacheMessagePage]);
 
     // Load existing staff feedback for bot messages in this conversation
     useEffect(() => {
@@ -1165,14 +1175,14 @@ export default function Chat() {
                     setMessages((prev) => {
                         const next = mergeMessages(prev, [row]);
                         const cachedPage = updateCachedMessageRows(selectedId, () => next);
-                        if (cachedPage) cacheMessagePage(selectedId, cachedPage);
+                        if (cachedPage) cacheMessagePageRef.current(selectedId, cachedPage);
                         return next;
                     });
                     // The DB trigger re-opens the conversation as "ยังไม่อ่าน"
                     // on any customer message. But the admin is looking at THIS
                     // thread right now, so clear its unread badge immediately.
                     if (row.sender_type === 'customer') {
-                        void markConversationRead(selectedId, row.created_at, 'open').catch((e) => {
+                        void markConversationReadRef.current(selectedId, row.created_at, 'open').catch((e) => {
                             if (selectedIdRef.current === selectedId) setMsgErr((e as Error).message);
                         });
                     }
@@ -1193,14 +1203,14 @@ export default function Chat() {
                     setMessages((prev) => {
                         const next = prev.map((m) => (m.id === row.id ? { ...m, ...row } : m));
                         const cachedPage = updateCachedMessageRows(selectedId, () => next);
-                        if (cachedPage) cacheMessagePage(selectedId, cachedPage);
+                        if (cachedPage) cacheMessagePageRef.current(selectedId, cachedPage);
                         return next;
                     });
                 },
             )
             .subscribe();
         return () => { void supabase.removeChannel(ch); };
-    }, [selectedId, markConversationRead, cacheMessagePage]);
+    }, [selectedId]);
 
     // Auto-scroll on new/initial messages, but preserve the viewport when an
     // older page is prepended above the messages the admin is reading.

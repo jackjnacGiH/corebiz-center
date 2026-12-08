@@ -348,10 +348,19 @@ export default function CustomerChat() {
     // The random session id is the visitor's capability token; the RPC returns
     // only agent replies and server-generated quote links for that one session.
     useEffect(() => {
-        if (!conversationId) return;
+        if (!conversationId || !open) return;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
+        let errorStreak = 0;
+        const BASE_POLL_MS = 6_000;
+        const MAX_ERROR_POLL_MS = 30_000;
+        const scheduleNext = (delayMs: number) => {
+            if (cancelled) return;
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => { void poll(); }, delayMs);
+        };
         const poll = async () => {
+            if (cancelled || document.hidden) return;
             try {
                 // RPC is introduced by migration 0074 and is not in the generated
                 // database types yet.
@@ -363,6 +372,7 @@ export default function CustomerChat() {
                 });
                 if (error) throw error;
                 if (cancelled) return;
+                errorStreak = 0;
                 const rows = (data ?? []) as Array<{
                     id: string;
                     sender_name?: string | null;
@@ -383,15 +393,28 @@ export default function CustomerChat() {
                         savePersistedValue(LAST_REPLY_AT_KEY, row.created_at);
                     }
                 }
+                scheduleNext(BASE_POLL_MS);
             } catch (e) {
+                errorStreak += 1;
                 console.warn('[CustomerChat] reply polling failed:', e);
-            } finally {
-                if (!cancelled) timer = setTimeout(poll, 3000);
+                const backoffMs = errorStreak === 1 ? 15_000 : MAX_ERROR_POLL_MS;
+                scheduleNext(backoffMs);
             }
         };
+        const onVisibilityChange = () => {
+            if (!document.hidden && !cancelled) {
+                if (timer) clearTimeout(timer);
+                void poll();
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
         void poll();
-        return () => { cancelled = true; if (timer) clearTimeout(timer); };
-    }, [conversationId]);
+        return () => {
+            cancelled = true;
+            if (timer) clearTimeout(timer);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
+    }, [conversationId, open]);
 
     // Auto-scroll on new content
     useEffect(() => {

@@ -1,10 +1,12 @@
 const LEASE_MS = 120_000;
 const WAIT_MS = 30_000;
+const POLL_DELAYS_MS = [250, 500, 750, 1_000];
 
 /** Atomic compare-and-swap on the existing conversation row. No process-local
  * mutex: independent Edge isolates must agree before any tools or reply run. */
 export async function acquireConversationTurn(admin, conversationId, { inheritedToken = null, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   const deadline = now() + WAIT_MS;
+  let attempt = 0;
   while (true) {
     const { data: row, error } = await admin.from("chat_conversations")
       .select("bot_turn_token,bot_turn_until,bot_turn_revision,bot_enabled").eq("id", conversationId).maybeSingle();
@@ -24,7 +26,9 @@ export async function acquireConversationTurn(admin, conversationId, { inherited
       if (result.data?.bot_turn_token === token) return { token, revision: result.data.bot_turn_revision, owned: true };
     }
     if (now() >= deadline) throw Error("conversation_turn_busy_retryable");
-    await wait(200);
+    const delayMs = POLL_DELAYS_MS[Math.min(attempt, POLL_DELAYS_MS.length - 1)];
+    attempt += 1;
+    await wait(delayMs);
   }
 }
 

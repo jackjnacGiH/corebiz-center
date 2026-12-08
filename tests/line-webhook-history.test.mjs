@@ -117,6 +117,6 @@ test("LINE history keeps a bounded 64-row evidence window including the product 
 });
 
 test("text and image handlers pass the incoming LINE ID to history loading", () => {
-  assert.equal(source.match(/loadHistory\(admin, conversationId, msg\.id\)/g)?.length, 2);
+  assert.equal(source.match(/loadHistory(?:AndBurstTexts)?\(admin, conversationId, msg\.id\)/g)?.length, 2);
   assert.doesNotMatch(source, /history\.slice\(0,\s*-1\)/);
 });

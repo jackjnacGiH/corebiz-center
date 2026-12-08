@@ -88,12 +88,17 @@ import { uploadPrivateChatAttachment } from "../_shared/chat-attachment-storage.
 import { currentConversationTurn, withConversationTurn } from "../_shared/conversation-turn-lease.mjs";
 import { buildCorsHeaders, timingSafeEqualStr } from "../_shared/staff-auth.mjs";
 import { resolveQuoteCode, textToLineMessages } from "../_shared/line-quick-reply.mjs";
+import { coalesceBurstQuery } from "../_shared/line-burst.mjs";
 
 const TOKEN_OPTIMIZATION_ENABLED = Deno.env.get("CHAT_TOKEN_OPTIMIZATION_ENABLED") !== "false";
 const CHAT_HISTORY_FETCH_LIMIT = 65; // Current inbound row + at most 64 preceding rows.
 const CHAT_HISTORY_ITEM_LIMIT = TOKEN_OPTIMIZATION_ENABLED ? 64 : 64;
 const LINE_API_TIMEOUT_MS = 6_000;
-const RAG_CHAT_TIMEOUT_MS = 18_000;
+const RAG_CHAT_TIMEOUT_MS = 28_000;
+const RAW_BURST_MS = Number(Deno.env.get("LINE_BURST_COALESCE_MS") ?? "1500");
+const BURST_COALESCE_MS = Number.isFinite(RAW_BURST_MS) ? Math.max(0, Math.min(4_000, RAW_BURST_MS)) : 1_500;
+const BURST_WINDOW_MS = 20_000;
+const BOT_FLAG_FINAL_REUSE_MS = 10_000;
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
@@ -283,6 +288,100 @@ async function saveMessage(admin: SupabaseClient, conversationId: string, sender
   // The consolidated chat_message_inserted trigger owns conversation preview,
   // timestamp, unread count, status, and last-customer-message maintenance.
   return true;
+}
+
+async function saveCustomerTextMessage(
+  admin: SupabaseClient,
+  conversationId: string,
+  content: string,
+  externalMsgId: string,
+  metadata: Record<string, unknown> = {},
+): Promise<{ createdAt: string | null }> {
+  const { data, error } = await admin.from("chat_messages").insert({
+    conversation_id: conversationId,
+    sender_type: "customer",
+    content,
+    content_type: "text",
+    external_msg_id: externalMsgId,
+    metadata,
+  }).select("created_at").maybeSingle();
+  if (error) {
+    if (error.code === "23505") {
+      console.info("duplicate LINE text message ignored", { conversationId, externalMsgId });
+      const { data: existing } = await admin.from("chat_messages")
+        .select("created_at")
+        .eq("conversation_id", conversationId)
+        .eq("external_msg_id", externalMsgId)
+        .maybeSingle();
+      return { createdAt: (existing as { created_at?: string } | null)?.created_at ?? null };
+    }
+    throw error;
+  }
+  return { createdAt: (data as { created_at?: string } | null)?.created_at ?? null };
+}
+
+async function hasNewerCustomerMessage(
+  admin: SupabaseClient,
+  conversationId: string,
+  savedCreatedAt: string | null,
+  currentMessageId: string,
+): Promise<boolean> {
+  try {
+    let q = admin.from("chat_messages")
+      .select("id")
+      .eq("conversation_id", conversationId)
+      .eq("sender_type", "customer")
+      .neq("external_msg_id", currentMessageId)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (savedCreatedAt) q = q.gt("created_at", savedCreatedAt);
+    const { data, error } = await q;
+    if (error) {
+      console.warn("newer customer message check failed:", error.message);
+      return false;
+    }
+    return (data ?? []).length > 0;
+  } catch (e) {
+    console.warn("newer customer message check error:", (e as Error).message);
+    return false;
+  }
+}
+
+async function createBotFailureTask(
+  admin: SupabaseClient,
+  input: { conversationId: string | null; messageId: string; customerText?: string; reason: string },
+): Promise<void> {
+  try {
+    const preview = String(input.customerText ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    const { error } = await admin.rpc("agent_propose", {
+      p_category: "sales",
+      p_kind: "chat.bot_timeout",
+      p_title: "บอทตอบแชท LINE ไม่สำเร็จ — รอทีมงานช่วยตอบ",
+      p_summary: preview
+        ? `ข้อความลูกค้า: "${preview}" (สาเหตุ: ${input.reason})`
+        : `เหตุการณ์ LINE (${input.messageId}) ไม่สามารถตอบอัตโนมัติได้ (สาเหตุ: ${input.reason})`,
+      p_recommendation: "ตรวจสอบข้อความล่าสุดใน Omni-Chat และตอบกลับลูกค้าโดยตรง",
+      p_payload: {
+        conversation_id: input.conversationId,
+        line_message_id: input.messageId,
+        reason: input.reason,
+        channel: "line",
+        message_preview: preview || null,
+      },
+      p_action_kind: "none",
+      p_requires_approval: true,
+      p_priority: 1,
+      p_related_type: input.conversationId ? "conversation" : null,
+      p_related_id: input.conversationId,
+      p_dedupe_key: input.conversationId
+        ? `chat.bot_timeout.${input.conversationId}.${input.messageId}`
+        : `chat.bot_timeout.msg.${input.messageId}`,
+      p_source: "bot",
+    });
+    if (error) console.warn("createBotFailureTask rpc failed:", error.message);
+  } catch (err) {
+    console.warn("createBotFailureTask unexpected error:", (err as Error).message);
+  }
 }
 
 async function getLineUserProfile(accessToken: string, userId: string): Promise<{ displayName?: string; pictureUrl?: string } | null> {
@@ -534,11 +633,12 @@ async function callRagChat(
       // conversation_id is accepted by rag-chat only when its service-role
       // credential matches. This gives LINE safe continuity memory without
       // letting a browser caller attach another customer's conversation.
-      body: JSON.stringify({
+        body: JSON.stringify({
         query, history, images, stream: false, channel: "line",
         conversation_id: conversationId, request_id: requestId,
         routing_variant: routingVariant,
         conversation_turn_token: turnToken,
+        bot_flags_verified: true,
       }),
     },
     RAG_CHAT_TIMEOUT_MS,
@@ -659,7 +759,13 @@ async function loadHistory(admin: SupabaseClient, conversationId: string, incomi
   const currentIndex = chronological.findIndex((row) => row.external_msg_id === incomingMessageId);
   // A newer event can be stored while this webhook runs. Use only turns before
   // this event, identified by its LINE ID; never feed a future turn to the bot.
-  return (currentIndex >= 0 ? chronological.slice(0, currentIndex) : [])
+  return mapChatRowsToHistory(currentIndex >= 0 ? chronological.slice(0, currentIndex) : []);
+}
+
+function mapChatRowsToHistory(
+  rows: Array<{ sender_type: string; content: string; metadata: Record<string, unknown> | null }>,
+): Array<{ role: string; content: string; verified_product?: unknown }> {
+  return rows
     .filter((r) => r.sender_type === "customer" || r.sender_type === "bot" || r.sender_type === "agent")
     .map((r) => {
       const content = stripBlockedEmergencyNotice(stripQuoteLink(r.content));
@@ -686,6 +792,41 @@ function isGenericImageFollowUp(text: string): boolean {
     || /^ราคา(?:เท่าไหร่)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^(?:แจ้ง)?โอนเงิน(?:แล้ว)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^(?:ส่ง)?สลิป(?:โอนเงิน)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact);
+}
+
+async function loadHistoryAndBurstTexts(
+  admin: SupabaseClient,
+  conversationId: string,
+  incomingMessageId: string,
+): Promise<{ history: Array<{ role: string; content: string }>; priorBurstTexts: string[] }> {
+  const { data } = await admin.from("chat_messages")
+    .select("sender_type, content, content_type, metadata, external_msg_id, created_at").eq("conversation_id", conversationId)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(CHAT_HISTORY_FETCH_LIMIT);
+  const rows = (data ?? []) as Array<{
+    sender_type: string; content: string; content_type?: string | null;
+    metadata: Record<string, unknown> | null; external_msg_id: string | null; created_at?: string | null;
+  }>;
+  const chronological = rows.reverse();
+  const currentIndex = chronological.findIndex((row) => row.external_msg_id === incomingMessageId);
+  if (currentIndex < 0) return { history: [], priorBurstTexts: [] };
+
+  const currentRow = chronological[currentIndex];
+  const currentMs = currentRow?.created_at ? Date.parse(currentRow.created_at) : Date.now();
+  const beforeCurrent = chronological.slice(0, currentIndex);
+  const priorBurstTexts: string[] = [];
+  let absorbCount = 0;
+  for (let i = beforeCurrent.length - 1; i >= 0 && absorbCount < 3; i -= 1) {
+    const row = beforeCurrent[i];
+    if (row.sender_type !== "customer" || (row.content_type && row.content_type !== "text")) break;
+    const rowMs = row.created_at ? Date.parse(row.created_at) : NaN;
+    if (!Number.isFinite(rowMs) || !Number.isFinite(currentMs) || currentMs - rowMs > BURST_WINDOW_MS) break;
+    const cleanText = stripBlockedEmergencyNotice(stripQuoteLink(row.content));
+    if (!cleanText) break;
+    priorBurstTexts.unshift(cleanText);
+    absorbCount += 1;
+  }
+  const priorHistoryRows = absorbCount > 0 ? beforeCurrent.slice(0, beforeCurrent.length - absorbCount) : beforeCurrent;
+  return { history: mapChatRowsToHistory(priorHistoryRows), priorBurstTexts };
 }
 
 async function hasRecentCustomerImage(admin: SupabaseClient, conversationId: string): Promise<boolean> {
@@ -839,12 +980,21 @@ Deno.serve(async (req: Request) => {
         },
       });
     } catch (e) {
-      // Never return HTTP 503 on upstream 429/LLM errors so LINE does not trigger redelivery storms.
-      console.error("LINE delivery fallback after error", { messageId: ev.message.id, code: (e as Error).message });
-      if (ev.replyToken) {
-        const fallbackText = "ขณะนี้มีผู้ใช้งานค่อนข้างเยอะ เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานช่วยดูแลต่อให้นะคะ 🙏😊";
-        await replyToLine(channel.channel_access_token, ev.replyToken, fallbackText).catch(() => false);
+      // Never return HTTP 503 and never spam busy messages to the customer; create a staff follow-up task instead.
+      const reason = (e as Error).message || "line_delivery_error";
+      console.error("LINE delivery failed silently; escalating to staff task", { messageId: ev.message.id, code: reason });
+      let convId: string | null = null;
+      if (ev.source?.userId) {
+        const { data: conv } = await admin.from("chat_conversations")
+          .select("id").eq("channel", "line").eq("external_id", ev.source.userId).maybeSingle();
+        convId = (conv as { id?: string } | null)?.id ?? null;
       }
+      await createBotFailureTask(admin, {
+        conversationId: convId,
+        messageId: ev.message.id,
+        customerText: ev.message.text,
+        reason,
+      });
     }
   }
 
@@ -872,13 +1022,24 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
   phaseTimings.conversation_ms = Date.now() - conversationStartedAt;
   if (!conversationId) throw new Error("conversation_upsert_failed");
   delivery.conversationId = conversationId;
-  // Hold the lease through inbound storage, RAG, final bot checks and actual
-  // reply completion. A rapid URL + quantity + billing burst stays ordered.
-  return await withConversationTurn(admin, conversationId, async (lease: { token: string }) => {
-  const routingVariant = routingVariantForConversation(conversationId);
-
   const msg = ev.message;
   if (!msg) return;
+
+  // Persist inbound customer text before acquiring the turn lock so concurrent
+  // burst bubbles (e.g. "สวัสดีครับ" + "สนใจ จานทรายซ้อนหลังอ่อน") are visible
+  // immediately and older greetings yield to the latest substantive message.
+  let savedTextCreatedAt: string | null = null;
+  if (msg.type === "text" && msg.text) {
+    const incomingSaveStartedAt = Date.now();
+    const saved = await saveCustomerTextMessage(admin, conversationId, msg.text, msg.id, { quote_token: msg.quoteToken ?? null });
+    savedTextCreatedAt = saved.createdAt;
+    phaseTimings.incoming_save_ms = Date.now() - incomingSaveStartedAt;
+  }
+
+  // Hold the lease through RAG, final bot checks and actual reply completion.
+  // A rapid URL + quantity + billing burst stays ordered or coalesced.
+  return await withConversationTurn(admin, conversationId, async (lease: { token: string }) => {
+  const routingVariant = routingVariantForConversation(conversationId);
 
   // The durable claim rejects completed duplicates before media download.
 
@@ -927,8 +1088,17 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
         quoteCode = rag.quoteCode;
         quickReplies = rag.quickReplies;
       } catch (ragErr) {
-        console.warn("LINE image callRagChat fallback:", (ragErr as Error).message);
-        aiReply = "เอยได้รับรูปภาพแล้วนะคะ ขณะนี้ระบบประมวลผลค่อนข้างหนาแน่น เดี๋ยวเอยส่งเรื่องให้คุณเชอร์รี่ช่วยตรวจสอบและติดต่อกลับโดยเร็วค่ะ 😊";
+        const reason = (ragErr as Error).message || "rag_image_error";
+        console.warn("LINE image callRagChat failed silently:", reason);
+        phaseTimings.rag_ms = Date.now() - ragStartedAt;
+        await createBotFailureTask(admin, {
+          conversationId,
+          messageId: msg.id,
+          customerText: "[รูปภาพ]",
+          reason,
+        });
+        await delivery.update("failed", { error: `rag_image_${reason.slice(0, 80)}` });
+        return;
       }
       phaseTimings.rag_ms = Date.now() - ragStartedAt;
     }
@@ -941,7 +1111,8 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
       const replyText = composeQuoteReply(aiReply, linkMsg, verbatimReply);
       let delivered = false;
       const finalFlagStartedAt = Date.now();
-      const finalAllowed = await shouldBotReply(admin, conversationId, true) && await currentConversationTurn(admin, conversationId, lease.token);
+      const finalAllowed = await shouldBotReply(admin, conversationId, Date.now() - botFlagStartedAt > BOT_FLAG_FINAL_REUSE_MS)
+        && await currentConversationTurn(admin, conversationId, lease.token);
       phaseTimings.bot_flags_final_ms = Date.now() - finalFlagStartedAt;
       if (!finalAllowed) {
         console.log("LINE bot reply cancelled by final bot flag check", { requestId, conversationId });
@@ -1021,9 +1192,14 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
     return;
   }
 
-  const incomingSaveStartedAt = Date.now();
-  if (!await saveMessage(admin, conversationId, "customer", msg.text, msg.id, { quote_token: msg.quoteToken ?? null })) return;
-  phaseTimings.incoming_save_ms = Date.now() - incomingSaveStartedAt;
+  if (BURST_COALESCE_MS > 0 && Date.now() - eventStartedAt < 4_000) {
+    await new Promise((resolve) => setTimeout(resolve, BURST_COALESCE_MS));
+  }
+  if (await hasNewerCustomerMessage(admin, conversationId, savedTextCreatedAt, msg.id)) {
+    console.log("LINE burst coalesced into newer customer message", { conversationId, messageId: msg.id });
+    await delivery.update("ignored", { metadata: { coalesced: true } });
+    return;
+  }
 
   const botFlagStartedAt = Date.now();
   const allowed = await shouldBotReply(admin, conversationId);
@@ -1038,7 +1214,8 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
   void startLineLoading(channel.channel_access_token, userId);
 
   const historyStartedAt = Date.now();
-  const priorHistory = await loadHistory(admin, conversationId, msg.id);
+  const { history: priorHistory, priorBurstTexts } = await loadHistoryAndBurstTexts(admin, conversationId, msg.id);
+  const effectiveQuery = coalesceBurstQuery(msg.text, priorBurstTexts) || msg.text;
   phaseTimings.history_ms = Date.now() - historyStartedAt;
   phaseTimings.before_rag_ms = Date.now() - processingStartedAt;
   const ragStartedAt = Date.now();
@@ -1046,18 +1223,21 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
   let rag: { answer: string; quoteCode: string | null; quickReplies: QuickReplyOption[] | null; verbatim: boolean; activeItem: unknown };
   try {
     rag = await callRagChat(
-      supabaseUrl, serviceKey, msg.text, priorHistory, conversationId,
+      supabaseUrl, serviceKey, effectiveQuery, priorHistory, conversationId,
       requestId, routingVariant, [], lease.token,
     );
   } catch (ragErr) {
-    console.warn("LINE text callRagChat fallback:", (ragErr as Error).message);
-    rag = {
-      answer: "ขณะนี้มีผู้ใช้งานค่อนข้างเยอะ เอยขอรับเรื่องไว้ให้คุณเชอร์รี่และทีมงานช่วยตรวจสอบและติดต่อกลับโดยเร็วนะคะ 🙏😊",
-      quoteCode: null,
-      quickReplies: null,
-      verbatim: false,
-      activeItem: null,
-    };
+    const reason = (ragErr as Error).message || "rag_chat_error";
+    console.warn("LINE text callRagChat failed silently; creating staff task", { conversationId, messageId: msg.id, reason });
+    phaseTimings.rag_ms = Date.now() - ragStartedAt;
+    await createBotFailureTask(admin, {
+      conversationId,
+      messageId: msg.id,
+      customerText: effectiveQuery,
+      reason,
+    });
+    await delivery.update("failed", { error: `rag_text_${reason.slice(0, 80)}` });
+    return;
   }
   phaseTimings.rag_ms = Date.now() - ragStartedAt;
   // rag-chat may return HTTP 200 with an empty model completion. Keep the
@@ -1076,7 +1256,8 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
     const replyText = composeQuoteReply(aiReply, linkMsg, rag.verbatim);
     let delivered = false;
     const finalFlagStartedAt = Date.now();
-    const finalAllowed = await shouldBotReply(admin, conversationId, true) && await currentConversationTurn(admin, conversationId, lease.token);
+    const finalAllowed = await shouldBotReply(admin, conversationId, Date.now() - botFlagStartedAt > BOT_FLAG_FINAL_REUSE_MS)
+      && await currentConversationTurn(admin, conversationId, lease.token);
     phaseTimings.bot_flags_final_ms = Date.now() - finalFlagStartedAt;
     if (!finalAllowed) {
       console.log("LINE bot reply cancelled by final bot flag check", { requestId, conversationId });
