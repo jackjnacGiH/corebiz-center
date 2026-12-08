@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
     Settings as SettingsIcon,
     User,
@@ -23,6 +24,9 @@ import {
     Sparkles,
     Upload,
     Image as ImageIcon,
+    Repeat,
+    BookOpen,
+    MessageSquare,
 } from 'lucide-react';
 import { uploadOrgLogo, validateImage } from '../lib/storage';
 import { useAuth } from '../lib/AuthProvider';
@@ -33,7 +37,9 @@ import {
     lineChannelsApi,
     aiPersonaApi,
     botLearningApi,
+    kpiApi,
     PERSONA_DEFAULTS,
+    type AIMetrics,
     type LineChannel,
     type AiPersona,
     type PersonaChannel,
@@ -872,22 +878,15 @@ interface SecretSpec {
 const SECRETS: SecretSpec[] = [
     {
         name: 'GEMINI_API_KEY',
-        label: 'Google Gemini API Key',
-        desc: 'LLM ที่ใช้ตอบลูกค้าใน Openclaw RAG (free tier 1,500 req/วัน)',
+        label: 'Google Gemini API Key (LLM & Embedding หลัก)',
+        desc: 'ใช้ทั้งตอบแชทลูกค้า (Gemini Flash-Lite) และสร้าง Embedding หลัก (gemini-embedding-001)',
         docs: { url: 'https://aistudio.google.com/app/apikey', label: 'รับ Gemini key' },
         placeholder: 'AIza...',
     },
     {
-        name: 'PHAYA_API_KEY',
-        label: 'Phaya.io API Key (Embedding หลัก)',
-        desc: 'Embedding ภาษาไทย — ใช้สำหรับ search ใน knowledge base',
-        docs: { url: 'https://phaya.io', label: 'รับ Phaya key' },
-        placeholder: 'phaya_...',
-    },
-    {
         name: 'OPENAI_API_KEY',
         label: 'OpenAI API Key (Embedding fallback)',
-        desc: 'ใช้สำรองตอน Phaya หมด credit (text-embedding-3-small)',
+        desc: 'ใช้สำรองอัตโนมัติเมื่อ Gemini Embedding ขัดข้องหรือติด rate limit (text-embedding-3-small)',
         docs: { url: 'https://platform.openai.com/api-keys', label: 'รับ OpenAI key' },
         placeholder: 'sk-...',
     },
@@ -1485,36 +1484,51 @@ type LearningCandidateDraft = {
     note: string;
 };
 
+type PromoteDraft =
+    | { mode: 'synonym'; id: string; canonical: string; aliases: string }
+    | { mode: 'faq'; id: string; title: string; content: string; tags: string };
+
+const LEARNING_STATUS_TABS: Array<{ value: 'pending' | 'approved' | 'dismissed'; label: string }> = [
+    { value: 'pending', label: 'Pending' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'dismissed', label: 'Dismissed' },
+];
+
 function BotLearningCard() {
     const [settings, setSettings] = useState<BotLearningSettings | null>(null);
+    const [statusTab, setStatusTab] = useState<'pending' | 'approved' | 'dismissed'>('pending');
     const [candidates, setCandidates] = useState<BotLearningCandidate[]>([]);
+    const [obsMetrics, setObsMetrics] = useState<AIMetrics | null>(null);
     const [drafts, setDrafts] = useState<Record<string, LearningCandidateDraft>>({});
+    const [promoteDraft, setPromoteDraft] = useState<PromoteDraft | null>(null);
     const [loading, setLoading] = useState(true);
     const [savingSettings, setSavingSettings] = useState(false);
+    const [reembedding, setReembedding] = useState(false);
     const [actingId, setActingId] = useState<string | null>(null);
     const [err, setErr] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     const [savedAt, setSavedAt] = useState<number | null>(null);
 
-    async function load() {
+    async function load(targetStatus: 'pending' | 'approved' | 'dismissed' = statusTab) {
         setLoading(true);
         setErr(null);
         try {
-            const [nextSettings, pending] = await Promise.all([
+            const [nextSettings, rows, metrics] = await Promise.all([
                 botLearningApi.getSettings(),
-                botLearningApi.listCandidates('pending'),
+                botLearningApi.listCandidates(targetStatus),
+                kpiApi.getAIMetrics().catch(() => null),
             ]);
             setSettings(nextSettings);
-            setCandidates(pending);
+            setCandidates(rows);
+            if (metrics) setObsMetrics(metrics);
             setDrafts((current) => {
                 const next = { ...current };
-                for (const candidate of pending) {
-                    if (!next[candidate.id]) {
-                        next[candidate.id] = {
-                            terms: candidate.trigger_terms.join(', '),
-                            guidance: candidate.approved_guidance ?? '',
-                            note: candidate.review_note ?? '',
-                        };
-                    }
+                for (const candidate of rows) {
+                    next[candidate.id] = next[candidate.id] ?? {
+                        terms: candidate.trigger_terms.join(', '),
+                        guidance: candidate.approved_guidance ?? '',
+                        note: candidate.review_note ?? '',
+                    };
                 }
                 return next;
             });
@@ -1525,7 +1539,7 @@ function BotLearningCard() {
         }
     }
 
-    useEffect(() => { void load(); }, []);
+    useEffect(() => { void load(statusTab); }, [statusTab]);
 
     function changeSetting<K extends keyof BotLearningSettings>(key: K, value: BotLearningSettings[K]) {
         setSettings((current) => current ? { ...current, [key]: value } : current);
@@ -1565,13 +1579,24 @@ function BotLearningCard() {
         const draft = drafts[candidate.id] ?? { terms: '', guidance: '', note: '' };
         setActingId(candidate.id);
         setErr(null);
+        setNotice(null);
         try {
-            await botLearningApi.approveCandidate(candidate.id, {
-                trigger_terms: draft.terms.split(','),
-                approved_guidance: draft.guidance,
-                review_note: draft.note,
-            });
-            await load();
+            if (statusTab === 'approved') {
+                await botLearningApi.updateApprovedCandidate(candidate.id, {
+                    trigger_terms: draft.terms.split(','),
+                    approved_guidance: draft.guidance,
+                    review_note: draft.note,
+                });
+                setNotice('บันทึกการแก้ไขกฎที่อนุมัติแล้ว');
+            } else {
+                await botLearningApi.approveCandidate(candidate.id, {
+                    trigger_terms: draft.terms.split(','),
+                    approved_guidance: draft.guidance,
+                    review_note: draft.note,
+                });
+                setNotice('อนุมัติแนวทางแล้ว');
+            }
+            await load(statusTab);
         } catch (e) {
             setErr((e as Error).message);
         } finally {
@@ -1579,18 +1604,107 @@ function BotLearningCard() {
         }
     }
 
-    async function dismiss(candidate: BotLearningCandidate) {
-        if (!confirm('ไม่ใช้ข้อเสนอนี้ใช่ไหม? ระบบจะไม่ใช้เป็นแนวทางตอบลูกค้า')) return;
+    async function revokeOrDismiss(candidate: BotLearningCandidate) {
+        const isApproved = statusTab === 'approved';
+        const promptText = isApproved
+            ? 'เพิกถอนกฎที่อนุมัติแล้วใช่ไหม? บอทจะหยุดใช้แนวทางนี้ทันที'
+            : 'ไม่ใช้ข้อเสนอนี้ใช่ไหม? ระบบจะไม่ใช้เป็นแนวทางตอบลูกค้า';
+        if (!confirm(promptText)) return;
         const draft = drafts[candidate.id];
         setActingId(candidate.id);
         setErr(null);
+        setNotice(null);
         try {
-            await botLearningApi.dismissCandidate(candidate.id, draft?.note);
-            await load();
+            if (isApproved) {
+                await botLearningApi.revokeCandidate(candidate.id, draft?.note);
+                setNotice('เพิกถอนแนวทางแล้ว');
+            } else {
+                await botLearningApi.dismissCandidate(candidate.id, draft?.note);
+                setNotice('ย้ายข้อเสนอไป Dismissed แล้ว');
+            }
+            await load(statusTab);
         } catch (e) {
             setErr((e as Error).message);
         } finally {
             setActingId(null);
+        }
+    }
+
+    function openPromoteSynonym(candidate: BotLearningCandidate) {
+        const draft = drafts[candidate.id];
+        const terms = (draft?.terms || candidate.trigger_terms.join(', '))
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+        setPromoteDraft({
+            mode: 'synonym',
+            id: candidate.id,
+            canonical: terms[0] ?? '',
+            aliases: (terms.length > 1 ? terms.slice(1) : terms).join(', ') || candidate.sample_text.slice(0, 60),
+        });
+        setErr(null);
+    }
+
+    function openPromoteFaq(candidate: BotLearningCandidate) {
+        const draft = drafts[candidate.id];
+        const terms = (draft?.terms || candidate.trigger_terms.join(', '))
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+        setPromoteDraft({
+            mode: 'faq',
+            id: candidate.id,
+            title: terms[0] ?? candidate.sample_text.slice(0, 60),
+            content: draft?.guidance || candidate.approved_guidance || candidate.sample_text,
+            tags: terms.join(', '),
+        });
+        setErr(null);
+    }
+
+    async function submitPromote() {
+        if (!promoteDraft) return;
+        setActingId(promoteDraft.id);
+        setErr(null);
+        setNotice(null);
+        try {
+            if (promoteDraft.mode === 'synonym') {
+                await botLearningApi.promoteToSynonym(promoteDraft.id, {
+                    canonical: promoteDraft.canonical,
+                    aliases: promoteDraft.aliases.split(','),
+                });
+                setNotice(`เพิ่ม Synonym "${promoteDraft.canonical}" เรียบร้อย`);
+            } else {
+                const res = await botLearningApi.promoteToKb(promoteDraft.id, {
+                    title: promoteDraft.title,
+                    content: promoteDraft.content,
+                    category: 'faq',
+                    tags: promoteDraft.tags.split(','),
+                    language: 'th',
+                    visibility: 'public',
+                });
+                setNotice(`บันทึกเข้า Knowledge Base เรียบร้อย${res.chunks_count ? ` (${res.chunks_count} chunks)` : ''}`);
+            }
+            setPromoteDraft(null);
+            await load(statusTab);
+        } catch (e) {
+            setErr((e as Error).message);
+        } finally {
+            setActingId(null);
+        }
+    }
+
+    async function handleReembedKnowledge() {
+        if (reembedding) return;
+        setReembedding(true);
+        setErr(null);
+        setNotice(null);
+        try {
+            const res = await botLearningApi.reembedAllKnowledge(20);
+            setNotice(`Re-embed เอกสารด้วย ${res.model ?? 'gemini-embedding-001'} สำเร็จ ${res.updated}/${res.total} chunks`);
+        } catch (e) {
+            setErr((e as Error).message);
+        } finally {
+            setReembedding(false);
         }
     }
 
@@ -1715,29 +1829,98 @@ function BotLearningCard() {
                 )}
 
                 <div className="border-t border-neutral-200 pt-5">
-                    <div className="flex items-start justify-between gap-3 mb-3">
+                    {obsMetrics && (
+                        <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3 text-xs">
+                            <div>
+                                <div className="text-[11px] text-neutral-500">AI Success Rate (30d)</div>
+                                <div className="font-bold text-neutral-900 tabular-nums">{(obsMetrics.success_rate_pct ?? 0).toFixed(1)}% ({obsMetrics.ok_count ?? 0}/{obsMetrics.runs_total ?? 0})</div>
+                            </div>
+                            <div>
+                                <div className="text-[11px] text-neutral-500">Latency p50 / p95</div>
+                                <div className="font-bold text-neutral-900 tabular-nums">
+                                    {obsMetrics.p50_ms != null ? `${Math.round(obsMetrics.p50_ms)}ms` : '—'} / {obsMetrics.p95_ms != null ? `${Math.round(obsMetrics.p95_ms)}ms` : '—'}
+                                </div>
+                            </div>
+                            <div>
+                                <div className="text-[11px] text-neutral-500">Feedback (👍 / 👎)</div>
+                                <div className="font-bold text-neutral-900 tabular-nums">{obsMetrics.feedback_up ?? 0} / {obsMetrics.feedback_down ?? 0}</div>
+                            </div>
+                            <div>
+                                <div className="text-[11px] text-neutral-500">คิวรอตรวจ / อนุมัติแล้ว</div>
+                                <div className="font-bold text-violet-700 tabular-nums">{obsMetrics.learning_pending ?? 0} / {obsMetrics.learning_approved ?? 0}</div>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                         <div>
                             <h3 className="text-sm font-semibold text-neutral-900">คิวข้อเสนอพัฒนา ({candidates.length})</h3>
-                            <p className="text-xs text-neutral-500 mt-1">อนุมัติได้เมื่อกำหนดคำกระตุ้นและคำแนะนำที่ปลอดภัยแล้วเท่านั้น</p>
+                            <p className="text-xs text-neutral-500 mt-1">อนุมัติ แก้ไข หรือ Promote เป็น Synonym / FAQ ได้ทันที (ห้ามใส่ตัวเลขราคา สต็อก หรือข้อมูลส่วนบุคคล)</p>
                         </div>
-                        <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={loading || actingId !== null}>
-                            รีเฟรช
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex rounded-md border border-neutral-200 bg-neutral-50 p-0.5">
+                                {LEARNING_STATUS_TABS.map((t) => (
+                                    <button
+                                        key={t.value}
+                                        type="button"
+                                        onClick={() => { setPromoteDraft(null); setStatusTab(t.value); }}
+                                        className={cn(
+                                            'px-2.5 py-1 rounded text-xs font-medium transition',
+                                            statusTab === t.value
+                                                ? 'bg-violet-600 text-white shadow-sm'
+                                                : 'text-neutral-600 hover:text-neutral-900',
+                                        )}
+                                    >
+                                        {t.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void handleReembedKnowledge()} disabled={reembedding || actingId !== null}>
+                                {reembedding ? <Loader2 size={13} className="animate-spin mr-1" /> : <RotateCcw size={13} className="mr-1" />}
+                                Re-embed KB (Gemini)
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void load(statusTab)} disabled={loading || actingId !== null}>
+                                รีเฟรช
+                            </Button>
+                        </div>
                     </div>
+
+                    {notice && (
+                        <div className="mb-3 flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-3 py-2">
+                            <CheckCircle size={14} className="flex-shrink-0" />
+                            <span>{notice}</span>
+                        </div>
+                    )}
 
                     {candidates.length === 0 ? (
                         <div className="rounded-md border border-dashed border-neutral-300 px-4 py-5 text-sm text-neutral-500">
-                            ยังไม่มีข้อเสนอที่รอตรวจสอบ
+                            {statusTab === 'pending'
+                                ? 'ยังไม่มีข้อเสนอที่รอตรวจสอบ'
+                                : statusTab === 'approved'
+                                    ? 'ยังไม่มีแนวทางที่อนุมัติแล้ว'
+                                    : 'ยังไม่มีข้อเสนอที่ถูกปฏิเสธ'}
                         </div>
                     ) : (
                         <div className="space-y-3">
                             {candidates.map((candidate) => {
                                 const draft = drafts[candidate.id] ?? { terms: '', guidance: '', note: '' };
                                 const busy = actingId === candidate.id;
+                                const isPromotingThis = promoteDraft?.id === candidate.id;
                                 return (
                                     <div key={candidate.id} className="rounded-md border border-neutral-200 p-4 space-y-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <span className="text-xs font-medium rounded bg-violet-50 text-violet-700 px-2 py-1">{candidate.candidate_kind}</span>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="text-xs font-medium rounded bg-violet-50 text-violet-700 px-2 py-1">{candidate.candidate_kind}</span>
+                                                {candidate.conversation_id && (
+                                                    <Link
+                                                        to={`/chat?id=${candidate.conversation_id}`}
+                                                        className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                                                    >
+                                                        <MessageSquare size={12} />
+                                                        ดูแชทต้นทาง
+                                                    </Link>
+                                                )}
+                                            </div>
                                             <span className="text-xs text-neutral-500">พบ {candidate.occurrence_count} ครั้ง · ล่าสุด {new Date(candidate.last_seen_at).toLocaleString('th-TH')}</span>
                                         </div>
                                         <p className="text-sm text-neutral-800 break-words">{candidate.sample_text}</p>
@@ -1752,7 +1935,7 @@ function BotLearningCard() {
                                                 onChange={(e) => changeDraft(candidate.id, 'guidance', e.target.value)}
                                                 rows={3}
                                                 maxLength={1200}
-                                                placeholder="ระบุวิธีตอบหรือคำถามที่ควรถามต่อ โดยห้ามสร้างข้อเท็จจริงใหม่"
+                                                placeholder="ระบุวิธีตอบหรือคำถามที่ควรถามต่อ โดยห้ามสร้างข้อเท็จจริงใหม่ (เช่น ถ้าลูกค้าถามสต็อก ให้ถามขนาดและเบอร์ก่อน)"
                                                 className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-violet-500"
                                             />
                                         </div>
@@ -1760,12 +1943,132 @@ function BotLearningCard() {
                                             <Label className="text-xs">บันทึกทีม (ไม่บังคับ)</Label>
                                             <Input value={draft.note} onChange={(e) => changeDraft(candidate.id, 'note', e.target.value)} className="mt-1" maxLength={1000} />
                                         </div>
-                                        <div className="flex flex-wrap justify-end gap-2">
-                                            <Button type="button" variant="outline" size="sm" onClick={() => void dismiss(candidate)} disabled={busy || actingId !== null}>ไม่ใช้</Button>
-                                            <Button type="button" size="sm" onClick={() => void approve(candidate)} disabled={busy || actingId !== null} className="gap-1 bg-violet-600 hover:bg-violet-700">
-                                                {busy ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-                                                อนุมัติเป็นแนวทาง
-                                            </Button>
+
+                                        {isPromotingThis && promoteDraft && (
+                                            <div className="rounded-md border border-indigo-200 bg-indigo-50/50 p-3 space-y-2.5">
+                                                <div className="flex items-center justify-between text-xs font-semibold text-indigo-900">
+                                                    <span>
+                                                        {promoteDraft.mode === 'synonym'
+                                                            ? 'Promote เป็น Synonym (คำพ้องค้นสินค้า)'
+                                                            : 'Promote เป็น FAQ (Knowledge Base)'}
+                                                    </span>
+                                                    <button type="button" onClick={() => setPromoteDraft(null)} className="text-neutral-400 hover:text-neutral-700 text-xs">
+                                                        ปิด
+                                                    </button>
+                                                </div>
+                                                {promoteDraft.mode === 'synonym' ? (
+                                                    <div className="grid gap-2 sm:grid-cols-2">
+                                                        <div>
+                                                            <Label className="text-[11px]">คำหลัก (Canonical)</Label>
+                                                            <Input
+                                                                value={promoteDraft.canonical}
+                                                                onChange={(e) => setPromoteDraft({ ...promoteDraft, canonical: e.target.value })}
+                                                                placeholder="เช่น ผ้าทรายสายพาน"
+                                                                className="mt-1 h-8 text-xs bg-white"
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <Label className="text-[11px]">คำพ้อง / คำเรียกอื่น (คั่นด้วย comma)</Label>
+                                                            <Input
+                                                                value={promoteDraft.aliases}
+                                                                onChange={(e) => setPromoteDraft({ ...promoteDraft, aliases: e.target.value })}
+                                                                placeholder="เช่น สายพานขัด, sanding belt"
+                                                                className="mt-1 h-8 text-xs bg-white"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-2">
+                                                        <div className="grid gap-2 sm:grid-cols-2">
+                                                            <div>
+                                                                <Label className="text-[11px]">หัวข้อ FAQ</Label>
+                                                                <Input
+                                                                    value={promoteDraft.title}
+                                                                    onChange={(e) => setPromoteDraft({ ...promoteDraft, title: e.target.value })}
+                                                                    className="mt-1 h-8 text-xs bg-white"
+                                                                />
+                                                            </div>
+                                                            <div>
+                                                                <Label className="text-[11px]">แท็ก (คั่นด้วย comma)</Label>
+                                                                <Input
+                                                                    value={promoteDraft.tags}
+                                                                    onChange={(e) => setPromoteDraft({ ...promoteDraft, tags: e.target.value })}
+                                                                    className="mt-1 h-8 text-xs bg-white"
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                        <div>
+                                                            <Label className="text-[11px]">เนื้อหา FAQ (ระบบจะฝัง Vector + FTS ให้อัตโนมัติ)</Label>
+                                                            <textarea
+                                                                value={promoteDraft.content}
+                                                                onChange={(e) => setPromoteDraft({ ...promoteDraft, content: e.target.value })}
+                                                                rows={3}
+                                                                className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs resize-y"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                <div className="flex justify-end gap-2">
+                                                    <Button type="button" variant="outline" size="sm" onClick={() => setPromoteDraft(null)} disabled={busy}>
+                                                        ยกเลิก
+                                                    </Button>
+                                                    <Button type="button" size="sm" onClick={() => void submitPromote()} disabled={busy} className="bg-indigo-600 hover:bg-indigo-700 gap-1">
+                                                        {busy && <Loader2 size={13} className="animate-spin" />}
+                                                        ยืนยัน Promote
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap gap-2">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => openPromoteSynonym(candidate)}
+                                                    disabled={busy || actingId !== null}
+                                                    className="gap-1 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                                                >
+                                                    <Repeat size={13} />
+                                                    Promote เป็น Synonym
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => openPromoteFaq(candidate)}
+                                                    disabled={busy || actingId !== null}
+                                                    className="gap-1 text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                                                >
+                                                    <BookOpen size={13} />
+                                                    Promote เป็น FAQ
+                                                </Button>
+                                            </div>
+                                            <div className="flex flex-wrap gap-2">
+                                                {statusTab !== 'dismissed' && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => void revokeOrDismiss(candidate)}
+                                                        disabled={busy || actingId !== null}
+                                                        className={statusTab === 'approved' ? 'text-rose-700 border-rose-200 hover:bg-rose-50' : ''}
+                                                    >
+                                                        {statusTab === 'approved' ? 'เพิกถอน' : 'ไม่ใช้'}
+                                                    </Button>
+                                                )}
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={() => void approve(candidate)}
+                                                    disabled={busy || actingId !== null}
+                                                    className="gap-1 bg-violet-600 hover:bg-violet-700"
+                                                >
+                                                    {busy ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                                                    {statusTab === 'approved' ? 'บันทึกการแก้ไข' : 'อนุมัติเป็นแนวทาง'}
+                                                </Button>
+                                            </div>
                                         </div>
                                     </div>
                                 );

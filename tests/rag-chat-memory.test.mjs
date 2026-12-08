@@ -388,13 +388,13 @@ test("rag-chat loads memory and customer context with strict flags and isolation
   assert.match(ragSource, /trusted bot customer context unavailable/);
   assert.match(ragSource, /previousMemory\?\.locked/);
   assert.match(ragSource, /if \(!settings\.structured_memory_enabled\) \{[\s\S]*Latest customer context:/);
-  assert.match(ragSource, /const legacySummaryLimit = Math\.min\(600, settings\.max_context_chars\)/);
+  assert.match(ragSource, /const legacySummaryLimit = Math\.min\(1200, settings\.max_context_chars\)/);
   assert.match(ragSource, /`Latest customer context: \$\{safeQuery\}`\.slice\(0, legacySummaryLimit\)/);
   assert.match(ragSource, /Unknown lock state must not permit a background overwrite/);
 });
 
 test("structured memory is deterministic, free of a second model call, and runs post-response", () => {
-  assert.match(ragSource, /const GEMINI_MODELS = \["gemini-2\.5-flash", "gemini-2\.5-flash-lite"\]/);
+  assert.match(ragSource, /const GEMINI_MODELS = \["gemini-3\.5-flash-lite", "gemini-2\.5-flash-lite"\]/);
   assert.match(ragSource, /if \(!settings\.structured_memory_enabled\)/);
   assert.doesNotMatch(ragSource, /MEMORY_SUMMARY_MODEL|summarizeConversationStateWithFlashLite|buildMemorySummaryPrompt/);
   assert.match(ragSource, /const state = deterministicConversationState/);
@@ -403,7 +403,8 @@ test("structured memory is deterministic, free of a second model call, and runs 
 
   const finalStart = ragSource.lastIndexOf("const responseCriticalWrites");
   const finalPath = ragSource.slice(finalStart);
-  const doneAt = finalPath.indexOf('send({ type: "done"');
+  const doneMatch = /send\(\{\s*type:\s*"done"/.exec(finalPath);
+  const doneAt = doneMatch ? doneMatch.index : -1;
   const memoryAt = finalPath.indexOf('runInBackground("conversation_memory"');
   assert.ok(finalStart >= 0 && doneAt >= 0 && memoryAt > doneAt);
   assert.doesNotMatch(finalPath.slice(0, doneAt), /updateConversationMemoryState/);

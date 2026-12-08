@@ -1,0 +1,403 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { embedDocumentsBatch, embedQueryWithFallback } from "../supabase/functions/_shared/embeddings.mjs";
+import { buildCorsHeaders, timingSafeEqualStr } from "../supabase/functions/_shared/staff-auth.mjs";
+import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../supabase/functions/_shared/gemini-router.mjs";
+import { computeTextSimilarity, detectRepetition, stripDuplicateGreeting } from "../supabase/functions/_shared/anti-repetition.mjs";
+import { mergeFacetOnlyProductQuery, pendingProductQuestion } from "../supabase/functions/_shared/product-turn-context.mjs";
+import { conversationStateSummary, deterministicConversationState, normalizeConversationState } from "../supabase/functions/_shared/conversation-memory.mjs";
+import {
+  buildQuickRepliesFromOptions,
+  computeAvailableStock,
+  createFactLedger,
+  enforceNumberedProductList,
+  recordExactPrice,
+  recordProductRows,
+  recordQuoteResult,
+} from "../supabase/functions/_shared/fact-ledger.mjs";
+import { verifyAnswerAgainstLedger } from "../supabase/functions/_shared/fact-verifier.mjs";
+import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
+import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
+import { criticalIntent } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
+
+const vec1536 = (val = 0.01) => Array.from({ length: 1536 }, () => val);
+
+describe("1. _shared/embeddings.mjs (Gemini primary + OpenAI fallback + fail-open)", () => {
+  it("uses Gemini gemini-embedding-001 (1536d) with 1 retry on 5xx", async () => {
+    let calls = 0;
+    const mockFetch = async (url, init) => {
+      calls++;
+      assert.match(url, /gemini-embedding-001:embedContent/);
+      const body = JSON.parse(init.body);
+      assert.equal(body.outputDimensionality, 1536);
+      assert.equal(body.taskType, "RETRIEVAL_QUERY");
+      if (calls === 1) return new Response("upstream 503", { status: 503 });
+      return new Response(JSON.stringify({ embedding: { values: vec1536(0.25) } }), { status: 200 });
+    };
+    const res = await embedQueryWithFallback({
+      geminiKey: "g-key",
+      openaiKey: "o-key",
+      text: "ค่าจัดส่งเท่าไร",
+      fetchImpl: mockFetch,
+    });
+    assert.equal(calls, 2);
+    assert.equal(res.provider, "gemini");
+    assert.equal(res.model, "gemini-embedding-001");
+    assert.equal(res.vector.length, 1536);
+    assert.equal(res.errorCode, null);
+  });
+
+  it("falls back to OpenAI text-embedding-3-small on Gemini 429", async () => {
+    const mockFetch = async (url) => {
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response("quota exceeded", { status: 429 });
+      }
+      assert.match(url, /api\.openai\.com\/v1\/embeddings/);
+      return new Response(JSON.stringify({ data: [{ embedding: vec1536(0.5) }] }), { status: 200 });
+    };
+    const res = await embedQueryWithFallback({
+      geminiKey: "g-key",
+      openaiKey: "o-key",
+      text: "นโยบายการคืนสินค้า",
+      fetchImpl: mockFetch,
+    });
+    assert.equal(res.provider, "openai");
+    assert.equal(res.model, "text-embedding-3-small");
+    assert.equal(res.vector.length, 1536);
+  });
+
+  it("fails open (vector: null) on 429 or timeout when allowNull=true", async () => {
+    const rateLimited = await embedQueryWithFallback({
+      geminiKey: "g-key",
+      openaiKey: "o-key",
+      text: "query",
+      allowNull: true,
+      fetchImpl: async () => new Response("rate limit", { status: 429 }),
+    });
+    assert.equal(rateLimited.vector, null);
+    assert.equal(rateLimited.errorCode, "rate_limited");
+
+    const timedOut = await embedQueryWithFallback({
+      geminiKey: "g-key",
+      text: "query",
+      allowNull: true,
+      timeoutMs: 15,
+      fetchImpl: async (_url, init) => new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      }),
+    });
+    assert.equal(timedOut.vector, null);
+    assert.equal(timedOut.errorCode, "timeout");
+  });
+
+  it("embeds document batches via Gemini batchEmbedContents and falls back to OpenAI", async () => {
+    const res = await embedDocumentsBatch({
+      geminiKey: "g-key",
+      texts: ["chunk 1", "chunk 2"],
+      fetchImpl: async (url) => {
+        assert.match(url, /batchEmbedContents/);
+        return new Response(JSON.stringify({
+          embeddings: [{ values: vec1536(0.1) }, { values: vec1536(0.2) }],
+        }), { status: 200 });
+      },
+    });
+    assert.equal(res.provider, "gemini");
+    assert.equal(res.vectors.length, 2);
+    assert.equal(res.vectors[0].length, 1536);
+  });
+});
+
+describe("2. _shared/staff-auth.mjs (timingSafeEqualStr & buildCorsHeaders)", () => {
+  it("compares strings in constant time", () => {
+    assert.equal(timingSafeEqualStr("secret-abc-123", "secret-abc-123"), true);
+    assert.equal(timingSafeEqualStr("secret-abc-123", "secret-abc-124"), false);
+    assert.equal(timingSafeEqualStr("short", "much-longer"), false);
+    assert.equal(timingSafeEqualStr("", ""), true);
+    assert.equal(timingSafeEqualStr(null, "abc"), false);
+  });
+
+  it("restricts CORS origins and preserves Vary: Origin", () => {
+    const allowedReq = new Request("https://example.com", { headers: { origin: "https://www.jnac.online" } });
+    const h1 = buildCorsHeaders(allowedReq);
+    assert.equal(h1["Access-Control-Allow-Origin"], "https://www.jnac.online");
+    assert.equal(h1["Vary"], "Origin");
+
+    const localReq = new Request("https://example.com", { headers: { origin: "http://localhost:5173" } });
+    assert.equal(buildCorsHeaders(localReq)["Access-Control-Allow-Origin"], "http://localhost:5173");
+
+    const evilReq = new Request("https://example.com", { headers: { origin: "https://evil.example" } });
+    const hEvil = buildCorsHeaders(evilReq);
+    assert.equal(hEvil["Access-Control-Allow-Origin"], undefined);
+    assert.equal(hEvil["Vary"], "Origin");
+
+    const noOriginReq = new Request("https://example.com");
+    assert.equal(buildCorsHeaders(noOriginReq)["Access-Control-Allow-Origin"], undefined);
+  });
+});
+
+describe("3. _shared/gemini-router.mjs (Smart Routing, Caching & Retries)", () => {
+  it("routes simple greetings/FAQ to gemini-2.5-flash-lite with thinkingBudget: 0", () => {
+    const route = selectGeminiRoute({ query: "สวัสดีค่ะ เปิดกี่โมงคะ", smartRoutingEnabled: true });
+    assert.equal(route.tier, "simple");
+    assert.equal(route.primaryModel, "gemini-2.5-flash-lite");
+    assert.equal(route.models[0].thinkingBudget, 0);
+    assert.equal(route.maxOutputTokens, 1024);
+    assert.equal(route.temperature, 0.25);
+  });
+
+  it("routes complex/product/quote/image turns to gemini-3.5-flash-lite with thinkingLevel: low", () => {
+    const route = selectGeminiRoute({
+      query: "ขอราคาผ้าทรายสายพาน 20x520 เบอร์ 80 จำนวน 50 เส้น",
+      hasProductHint: true,
+      needsQuote: true,
+      smartRoutingEnabled: true,
+    });
+    assert.equal(route.tier, "complex");
+    assert.equal(route.primaryModel, "gemini-3.5-flash-lite");
+    assert.equal(route.models[0].thinkingLevel, "low");
+    assert.equal(route.models[1].model, "gemini-2.5-flash-lite");
+    assert.equal(route.models[1].thinkingBudget, 0);
+  });
+
+  it("orders static prefix before dynamic context for implicit caching", () => {
+    const ordered = buildCacheFriendlyPrompt({
+      staticSystemPrompt: "SAFETY + PERSONA + TOOLING",
+      dynamicBlocks: ["[knowledge base context]\nFAQ", "[active item]\nSKU 123"],
+    });
+    assert.equal(ordered.systemInstruction, "SAFETY + PERSONA + TOOLING");
+    assert.match(ordered.userContextBlock, /\[knowledge base context\]/);
+    assert.match(ordered.userContextBlock, /\[active item\]/);
+  });
+
+  it("retries transient 429 and falls back to secondary model", async () => {
+    const visited = [];
+    const route = selectGeminiRoute({ query: "เปรียบเทียบ SA331 กับ Mirka", hasProductHint: true });
+    const mockFetch = async (url) => {
+      const m = /models\/([^:]+):/.exec(url)?.[1];
+      visited.push(m);
+      if (m === "gemini-3.5-flash-lite") return new Response("rate limit", { status: 429 });
+      const sse = [
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "สวัสดีค่ะ" }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 } })}\n\n`,
+        "data: [DONE]\n\n",
+      ].join("");
+      return new Response(sse, { status: 200 });
+    };
+    const res = await streamGeminiWithRoute({
+      apiKey: "test-key",
+      route,
+      systemPrompt: "sys",
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      fetchImpl: mockFetch,
+      delayFn: async () => {},
+    });
+    assert.deepEqual(visited, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]);
+    assert.equal(res.model, "gemini-2.5-flash-lite");
+    assert.equal(res.fullText, "สวัสดีค่ะ");
+  });
+});
+
+describe("4. _shared/anti-repetition.mjs", () => {
+  it("computes high similarity for near-identical Thai replies and strips duplicate greetings", () => {
+    const sim = computeTextSimilarity(
+      "สวัสดีค่ะ รบกวนแจ้งขนาดและเบอร์ความละเอียดที่ต้องการนะคะ",
+      "สวัสดีค่ะ รบกวนแจ้งขนาดและเบอร์ความละเอียดที่ต้องการค่ะ",
+    );
+    assert.ok(sim > 0.72, `expected similarity > 0.72, got ${sim}`);
+
+    const stripped = stripDuplicateGreeting("สวัสดีค่ะ 🙏 รบกวนแจ้งขนาดที่ต้องการนะคะ", {
+      greetingSentRecently: true,
+      lang: "th",
+    });
+    assert.equal(stripped, "รบกวนแจ้งขนาดที่ต้องการนะคะ");
+  });
+
+  it("triggers targeted regeneration on same-intent repeat, and escalates on unresolved_streak >= 2", () => {
+    const rep = detectRepetition({
+      draft: "รบกวนแจ้งขนาดและเบอร์ความละเอียดที่ต้องการนะคะ",
+      recentBotReplies: ["รบกวนแจ้งขนาดและเบอร์ความละเอียดที่ต้องการค่ะ"],
+      sameIntent: true,
+      unresolvedStreak: 0,
+    });
+    assert.equal(rep.isDuplicate, true);
+    assert.equal(rep.shouldRegenerate, true);
+    assert.equal(rep.shouldEscalate, false);
+
+    const esc = detectRepetition({
+      draft: "รบกวนแจ้งขนาดที่ต้องการนะคะ",
+      recentBotReplies: ["รบกวนแจ้งขนาดที่ต้องการค่ะ"],
+      sameIntent: true,
+      unresolvedStreak: 2,
+    });
+    assert.equal(esc.shouldEscalate, true);
+    assert.match(esc.escalateMessage, /คุณเชอร์รี่/);
+  });
+});
+
+describe("5. _shared/product-turn-context.mjs & conversation-memory.mjs", () => {
+  it("resolves 3-turn clarification loop across history and structured_state", () => {
+    const history = [
+      { role: "user", content: "สนใจกระดาษทรายกลมหลังกาว" },
+      { role: "assistant", content: "สินค้านี้มีหลายขนาดและเบอร์ค่ะ ต้องการขนาดเท่าไรคะ" },
+      { role: "user", content: "5 นิ้ว" },
+      { role: "assistant", content: "สินค้านี้มีหลายเบอร์ความละเอียดค่ะ ต้องการเบอร์อะไรคะ" },
+    ];
+    const mergedFromHistory = mergeFacetOnlyProductQuery("เบอร์ 80", history);
+    assert.match(mergedFromHistory, /กระดาษทรายกลมหลังกาว/);
+    assert.match(mergedFromHistory, /5\s*นิ้ว/);
+    assert.match(mergedFromHistory, /เบอร์ 80/);
+
+    const state = deterministicConversationState({
+      previousState: normalizeConversationState({
+        active_intent: "product_inquiry",
+        products: [{ sku: null, name: "กระดาษทรายกลมหลังกาว", size: "5 นิ้ว", grit: null, unit: null, quantity: null }],
+        pending_questions: ["grit"],
+        greeting_sent_at: "2026-12-08T10:00:00.000Z",
+        unresolved_streak: 1,
+        last_bot_act: "clarification",
+      }),
+      query: "เบอร์ 80",
+    });
+    assert.equal(state.products[0].grit, "80");
+    assert.equal(state.unresolved_streak, 0);
+    assert.ok(conversationStateSummary(state, 1200).length <= 1200);
+
+    const mergedFromState = mergeFacetOnlyProductQuery("เบอร์ 80", history.slice(-2), state);
+    assert.match(mergedFromState, /กระดาษทรายกลมหลังกาว/);
+    assert.match(mergedFromState, /5 นิ้ว/);
+  });
+
+  it("formats available_values as clickable 1., 2., 3. options", () => {
+    const q = pendingProductQuestion({
+      selection_required: true,
+      missing_fields: ["grit"],
+      available_values: { grit: ["#60", "#80", "#120"] },
+    }, "th");
+    assert.match(q, /^1\. #60/m);
+    assert.match(q, /^2\. #80/m);
+    assert.match(q, /^3\. #120/m);
+    assert.match(q, /^6\. ไม่มีสินค้าที่ต้องการในตัวเลือก/m);
+  });
+});
+
+describe("6. _shared/fact-ledger.mjs & fact-verifier.mjs (Zero-Hallucination)", () => {
+  it("computes true available stock as Math.max(0, quantity - reserved)", () => {
+    assert.equal(computeAvailableStock({ inventory: [{ quantity: 10, reserved: 4 }, { quantity: 3, reserved: 5 }] }), 6);
+    assert.equal(computeAvailableStock({ inventory: [] }), 0);
+  });
+
+  it("builds clean quick_replies and catches fabricated SKU/price/stock/MOQ/doc_code", () => {
+    const ledger = createFactLedger();
+    recordProductRows(ledger, [{
+      sku: "2026080001",
+      name_th: "ผ้าทรายสายพาน SA331 20x520mm #80",
+      min_order_qty: 10,
+      unit: "เส้น",
+      inventory: [{ quantity: 50, reserved: 15 }],
+    }]);
+    recordExactPrice(ledger, { ok: true, sku: "2026080001", unit_price: 45, line_total: 450, quantity: 10 });
+    recordQuoteResult(ledger, { quote_created: true, quote_code: "QT-202612-0001" });
+
+    const okRes = verifyAnswerAgainstLedger({
+      answer: "ผ้าทรายสายพาน SA331 (SKU 2026080001) ราคา 45 บาท/เส้น สต็อกคงเหลือ 35 เส้น ขั้นต่ำ 10 เส้น เลขที่ใบเสนอราคา QT-202612-0001 ค่ะ",
+      ledger,
+      lang: "th",
+    });
+    assert.equal(okRes.ok, true);
+
+    const badRes = verifyAnswerAgainstLedger({
+      answer: "แนะนำ SKU 2099999999 ราคา 999 บาท สต็อกคงเหลือ 200 เส้น ขั้นต่ำ 5 เส้น เอกสาร QT-999999 ค่ะ",
+      ledger,
+      lang: "th",
+    });
+    assert.equal(badRes.ok, false);
+    assert.ok(badRes.violations.some((v) => v.type === "sku"));
+    assert.ok(badRes.violations.some((v) => v.type === "price"));
+    assert.ok(badRes.violations.some((v) => v.type === "stock"));
+    assert.ok(badRes.violations.some((v) => v.type === "moq"));
+    assert.ok(badRes.violations.some((v) => v.type === "doc_code"));
+    assert.match(badRes.fallbackAnswer, /2026080001/);
+
+    const qrs = buildQuickRepliesFromOptions([
+      "1. ผ้าทรายสายพาน SA331 20x520mm #80 (SKU 2026080001) - 45 บาท",
+      "2. จานทรายหลังอ่อน FA331 4 นิ้ว #60",
+    ]);
+    assert.equal(qrs[0].text, "ผ้าทรายสายพาน SA331 20x520mm #80");
+    assert.ok(qrs[0].label.length <= 20);
+    assert.equal(enforceNumberedProductList("✨ ตัวเลือก A\n• ตัวเลือก B"), "1. ตัวเลือก A\n2. ตัวเลือก B");
+  });
+});
+
+describe("7. _shared/line-quick-reply.mjs (Quick Reply parsing & .slice(0,5) cap)", () => {
+  it("ignores emoji bullets and long instructions, extracts clean product name", () => {
+    assert.equal(extractQuickReplies("✨ ข้อ 1\n• ข้อ 2"), undefined);
+    const parsed = extractQuickReplies("เลือกสินค้าที่ต้องการได้เลยค่ะ\n1. ผ้าทรายสายพาน SA331 20x520 #80 (SKU 2026080001) ราคา 45 บาท\n2. ผ้าทรายสายพาน SA331 20x520 #120");
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.items[0].action.text, "ผ้าทรายสายพาน SA331 20x520 #80");
+    assert.ok(parsed.items[0].action.label.length <= 20);
+  });
+
+  it("caps product images at 4 so final text bubble with quickReply is never dropped by .slice(0,5)", () => {
+    const manyImages = [1, 2, 3, 4, 5, 6].map((i) => `![img${i}](https://example.com/${i}.jpg)`).join("\n");
+    const body = `${manyImages}\n\n1. รุ่น A #60\n2. รุ่น A #80`;
+    const msgs = textToLineMessages(body);
+    assert.equal(msgs.length, 5);
+    assert.equal(msgs.filter((m) => m.type === "image").length, 4);
+    const last = msgs.at(-1);
+    assert.equal(last.type, "text");
+    assert.equal(last.quickReply.items.length, 2);
+  });
+
+  it("reads structured quote_code cleanly without result_summary truncation risk", () => {
+    assert.equal(resolveQuoteCode({ quote_code: "QT-202612-0088", tool_calls: [] }), "QT-202612-0088");
+  });
+});
+
+describe("8. _shared/active-item-context.mjs & critical-company-info.mjs regressions", () => {
+  it("treats ผ้าทรายสายพาน as a single product type rather than multiple items", () => {
+    const ctx = activeItemContext("ขอราคาผ้าทรายสายพาน 20x30 เบอร์60", []);
+    assert.equal(ctx.multiple, false);
+  });
+
+  it("detects Thai typo โลเคชั้น as company critical intent", () => {
+    assert.equal(criticalIntent("ขอ โลเคชั้นด้วยครับ เมื่อกี้คุยกับเฮียแล้วครับผม"), "company");
+  });
+
+  it("keeps multi-turn Thai price, detail, and application follow-ups on the active topic", () => {
+    const beltHistory = [
+      { role: "user", content: "มีผ้าทรายสายพานไหมครับ" },
+      { role: "assistant", content: "มีค่ะ ต้องการขนาดเท่าไหร่คะ" },
+      { role: "user", content: "ขนาด 20x30 ครับ" },
+      { role: "assistant", content: "ขนาด 20x30 มีหลายเบอร์ค่ะ" },
+      { role: "user", content: "เบอร์ 80 มีสต็อกพร้อมส่งไหม" },
+      { role: "assistant", content: "มีสต็อกพร้อมส่งค่ะ" },
+    ];
+    const beltPriceTurn = routeLatestTurn("ขอราคาต่อเส้นด้วยครับ", beltHistory);
+    assert.equal(beltPriceTurn.kind, "follow_up");
+    assert.ok(beltPriceTurn.history.length > 0);
+
+    const nonwovenHistory = [
+      { role: "user", content: "มีม้วนใยขัดสังเคราะห์ไหม" },
+      { role: "assistant", content: "มีค่ะ ใช้ขัดงานอะไรคะ" },
+    ];
+    const appTurn = routeLatestTurn("ใช้ขัดเก็บงานสแตนเลสครับ", nonwovenHistory);
+    assert.equal(appTurn.kind, "follow_up");
+    assert.ok(appTurn.history.length > 0);
+
+    const detailTurn = routeLatestTurn("ขอรายละเอียดและราคาหน่อยครับ", [
+      ...nonwovenHistory,
+      { role: "user", content: "ใช้ขัดเก็บงานสแตนเลสครับ" },
+      { role: "assistant", content: "แนะนำรุ่นสำหรับสแตนเลสค่ะ" },
+    ]);
+    assert.equal(detailTurn.kind, "follow_up");
+    assert.ok(detailTurn.history.length > 0);
+
+    const switchTurn = routeLatestTurn("ขอเปลี่ยนสินค้าเป็นจานทรายซ้อน 4 นิ้ว", [
+      { role: "user", content: "ดูผ้าทรายม้วนนิ่มครับ" },
+      { role: "assistant", content: "มีขนาดหน้ากว้างหลายแบบค่ะ" },
+    ]);
+    assert.equal(switchTurn.kind, "new_product");
+    assert.equal(switchTurn.history.length, 0);
+  });
+});

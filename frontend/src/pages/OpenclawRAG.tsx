@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ChangeEvent, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
     BrainCircuit,
     RefreshCw,
@@ -138,14 +139,14 @@ export default function OpenclawRAG() {
                 subtitle={t.rag.subtitle}
                 icon={<BrainCircuit size={20} />}
                 actions={
-                    <a
-                        href="/ask"
+                    <Link
+                        to="/ask"
                         className="inline-flex items-center gap-2 h-9 px-4 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-sm font-semibold transition"
                     >
                         <MessageCircle size={14} />
                         {t.rag.openAdminChat}
                         <ExternalLink size={11} />
-                    </a>
+                    </Link>
                 }
             />
 
@@ -359,7 +360,7 @@ function AddKnowledgeTab({
 
     function resetForm() {
         setTitle('');
-        setCategory('faq');
+        setCategory(categories[0]?.value ?? 'faq');
         setTagsInput('');
         setContent('');
         setLanguage('th');

@@ -19,6 +19,21 @@ const SAFE_PREFERENCES = new Set([
   "ตอบสั้น", "ตอบกระชับ", "ภาษาไทย", "ภาษาอังกฤษ", "thai", "english", "brief", "concise",
 ]);
 
+const SAFE_BOT_ACTS = new Set([
+  "greeting", "clarification", "product_info", "price_info", "quote", "handoff", "faq", "ack",
+]);
+
+const safeIsoTimestamp = (value) => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const ts = Date.parse(value);
+  return Number.isFinite(ts) ? new Date(ts).toISOString() : null;
+};
+
+const safeNonNegativeInt = (value, max = 20) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? Math.min(max, n) : 0;
+};
+
 const emptyState = () => ({
   active_intent: null,
   products: [],
@@ -29,6 +44,9 @@ const emptyState = () => ({
   pending_questions: [],
   preferences: [],
   last_action: null,
+  greeting_sent_at: null,
+  unresolved_streak: 0,
+  last_bot_act: null,
 });
 
 const plainObject = (value) => value && typeof value === "object" && !Array.isArray(value)
@@ -160,6 +178,9 @@ export function normalizeConversationState(input) {
     pending_questions: uniquePendingSlots(row.pending_questions),
     preferences: uniquePreferences(row.preferences),
     last_action: safeEnum(row.last_action, SAFE_ACTIONS),
+    greeting_sent_at: safeIsoTimestamp(row.greeting_sent_at),
+    unresolved_streak: safeNonNegativeInt(row.unresolved_streak, 20),
+    last_bot_act: safeEnum(row.last_bot_act, SAFE_BOT_ACTS),
   };
 }
 
@@ -180,7 +201,8 @@ export function hasUsefulConversationState(input) {
   return Boolean(
     state.active_intent || state.products.length || state.application || state.machine
     || state.material || state.confirmed_facts.length || state.pending_questions.length
-    || state.preferences.length || state.last_action,
+    || state.preferences.length || state.last_action || state.greeting_sent_at
+    || state.unresolved_streak > 0 || state.last_bot_act,
   );
 }
 
@@ -269,7 +291,7 @@ export function buildConversationContinuityPrompt(input) {
   const row = plainObject(input);
   if (!row) return "";
   const state = normalizeConversationState(row.structured_state);
-  const summary = redactConversationMemoryText(row.summary, 600)
+  const summary = redactConversationMemoryText(row.summary, 1200)
     .replace(RESTRICTED_TOKEN_RE, "")
     .replace(/\s+/g, " ")
     .trim() || null;
@@ -401,9 +423,9 @@ const slotAnswered = (slot, state, query) => {
 };
 
 /**
- * @param {{ previousState?: unknown, query?: unknown, toolOutcomes?: unknown[] }} input
+ * @param {{ previousState?: unknown, query?: unknown, toolOutcomes?: unknown[], greetingSentAt?: string | null, unresolved?: boolean, lastBotAct?: string | null }} input
  */
-export function deterministicConversationState({ previousState, query, toolOutcomes = [] }) {
+export function deterministicConversationState({ previousState, query, toolOutcomes = [], greetingSentAt = null, unresolved = false, lastBotAct = null }) {
   const previous = normalizeConversationState(previousState);
   const facets = extractTurnFacets(query);
   const safeOutcomes = (Array.isArray(toolOutcomes) ? toolOutcomes : [])
@@ -449,16 +471,22 @@ export function deterministicConversationState({ previousState, query, toolOutco
   const activeIntent = /ใบเสนอราคา|quotation|\bquote\b/iu.test(queryText) ? "quotation_request"
     : /ราคา|how\s+much|\bprice\b/iu.test(queryText) ? "product_purchase_inquiry"
     : previous.active_intent ?? (products.length ? "product_inquiry" : null);
+  const nextGreetingAt = safeIsoTimestamp(greetingSentAt) ?? previous.greeting_sent_at;
+  const nextUnresolvedStreak = unresolved ? Math.min(20, (previous.unresolved_streak || 0) + 1) : 0;
+  const nextBotAct = safeEnum(lastBotAct, SAFE_BOT_ACTS) ?? previous.last_bot_act;
   return normalizeConversationState({
     ...partial,
     active_intent: activeIntent,
     confirmed_facts: facts,
     pending_questions: [...pending],
     last_action: safeStateText(lastOutcome?.action, 120) ?? previous.last_action,
+    greeting_sent_at: nextGreetingAt,
+    unresolved_streak: nextUnresolvedStreak,
+    last_bot_act: nextBotAct,
   });
 }
 
-export function conversationStateSummary(input, maxChars = 600) {
+export function conversationStateSummary(input, maxChars = 1200) {
   const state = normalizeConversationState(input);
   const intentLabels = {
     quotation_request: "ขอจัดทำเอกสารเสนอขาย",
@@ -532,7 +560,7 @@ export function conversationStateSummary(input, maxChars = 600) {
   if (state.last_action) sections.push(`ขั้นตอนล่าสุด: ${valueLabel(state.last_action, actionLabels)}`);
 
   const summary = sections.join(" • ") || "ยังไม่มีบริบทการสนทนาที่บันทึกไว้";
-  const limit = Math.max(1, Math.min(600, Number(maxChars) || 600));
+  const limit = Math.max(1, Math.min(1200, Number(maxChars) || 1200));
   return [...summary].slice(0, limit).join("").replace(/[\s•,:;]+$/u, "");
 }
 

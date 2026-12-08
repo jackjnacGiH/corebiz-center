@@ -51,14 +51,20 @@ import {
     CheckCheck,
     Building2,
     BadgeCheck,
+    ThumbsUp,
+    ThumbsDown,
+    Lightbulb,
 } from 'lucide-react';
 import {
     chatInboxApi,
     chatProfileApi,
+    chatFeedbackApi,
+    isSafeLearningGuidanceForReview,
     type ChatChannel,
     type ChatConversation,
     type ChatConversationCursor,
     type ChatMessage,
+    type ChatMessageFeedback,
     type ChatMessagePage,
     type ChatStatus,
     type CustomerSnapshot,
@@ -138,6 +144,25 @@ const PERSISTENT_CACHE_TTL_MS = 12 * 60 * 60_000;
 const MAX_CACHED_CONVERSATIONS = 20;
 const MAX_PERSISTENT_MESSAGE_PAGES = 30;
 const MAX_PERSISTENT_CONVERSATION_LISTS = 8;
+const STAFF_OVERRIDE_WINDOW_MS = 15 * 60 * 1000;
+
+function formatBotPauseLabel(conv: ChatConversation): string | null {
+    if (conv.bot_enabled !== false) return null;
+    const reason =
+        conv.bot_pause_reason === 'staff_reply'
+            ? 'แอดมินตอบ'
+            : conv.bot_pause_reason === 'escalation'
+                ? 'ส่งต่อทีมงาน'
+                : conv.bot_pause_reason === 'manual'
+                    ? 'ปิดเอง'
+                    : null;
+    const resumeAt = conv.bot_auto_resume_at ? Date.parse(conv.bot_auto_resume_at) : NaN;
+    const resumeLabel = Number.isFinite(resumeAt) && resumeAt > Date.now()
+        ? `เปิดอัตโนมัติ ${new Date(resumeAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`
+        : null;
+    const parts = [reason, resumeLabel].filter(Boolean);
+    return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 interface CachedMessagePage extends ChatMessagePage {
     cachedAt: number;
@@ -580,6 +605,9 @@ export default function Chat() {
     const [hasOlderMessages, setHasOlderMessages] = useState(false);
     const [msgErr, setMsgErr] = useState<string | null>(null);
     const [messageReloadKey, setMessageReloadKey] = useState(0);
+    const [botToggleBusy, setBotToggleBusy] = useState(false);
+    const [feedbackByMsg, setFeedbackByMsg] = useState<Record<string, ChatMessageFeedback>>({});
+    const [queuedMsgIds, setQueuedMsgIds] = useState<Record<string, boolean>>({});
     const selectedIdRef = useRef(selectedId);
     const selectedConversationRef = useRef(selectedConversation);
     useLayoutEffect(() => {
@@ -957,6 +985,31 @@ export default function Chat() {
         }
     }, [chatCacheUserId]);
 
+    // Load existing staff feedback for bot messages in this conversation
+    useEffect(() => {
+        if (!selectedId) {
+            setFeedbackByMsg({});
+            setQueuedMsgIds({});
+            return;
+        }
+        let cancelled = false;
+        setFeedbackByMsg({});
+        setQueuedMsgIds({});
+        void chatFeedbackApi?.listForConversation?.(selectedId)
+            ?.then((rows) => {
+                if (cancelled) return;
+                const map: Record<string, ChatMessageFeedback> = {};
+                for (const r of rows) {
+                    if (!map[r.message_id]) map[r.message_id] = r;
+                }
+                setFeedbackByMsg(map);
+            })
+            ?.catch(() => {
+                /* best-effort — ignore if feedback table not yet migrated */
+            });
+        return () => { cancelled = true; };
+    }, [selectedId]);
+
     // Load messages for selected conversation + mark as read
     useEffect(() => {
         if (!selectedId) {
@@ -1310,11 +1363,23 @@ export default function Chat() {
     }
 
     const applySentMessage = useCallback((message: ChatMessage) => {
+        const isAgentMsg = message.sender_type === 'agent';
+        const autoResumeAt = isAgentMsg
+            ? new Date(Date.parse(message.created_at) + 24 * 60 * 60 * 1000).toISOString()
+            : undefined;
         const updateConversation = (conversation: ChatConversation): ChatConversation => ({
             ...conversation,
             last_message_at: message.created_at,
             last_message_preview: messagePreview(message.content),
             unread_count: 0,
+            ...(isAgentMsg
+                ? {
+                      bot_enabled: false,
+                      bot_paused_at: message.created_at,
+                      bot_pause_reason: 'staff_reply',
+                      bot_auto_resume_at: autoResumeAt ?? null,
+                  }
+                : {}),
         });
         if (selectedIdRef.current === message.conversation_id) {
             setMessages((current) => mergeMessages(current, [message]));
@@ -1441,6 +1506,22 @@ export default function Chat() {
                       }
                     : null,
             });
+            // Non-blocking self-learning signal when staff follows up within 15m after a bot reply
+            if (text) {
+                const lastBotMsg = [...messages].reverse().find((m) => m.sender_type === 'bot');
+                if (lastBotMsg) {
+                    const deltaMs = Date.parse(sent.created_at) - Date.parse(lastBotMsg.created_at);
+                    if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= STAFF_OVERRIDE_WINDOW_MS) {
+                        void chatFeedbackApi?.recordStaffOverride?.({
+                                conversationId,
+                                botMessageId: lastBotMsg.id,
+                                botMessageText: lastBotMsg.content,
+                                staffReplyText: text,
+                            })
+                            ?.catch(() => { /* best-effort background learning */ });
+                    }
+                }
+            }
             applySentMessage(sent);
             setDrafts((current) => current[conversationId] === sentDraft ? { ...current, [conversationId]: '' } : current);
             if (selectedIdRef.current === conversationId) {
@@ -1495,6 +1576,41 @@ export default function Chat() {
         }
     }
 
+    const patchSelectedConversation = useCallback((conversationId: string, patch: Partial<ChatConversation>) => {
+        setSelectedConversation((current) => (
+            current?.id === conversationId ? { ...current, ...patch } : current
+        ));
+        setConversations((current) =>
+            current.map((c) => (c.id === conversationId ? { ...c, ...patch } : c)),
+        );
+    }, []);
+
+    async function handleToggleBot() {
+        if (!selectedConv || botToggleBusy) return;
+        const convId = selectedConv.id;
+        const prevSnapshot = {
+            bot_enabled: selectedConv.bot_enabled,
+            bot_paused_at: selectedConv.bot_paused_at,
+            bot_pause_reason: selectedConv.bot_pause_reason,
+            bot_auto_resume_at: selectedConv.bot_auto_resume_at,
+        };
+        const nextEnabled = selectedConv.bot_enabled === false;
+        const optimisticPatch: Partial<ChatConversation> = nextEnabled
+            ? { bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
+            : { bot_enabled: false, bot_paused_at: new Date().toISOString(), bot_pause_reason: 'manual', bot_auto_resume_at: null };
+        setBotToggleBusy(true);
+        patchSelectedConversation(convId, optimisticPatch);
+        try {
+            await chatProfileApi.setBotEnabled(convId, nextEnabled);
+            void loadConvs();
+        } catch (e) {
+            patchSelectedConversation(convId, prevSnapshot);
+            alert((e as Error).message);
+        } finally {
+            setBotToggleBusy(false);
+        }
+    }
+
     async function handleSetStatus(s: ChatStatus) {
         if (!selectedId) return;
         try {
@@ -1506,9 +1622,10 @@ export default function Chat() {
                     return next;
                 });
             }
-            setSelectedConversation((current) => current?.id === selectedId
-                ? { ...current, status: s }
-                : current);
+            const resumePatch: Partial<ChatConversation> = s === 'resolved'
+                ? { status: s, bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
+                : { status: s };
+            patchSelectedConversation(selectedId, resumePatch);
             void loadConvs();
         } catch (e) {
             alert((e as Error).message);
@@ -1746,6 +1863,29 @@ export default function Chat() {
                                             {quoteCustomerReady ? <BadgeCheck size={11} /> : <AlertCircle size={11} />}
                                             {quoteCustomerReady ? 'ผูก CRM แล้ว' : 'รอข้อมูลออกบิล'}
                                         </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleToggleBot()}
+                                            disabled={botToggleBusy}
+                                            title={
+                                                selectedConv.bot_enabled !== false
+                                                    ? 'บอทกำลังตอบอัตโนมัติ — กดเพื่อพักบอท'
+                                                    : 'บอทถูกพักอยู่ — กดเพื่อเปิดให้บอทตอบอีกครั้ง'
+                                            }
+                                            className={cn(
+                                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60',
+                                                selectedConv.bot_enabled !== false
+                                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+                                            )}
+                                        >
+                                            <Bot size={11} />
+                                            {selectedConv.bot_enabled !== false ? 'บอทเปิด' : 'บอทพัก'}
+                                            {(() => {
+                                                const hint = formatBotPauseLabel(selectedConv);
+                                                return hint ? <span className="font-normal text-amber-700">({hint})</span> : null;
+                                            })()}
+                                        </button>
                                     </div>
                                 </div>
                                 {/* Status toggle — any → any direction */}
@@ -1814,6 +1954,11 @@ export default function Chat() {
                                     <MessageRow
                                         key={m.id}
                                         msg={m}
+                                        conversationId={selectedId ?? undefined}
+                                        feedback={feedbackByMsg[m.id]}
+                                        queued={!!queuedMsgIds[m.id]}
+                                        onFeedbackSaved={(fb) => setFeedbackByMsg((prev) => ({ ...prev, [fb.message_id]: fb }))}
+                                        onQueued={(msgId) => setQueuedMsgIds((prev) => ({ ...prev, [msgId]: true }))}
                                         onReply={(rm) => { setReplyingTo(rm); textareaRef.current?.focus(); }}
                                     />
                                 ))}
@@ -1962,6 +2107,7 @@ export default function Chat() {
                     <div className="hidden lg:flex flex-shrink-0">
                         <ContactPanel
                             conversation={selectedConv}
+                            onConversationPatched={(patch) => patchSelectedConversation(selectedConv.id, patch)}
                             customerSnapshot={quoteCustomerPreview}
                             onCustomerSnapshotChanged={(customer) => {
                                 const customerId = customer?.id ?? selectedConv.customer_id;
@@ -2155,7 +2301,23 @@ function quotedSenderLabel(senderType: string, senderName?: string | null): stri
     return senderName || 'ทีมงาน';
 }
 
-function MessageRow({ msg, onReply }: { msg: ChatMessage; onReply?: (m: ChatMessage) => void }) {
+function MessageRow({
+    msg,
+    conversationId,
+    feedback,
+    queued,
+    onFeedbackSaved,
+    onQueued,
+    onReply,
+}: {
+    msg: ChatMessage;
+    conversationId?: string;
+    feedback?: ChatMessageFeedback;
+    queued?: boolean;
+    onFeedbackSaved?: (fb: ChatMessageFeedback) => void;
+    onQueued?: (messageId: string) => void;
+    onReply?: (m: ChatMessage) => void;
+}) {
     const { t } = useLanguage();
     const isCustomer = msg.sender_type === 'customer';
     const isBot = msg.sender_type === 'bot';
@@ -2165,6 +2327,82 @@ function MessageRow({ msg, onReply }: { msg: ChatMessage; onReply?: (m: ChatMess
         ? msg.metadata.outbound_delivery
         : msg.metadata?.line_push_failed || msg.metadata?.messenger_push_failed ? 'failed' : null;
     const deliveryNeedsReview = deliveryState === 'failed' || deliveryState === 'unsupported' || deliveryState === 'pending';
+
+    const [fbBusy, setFbBusy] = useState(false);
+    const [panelMode, setPanelMode] = useState<'down' | 'queue' | null>(null);
+    const [fbReason, setFbReason] = useState('');
+    const [fbGuidance, setFbGuidance] = useState('');
+    const [sendToQueue, setSendToQueue] = useState(true);
+    const [fbErr, setFbErr] = useState<string | null>(null);
+
+    async function handleQuickThumb(rating: 'up' | 'down') {
+        if (!conversationId || fbBusy) return;
+        if (rating === 'down') {
+            setFbReason(feedback?.reason ?? '');
+            setFbGuidance(feedback?.staff_correction ?? '');
+            setSendToQueue(true);
+            setFbErr(null);
+            setPanelMode((cur) => (cur === 'down' ? null : 'down'));
+            return;
+        }
+        setFbBusy(true);
+        setFbErr(null);
+        try {
+            const saved = await chatFeedbackApi.submitFeedback({
+                messageId: msg.id,
+                conversationId,
+                rating: 'up',
+            });
+            onFeedbackSaved?.(saved);
+            setPanelMode(null);
+        } catch (e) {
+            setFbErr((e as Error).message);
+        } finally {
+            setFbBusy(false);
+        }
+    }
+
+    async function handleSubmitPanel(e: FormEvent) {
+        e.preventDefault();
+        if (!conversationId || fbBusy) return;
+        const guidance = fbGuidance.trim();
+        const reason = fbReason.trim();
+        const shouldQueue = panelMode === 'queue' || sendToQueue;
+        if (shouldQueue && guidance && !isSafeLearningGuidanceForReview(guidance)) {
+            setFbErr('แนวทางเรียนรู้ห้ามมีตัวเลขราคา สต็อก ต้นทุน เลขบัญชี เบอร์โทร อีเมล หรือเลขผู้เสียภาษี');
+            return;
+        }
+        setFbBusy(true);
+        setFbErr(null);
+        try {
+            if (panelMode === 'down') {
+                const saved = await chatFeedbackApi.submitFeedback({
+                    messageId: msg.id,
+                    conversationId,
+                    rating: 'down',
+                    reason: reason || null,
+                    staffCorrection: guidance || null,
+                });
+                onFeedbackSaved?.(saved);
+            }
+            if (shouldQueue) {
+                await chatFeedbackApi.createCandidateFromChat({
+                    conversationId,
+                    messageId: msg.id,
+                    candidateKind: 'follow_up_needed',
+                    sampleText: msg.content.slice(0, 500),
+                    approvedGuidance: guidance || null,
+                    reviewNote: reason || null,
+                });
+                onQueued?.(msg.id);
+            }
+            setPanelMode(null);
+        } catch (err) {
+            setFbErr((err as Error).message);
+        } finally {
+            setFbBusy(false);
+        }
+    }
 
     if (isSystem) {
         return (
@@ -2262,6 +2500,123 @@ function MessageRow({ msg, onReply }: { msg: ChatMessage; onReply?: (m: ChatMess
                 {deliveryNeedsReview && !isCustomer && (
                     <div className={`mt-0.5 px-1 text-[10px] ${deliveryState === 'pending' ? 'text-amber-600' : 'text-rose-500'} flex items-center gap-1 justify-end`}>
                         <AlertCircle size={11} /> {deliveryState === 'pending' ? 'รอยืนยันการส่งถึงลูกค้า' : deliveryState === 'unsupported' ? 'ช่องทางนี้ยังส่งถึงลูกค้าไม่ได้' : 'ส่งไม่ถึงลูกค้า — กรุณาตรวจสถานะช่องทาง'}
+                    </div>
+                )}
+                {isBot && conversationId && (
+                    <div className="mt-1 px-1 flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-1.5 text-[11px] text-neutral-400">
+                            <button
+                                type="button"
+                                disabled={fbBusy}
+                                onClick={() => void handleQuickThumb('up')}
+                                title="บอทตอบดี"
+                                className={cn(
+                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 border transition',
+                                    feedback?.rating === 'up'
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                        : 'border-transparent hover:border-neutral-200 hover:bg-white hover:text-emerald-600',
+                                )}
+                            >
+                                <ThumbsUp size={11} />
+                            </button>
+                            <button
+                                type="button"
+                                disabled={fbBusy}
+                                onClick={() => void handleQuickThumb('down')}
+                                title="บอทตอบไม่ตรง / ส่งแก้ไขเข้าคิวเรียนรู้"
+                                className={cn(
+                                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 border transition',
+                                    feedback?.rating === 'down'
+                                        ? 'border-rose-300 bg-rose-50 text-rose-700'
+                                        : 'border-transparent hover:border-neutral-200 hover:bg-white hover:text-rose-600',
+                                )}
+                            >
+                                <ThumbsDown size={11} />
+                            </button>
+                            <button
+                                type="button"
+                                disabled={fbBusy}
+                                onClick={() => {
+                                    setFbReason('');
+                                    setFbGuidance('');
+                                    setSendToQueue(true);
+                                    setFbErr(null);
+                                    setPanelMode((cur) => (cur === 'queue' ? null : 'queue'));
+                                }}
+                                title="ส่งข้อความนี้เข้าคิวเรียนรู้"
+                                className={cn(
+                                    'inline-flex items-center gap-1 rounded px-1.5 py-0.5 border text-[10px] transition',
+                                    queued
+                                        ? 'border-violet-200 bg-violet-50 text-violet-700'
+                                        : 'border-transparent hover:border-neutral-200 hover:bg-white hover:text-violet-600',
+                                )}
+                            >
+                                <Lightbulb size={11} />
+                                {queued ? 'ส่งเข้าคิวแล้ว' : 'ส่งเข้าคิวเรียนรู้'}
+                            </button>
+                        </div>
+                        {panelMode && (
+                            <form
+                                onSubmit={handleSubmitPanel}
+                                className="w-full max-w-sm rounded-lg border border-violet-200 bg-white p-2.5 shadow-sm space-y-2 text-left"
+                            >
+                                <div className="flex items-center justify-between text-[11px] font-semibold text-violet-800">
+                                    <span>{panelMode === 'down' ? 'ให้คะแนน 👎 และแนะนำแนวทาง' : 'ส่งเข้าคิวเรียนรู้ (Safe Learning)'}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPanelMode(null)}
+                                        className="text-neutral-400 hover:text-neutral-700"
+                                    >
+                                        <X size={12} />
+                                    </button>
+                                </div>
+                                <input
+                                    type="text"
+                                    value={fbReason}
+                                    onChange={(e) => setFbReason(e.target.value)}
+                                    placeholder="เหตุผลสั้นๆ (เช่น ตอบผิดรุ่น / ขาดขั้นตอน)"
+                                    maxLength={300}
+                                    className="w-full h-7 rounded border border-neutral-200 px-2 text-xs outline-none focus:border-violet-500"
+                                />
+                                <textarea
+                                    value={fbGuidance}
+                                    onChange={(e) => setFbGuidance(e.target.value)}
+                                    rows={2}
+                                    maxLength={800}
+                                    placeholder="แนวทางที่ควรตอบ (ไม่ใส่ตัวเลขราคา/สต็อก/ข้อมูลส่วนตัว)"
+                                    className="w-full rounded border border-neutral-200 px-2 py-1 text-xs outline-none focus:border-violet-500 resize-y"
+                                />
+                                {panelMode === 'down' && (
+                                    <label className="flex items-center gap-1.5 text-[11px] text-neutral-600 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={sendToQueue}
+                                            onChange={(e) => setSendToQueue(e.target.checked)}
+                                        />
+                                        ส่งเข้าคิวเรียนรู้ให้ทีมตรวจสอบด้วย
+                                    </label>
+                                )}
+                                {fbErr && (
+                                    <div className="text-[11px] text-rose-600">{fbErr}</div>
+                                )}
+                                <div className="flex justify-end gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPanelMode(null)}
+                                        className="px-2 py-1 rounded text-[11px] text-neutral-600 hover:bg-neutral-100"
+                                    >
+                                        ยกเลิก
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={fbBusy}
+                                        className="px-2.5 py-1 rounded text-[11px] font-medium bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50"
+                                    >
+                                        {fbBusy ? 'กำลังส่ง...' : 'บันทึก'}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
                     </div>
                 )}
             </div>

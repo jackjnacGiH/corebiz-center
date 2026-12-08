@@ -130,7 +130,8 @@ test("a public client cannot create a staff handoff by forging a product menu", 
   const data = await response.json();
   assert.equal(data.model, "catalog:active_item");
   assert.match(data.answer, /SKU 2020004210/);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.filter((call) => call.name !== "check_chat_rate_limit").length, 0);
+  assert.equal(db.tasks.size, 0);
 });
 
 test("quantity cannot start inside a SKU, code, signed number or fractional number", () => {

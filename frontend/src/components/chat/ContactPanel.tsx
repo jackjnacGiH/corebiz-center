@@ -58,6 +58,7 @@ import { useAuth } from '../../lib/AuthProvider';
 interface Props {
   conversation: ChatConversation;
   onConversationChanged?: () => void;
+  onConversationPatched?: (patch: Partial<ChatConversation>) => void;
   prefetchedNotes?: ChatContactNote[];
   customerSnapshot?: CustomerSnapshot | null;
   onCustomerSnapshotChanged?: (customer: CustomerSnapshot | null) => void;
@@ -106,9 +107,28 @@ function memoryFactLabel(value: string): string {
   return match ? `${memoryLabel(match[1])} ${memoryLabel(match[2])}` : memoryLabel(value);
 }
 
+function formatBotPauseHint(conv: ChatConversation): string | null {
+  if (conv.bot_enabled !== false) return null;
+  const reasonLabel =
+    conv.bot_pause_reason === 'staff_reply'
+      ? 'แอดมินตอบ'
+      : conv.bot_pause_reason === 'escalation'
+        ? 'ส่งต่อทีมงาน'
+        : conv.bot_pause_reason === 'manual'
+          ? 'ปิดด้วยตนเอง'
+          : null;
+  const resumeAt = conv.bot_auto_resume_at ? Date.parse(conv.bot_auto_resume_at) : NaN;
+  const resumeLabel = Number.isFinite(resumeAt) && resumeAt > Date.now()
+    ? `เปิดอัตโนมัติ ${new Date(resumeAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`
+    : null;
+  const parts = [reasonLabel, resumeLabel].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export default function ContactPanel({
   conversation,
   onConversationChanged,
+  onConversationPatched,
   prefetchedNotes,
   customerSnapshot = null,
   onCustomerSnapshotChanged,
@@ -154,6 +174,12 @@ export default function ContactPanel({
   const [custResults, setCustResults] = useState<Customer[]>([]);
   const [custSearching, setCustSearching] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
+  const [botToggleBusy, setBotToggleBusy] = useState(false);
+  const [optimisticBotEnabled, setOptimisticBotEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    setOptimisticBotEnabled(null);
+  }, [conversation.id, conversation.bot_enabled]);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryConversationId, setMemoryConversationId] = useState(conversation.id);
   const memoryScope = useAsyncScope(conversation.id);
@@ -480,13 +506,34 @@ export default function ContactPanel({
 
   // bot_enabled defaults to true if the column is missing (older conversations
   // created before migration 0014) or null.
-  const botEnabled = conversation.bot_enabled !== false;
+  const botEnabled = optimisticBotEnabled ?? (conversation.bot_enabled !== false);
+  const botPauseHint = formatBotPauseHint({
+    ...conversation,
+    bot_enabled: botEnabled,
+  });
   const handleToggleBot = async () => {
+    if (botToggleBusy) return;
+    const nextEnabled = !botEnabled;
+    const patch: Partial<ChatConversation> = nextEnabled
+      ? { bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
+      : { bot_enabled: false, bot_paused_at: new Date().toISOString(), bot_pause_reason: 'manual', bot_auto_resume_at: null };
+    setOptimisticBotEnabled(nextEnabled);
+    setBotToggleBusy(true);
+    onConversationPatched?.(patch);
     try {
-      await chatProfileApi.setBotEnabled(conversation.id, !botEnabled);
+      await chatProfileApi.setBotEnabled(conversation.id, nextEnabled);
       onConversationChanged?.();
     } catch (e) {
+      setOptimisticBotEnabled(null);
+      onConversationPatched?.({
+        bot_enabled: conversation.bot_enabled,
+        bot_paused_at: conversation.bot_paused_at,
+        bot_pause_reason: conversation.bot_pause_reason,
+        bot_auto_resume_at: conversation.bot_auto_resume_at,
+      });
       alert((e as Error).message);
+    } finally {
+      setBotToggleBusy(false);
     }
   };
 
@@ -780,12 +827,13 @@ export default function ContactPanel({
             <button
               type="button"
               onClick={() => void handleToggleBot()}
+              disabled={botToggleBusy}
               title={
                 botEnabled
                   ? 'บอทตอบลูกค้าให้ — กดเพื่อปิดเมื่อต้องการคุยเอง'
                   : 'บอทถูกปิด — ลูกค้าทักเข้ามาจะไม่มีการตอบ. กดเพื่อเปิดกลับ'
               }
-              className={`w-full h-9 flex items-center justify-between gap-1.5 px-2.5 rounded-md border transition ${
+              className={`w-full h-9 flex items-center justify-between gap-1.5 px-2.5 rounded-md border transition disabled:opacity-60 ${
                 botEnabled
                   ? 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100'
                   : 'border-amber-200 bg-amber-50 hover:bg-amber-100'
@@ -796,7 +844,7 @@ export default function ContactPanel({
                   botEnabled ? 'text-emerald-800' : 'text-amber-800'
                 }`}
               >
-                {botEnabled ? '🤖 เปิด' : '🤖 ปิด'}
+                {botToggleBusy ? '...' : botEnabled ? '🤖 เปิด' : '🤖 ปิด'}
               </span>
               <div
                 className={`relative w-8 h-4 rounded-full transition flex-shrink-0 ${
@@ -810,6 +858,11 @@ export default function ContactPanel({
                 />
               </div>
             </button>
+            {botPauseHint && (
+              <div className="mt-1 text-[10px] text-amber-700 leading-tight">
+                {botPauseHint}
+              </div>
+            )}
           </div>
         </div>
 

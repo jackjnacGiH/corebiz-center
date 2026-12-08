@@ -11,7 +11,7 @@
   "sameAuthorizedCount": 1,
   "before": {
     "authUidCalls": 5005,
-    "executionMs": 26.319,
+    "executionMs": 18.589,
     "explain": {
       "Plan": {
         "Node Type": "Aggregate",
@@ -23,8 +23,8 @@
         "Total Cost": 1355.56,
         "Plan Rows": 1,
         "Plan Width": 8,
-        "Actual Startup Time": 26.234,
-        "Actual Total Time": 26.245,
+        "Actual Startup Time": 18.5,
+        "Actual Total Time": 18.511,
         "Actual Rows": 1,
         "Actual Loops": 1,
         "Disabled": false,
@@ -50,8 +50,8 @@
             "Total Cost": 1355.55,
             "Plan Rows": 1,
             "Plan Width": 0,
-            "Actual Startup Time": 0.059,
-            "Actual Total Time": 26.189,
+            "Actual Startup Time": 0.05,
+            "Actual Total Time": 18.462,
             "Actual Rows": 1,
             "Actual Loops": 1,
             "Disabled": false,
@@ -82,14 +82,14 @@
         "Temp Read Blocks": 0,
         "Temp Written Blocks": 0
       },
-      "Planning Time": 1.449,
+      "Planning Time": 1.335,
       "Triggers": [],
-      "Execution Time": 26.319
+      "Execution Time": 18.589
     }
   },
   "after": {
     "authUidCalls": 1,
-    "executionMs": 0.32,
+    "executionMs": 0.325,
     "explain": {
       "Plan": {
         "Node Type": "Aggregate",
@@ -101,8 +101,8 @@
         "Total Cost": 104.82,
         "Plan Rows": 1,
         "Plan Width": 8,
-        "Actual Startup Time": 0.296,
-        "Actual Total Time": 0.299,
+        "Actual Startup Time": 0.298,
+        "Actual Total Time": 0.301,
         "Actual Rows": 1,
         "Actual Loops": 1,
         "Disabled": false,
@@ -127,8 +127,8 @@
             "Total Cost": 0.26,
             "Plan Rows": 1,
             "Plan Width": 16,
-            "Actual Startup Time": 0.029,
-            "Actual Total Time": 0.03,
+            "Actual Startup Time": 0.032,
+            "Actual Total Time": 0.033,
             "Actual Rows": 1,
             "Actual Loops": 1,
             "Disabled": false,
@@ -154,7 +154,7 @@
             "Total Cost": 104.55,
             "Plan Rows": 1,
             "Plan Width": 0,
-            "Actual Startup Time": 0.039,
+            "Actual Startup Time": 0.042,
             "Actual Total Time": 0.292,
             "Actual Rows": 1,
             "Actual Loops": 1,
@@ -186,9 +186,9 @@
         "Temp Read Blocks": 0,
         "Temp Written Blocks": 0
       },
-      "Planning Time": 0.097,
+      "Planning Time": 0.088,
       "Triggers": [],
-      "Execution Time": 0.32
+      "Execution Time": 0.325
     }
   }
 }

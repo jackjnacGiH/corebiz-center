@@ -45,7 +45,7 @@ export function formatProductCard(p: ProductWithInventory): string {
     lines.push(
         p.total_quantity > 0
             ? `📦 สต็อก: ${nf.format(p.total_quantity)} ${unit} (พร้อมส่ง)`
-            : `📦 สต็อก: สินค้าสั่งผลิต (ใช้เวลา ~3-5 วันทำการ)`,
+            : `📦 สต็อก: สินค้าสั่งผลิต (กรุณาสอบถามระยะเวลาผลิตกับเจ้าหน้าที่)`,
     );
     if (p.min_order_qty && p.min_order_qty > 0) {
         lines.push(`📐 ขั้นต่ำสั่งซื้อ: ${nf.format(p.min_order_qty)} ${unit}`);

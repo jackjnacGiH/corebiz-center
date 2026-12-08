@@ -36,7 +36,7 @@ test("exact model rejects neighbouring codes first but still passes family and t
 });
 
 test("the first model response is buffered until function calls are known", () => {
-  const start = source.indexOf("const r = await streamGeminiWithFallback");
+  const start = source.indexOf("const r = await streamGeminiWithRoute");
   const end = source.indexOf("llm_ms +=", start);
   const callback = source.slice(start, end);
 
@@ -84,8 +84,8 @@ test("facet-only product follow-up bypasses unrelated knowledge retrieval", () =
   const skipStart = source.indexOf("function shouldSkipRAG");
   const skipEnd = source.indexOf("const TOOL_DEFINITIONS", skipStart);
   const skipRag = source.slice(skipStart, skipEnd);
-  const routingStart = source.indexOf("const ragRoutingQuery = guidedQuery ?? (activeQuery !== query");
-  const routingEnd = source.indexOf("const systemPrompt", routingStart);
+  const routingStart = source.indexOf("const ragRoutingQuery = guidedQuery");
+  const routingEnd = source.indexOf("const staticSystemPrompt", routingStart);
   const routing = source.slice(routingStart, routingEnd);
 
   assert.match(skipRag, /extractModelCodes\(query\)\.length > 0/);
@@ -95,14 +95,14 @@ test("facet-only product follow-up bypasses unrelated knowledge retrieval", () =
 });
 
 test("latest-turn scope gates every product decision path before old history reaches the model", () => {
-  assert.match(source, /const contextHistory = persistedHistory \?\? history;[\s\S]*?const latestTurn = images\.length > 0 \|\| !CHAT_LATEST_TURN_ROUTING_ENABLED[\s\S]*?routeLatestTurn\(declinedOptions \? "6" : query, productContextHistory\)/);
+  assert.match(source, /const contextHistory = persistedHistory !== null[\s\S]*?: \(trustedCaller \? history : history\.filter\(\(item\) => item\.role === "user"\)\);[\s\S]*?const latestTurn = images\.length > 0 \|\| !CHAT_LATEST_TURN_ROUTING_ENABLED[\s\S]*?routeLatestTurn\(declinedOptions \? "6" : query, productContextHistory\)/);
   assert.match(source, /guidedProductDecision\(activeQuery, productHistory,/);
   assert.match(source, /guidedRequestedQuantity\(query, productHistory,/);
   assert.match(source, /selectToolDefinitions\(ragRoutingQuery, productHistory,/);
   assert.match(source, /\.\.\.productHistory\.map\(\(h\)/);
   assert.match(source, /recoverEmptyProductAnswer\(guidedQuery \?\? query, productHistory,/);
   assert.match(source, /activeItemPrompt\(activeContext\)/);
-  assert.match(source, /null, \/\/ Derive factual continuity from bounded message\/tool evidence/);
+  assert.match(source, /buildDynamicContextBlocks\(\s*contextText,\s*conversationMemory,\s*approvedGuidance,/);
   assert.match(source, /trustedCustomerContext && \{ \.\.\.trustedCustomerContext, history: \[\] \}/);
 });
 

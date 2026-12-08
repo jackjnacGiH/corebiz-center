@@ -8,6 +8,7 @@ import {
     TrendingUp, ShoppingCart, Package, ArrowUpRight, ArrowDownRight,
     Activity, ShoppingBag, UserPlus, Boxes, RefreshCw, FileText,
     AlertCircle, MessageSquare, CheckCircle2, Clock, Target,
+    Bot, ThumbsUp, ThumbsDown, ShieldAlert, Gauge, Sparkles,
 } from 'lucide-react';
 import {
     dashboardApi, kpiApi, orgSettingsApi,
@@ -332,6 +333,103 @@ const Dashboard = () => {
                     />
                 </>)}
             </div>
+
+            {/* ── AI Observability & Self-Learning (30 Days) ──────────── */}
+            {!loading && aiMetrics && (
+                <Card className="py-4 border-indigo-100 bg-gradient-to-r from-white via-white to-indigo-50/30">
+                    <CardContent className="px-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div className="flex items-center gap-2">
+                                <span className="grid place-items-center w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600">
+                                    <Bot size={15} />
+                                </span>
+                                <div>
+                                    <h2 className="text-sm font-semibold text-neutral-900">
+                                        AI Observability & Self-Learning ({aiMetrics.days ?? 30} วันล่าสุด)
+                                    </h2>
+                                    <p className="text-[11px] text-neutral-500">
+                                        สถิติการตอบจริงของบอท ความเร็ว Latency, Rate Limit, Verifier และคิวเรียนรู้
+                                    </p>
+                                </div>
+                            </div>
+                            <span className="text-[11px] font-medium text-neutral-500 tabular-nums">
+                                AI Runs: {(aiMetrics.runs_total ?? 0).toLocaleString()} ({aiMetrics.ok_count ?? 0} สำเร็จ)
+                            </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                            <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2.5">
+                                <div className="text-[11px] text-neutral-500 flex items-center gap-1">
+                                    <CheckCircle2 size={12} className="text-emerald-600" /> Success Rate
+                                </div>
+                                <div className="text-lg font-bold tabular-nums text-neutral-900 mt-0.5">
+                                    {(aiMetrics.success_rate_pct ?? 0).toFixed(1)}%
+                                </div>
+                                <div className="text-[10px] text-neutral-400 tabular-nums">
+                                    Verifier กันหลุด: {aiMetrics.verifier_catches ?? 0} ครั้ง
+                                </div>
+                            </div>
+                            <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2.5">
+                                <div className="text-[11px] text-neutral-500 flex items-center gap-1">
+                                    <Gauge size={12} className="text-indigo-600" /> Latency p50 / p95
+                                </div>
+                                <div className="text-lg font-bold tabular-nums text-neutral-900 mt-0.5">
+                                    {aiMetrics.p50_ms != null ? `${Math.round(aiMetrics.p50_ms)}ms` : '—'}
+                                    <span className="text-xs font-normal text-neutral-400 mx-1">/</span>
+                                    {aiMetrics.p95_ms != null ? `${Math.round(aiMetrics.p95_ms)}ms` : '—'}
+                                </div>
+                                <div className="text-[10px] text-neutral-400">ความเร็วตอบกลับ LLM</div>
+                            </div>
+                            <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2.5">
+                                <div className="text-[11px] text-neutral-500 flex items-center gap-1">
+                                    <ShieldAlert size={12} className={(aiMetrics.error_count ?? 0) > 0 ? 'text-amber-600' : 'text-neutral-400'} /> Rate-limit / Error
+                                </div>
+                                <div className={cn(
+                                    'text-lg font-bold tabular-nums mt-0.5',
+                                    (aiMetrics.error_count ?? 0) > 0 ? 'text-amber-700' : 'text-neutral-900',
+                                )}>
+                                    {aiMetrics.error_count ?? 0}
+                                </div>
+                                <div className="text-[10px] text-neutral-400 tabular-nums">
+                                    429 Rate limit: {aiMetrics.error_breakdown?.rate_limited ?? 0}
+                                </div>
+                            </div>
+                            <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2.5">
+                                <div className="text-[11px] text-neutral-500 flex items-center gap-1">
+                                    <ThumbsUp size={12} className="text-emerald-600" /> Staff Feedback
+                                </div>
+                                <div className="text-lg font-bold tabular-nums text-neutral-900 mt-0.5 flex items-center gap-2">
+                                    <span className="text-emerald-700 inline-flex items-center gap-0.5">
+                                        <ThumbsUp size={13} /> {aiMetrics.feedback_up ?? 0}
+                                    </span>
+                                    <span className="text-neutral-300 text-sm">/</span>
+                                    <span className="text-rose-600 inline-flex items-center gap-0.5">
+                                        <ThumbsDown size={13} /> {aiMetrics.feedback_down ?? 0}
+                                    </span>
+                                </div>
+                                <div className="text-[10px] text-neutral-400 tabular-nums">
+                                    {(() => {
+                                        const up = aiMetrics.feedback_up ?? 0;
+                                        const down = aiMetrics.feedback_down ?? 0;
+                                        const total = up + down;
+                                        return total > 0 ? `พอใจ ${((up / total) * 100).toFixed(0)}%` : 'ยังไม่มีคะแนน';
+                                    })()}
+                                </div>
+                            </div>
+                            <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2.5">
+                                <div className="text-[11px] text-neutral-500 flex items-center gap-1">
+                                    <Sparkles size={12} className="text-violet-600" /> Learning Queue
+                                </div>
+                                <div className="text-lg font-bold tabular-nums text-violet-700 mt-0.5">
+                                    {aiMetrics.learning_pending ?? 0} <span className="text-xs font-normal text-neutral-500">รอตรวจ</span>
+                                </div>
+                                <div className="text-[10px] text-neutral-400 tabular-nums">
+                                    อนุมัติใช้จริง: {aiMetrics.learning_approved ?? 0} กฎ
+                                </div>
+                            </div>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* ── Charts Row ──────────────────────────────────────────── */}
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">

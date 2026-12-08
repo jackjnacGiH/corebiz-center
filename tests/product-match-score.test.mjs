@@ -8,6 +8,7 @@ import { pendingProductQuestion } from "../supabase/functions/_shared/product-tu
 import { guardNumericSellingPriceAnswer } from "../supabase/functions/_shared/price-answer-guard.mjs";
 import { guidedExactProductAnswer } from "../supabase/functions/_shared/guided-product-selection.mjs";
 import { messengerQuickReplies, pageEvents } from "../supabase/functions/_shared/facebook-channel.mjs";
+import { extractQuickReplies as sharedExtractQuickReplies } from "../supabase/functions/_shared/line-quick-reply.mjs";
 
 const product = { sku: "2020000992", name_th: 'กระดาษทรายกลมสักหลาด SA331 5" #1500', name_en: 'DEERFOS Velcro Sanding Disc 5" #1500', brand: "DEERFOS" };
 const generic = { candidateProductType: "sanding_disc" };
@@ -81,9 +82,7 @@ test("deterministic offer survives numeric price guard without inventing a price
   assert.equal(guarded.guarded, false);
 });
 test("LINE shows a button even for one candidate; it sends the exact product name", () => {
-  const source = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
-  const block = source.slice(source.indexOf("function extractQuickReplies("), source.indexOf("function textToLineMessages("));
-  const extract = new Function(stripTypeScriptTypes(block) + "\nreturn extractQuickReplies;")();
+  const extract = sharedExtractQuickReplies;
   const buttons = extract(pendingProductQuestion(result()));
   assert.equal(extract(`1. ${product.name_th}`).items.length, 1);
   assert.equal(buttons.items[0].action.text, product.name_th);
@@ -124,9 +123,7 @@ test("LINE shows a button even for one candidate; it sends the exact product nam
 });
 
 test("LINE and Messenger preserve staff option 6 after one to five products", () => {
-  const source = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
-  const block = source.slice(source.indexOf("function extractQuickReplies("), source.indexOf("function textToLineMessages("));
-  const extract = new Function(stripTypeScriptTypes(block) + "\nreturn extractQuickReplies;")();
+  const extract = sharedExtractQuickReplies;
   for (const [option, title] of [
     ["ไม่มีสินค้าที่ต้องการในตัวเลือก", "6. ไม่มีในตัวเลือก"],
     ["None of these products match", "6. None of these"],

@@ -49,7 +49,13 @@ interface PendingImage {
 
 const STORAGE_KEY = 'jnac_customer_chat_v1';
 const SESSION_KEY = 'jnac_customer_session_id_v1';
+const CONV_ID_KEY = 'corebiz_chat_conv_id';
+const LAST_REPLY_AT_KEY = 'corebiz_chat_last_reply_at';
 const MAX_PERSISTED_TURNS = 30;
+
+function generateSessionId(): string {
+    return crypto.randomUUID?.() ?? `s-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
 
 /**
  * Get-or-create a per-visitor session ID stored in localStorage. The
@@ -62,13 +68,33 @@ function getOrCreateSessionId(): string {
     if (typeof window === 'undefined') return '';
     try {
         const existing = window.localStorage.getItem(SESSION_KEY);
-        if (existing && existing.length >= 8) return existing;
-        const fresh = (crypto.randomUUID?.() ?? `s-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        if (existing && existing.length >= 16 && existing.length <= 160) return existing;
+        const fresh = generateSessionId();
         window.localStorage.setItem(SESSION_KEY, fresh);
         return fresh;
     } catch {
         // localStorage disabled — fall back to in-memory id for this session only
-        return `s-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        return generateSessionId();
+    }
+}
+
+function loadPersistedValue(key: string): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        const v = window.localStorage.getItem(key);
+        return v && v.trim() ? v.trim() : null;
+    } catch {
+        return null;
+    }
+}
+
+function savePersistedValue(key: string, value: string | null) {
+    if (typeof window === 'undefined') return;
+    try {
+        if (value) window.localStorage.setItem(key, value);
+        else window.localStorage.removeItem(key);
+    } catch {
+        /* storage disabled */
     }
 }
 
@@ -258,10 +284,11 @@ export default function CustomerChat() {
     }
     const [loading, setLoading] = useState(false);
     /** DB id of the persisted chat_conversations row (received from the
-     *  Edge Function after the first message). Used to scope the
-     *  realtime subscription to messages from THIS chat only. */
-    const [conversationId, setConversationId] = useState<string | null>(null);
+     *  Edge Function after the first message, and persisted across refreshes).
+     *  Used to resume polling for staff replies immediately on reload. */
+    const [conversationId, setConversationId] = useState<string | null>(() => loadPersistedValue(CONV_ID_KEY));
     const sessionIdRef = useRef<string>(getOrCreateSessionId());
+    const lastReplyAtRef = useRef<string | null>(loadPersistedValue(LAST_REPLY_AT_KEY));
     const scrollRef = useRef<HTMLDivElement>(null);
 
     // Make body transparent so the host page (jnac.co.th) shows through
@@ -288,7 +315,15 @@ export default function CustomerChat() {
     useEffect(() => {
         function onCmd(e: MessageEvent) {
             try {
-                if (!new URL(e.origin).hostname.endsWith('jnac.online')) return;
+                const url = new URL(e.origin);
+                const host = url.hostname;
+                const allowed =
+                    url.protocol === 'https:' &&
+                    (host === 'www.jnac.co.th' ||
+                        host === 'jnac.co.th' ||
+                        host === 'jnac.online' ||
+                        host.endsWith('.jnac.online'));
+                if (!allowed) return;
             } catch { return; }
             const d = e.data as { type?: string; action?: string } | null;
             if (!d || typeof d !== 'object' || d.type !== 'corebiz-widget-cmd') return;
@@ -324,15 +359,17 @@ export default function CustomerChat() {
                 const db = supabase as any;
                 const { data, error } = await db.rpc('get_livechat_replies', {
                     p_session_id: sessionIdRef.current,
-                    p_after: null,
+                    p_after: lastReplyAtRef.current,
                 });
                 if (error) throw error;
                 if (cancelled) return;
-                for (const row of (data ?? []) as Array<{
+                const rows = (data ?? []) as Array<{
                     id: string;
                     sender_name?: string | null;
                     content: string;
-                }>) {
+                    created_at?: string | null;
+                }>;
+                for (const row of rows) {
                     const name = row.sender_name && !row.sender_name.includes('@') ? row.sender_name : null;
                     setTurns((prev) => prev.some((t) => t.id === `db-${row.id}`)
                         ? prev
@@ -341,6 +378,10 @@ export default function CustomerChat() {
                             role: 'assistant',
                             content: name ? `${name}: ${row.content}` : row.content,
                         }]);
+                    if (row.created_at && (!lastReplyAtRef.current || row.created_at > lastReplyAtRef.current)) {
+                        lastReplyAtRef.current = row.created_at;
+                        savePersistedValue(LAST_REPLY_AT_KEY, row.created_at);
+                    }
                 }
             } catch (e) {
                 console.warn('[CustomerChat] reply polling failed:', e);
@@ -439,10 +480,11 @@ export default function CustomerChat() {
             setTurns((prev) =>
                 prev.map((t) => (t.id !== assistantId ? t : { ...t, streaming: false })),
             );
-            // Capture conversation id once known — enables realtime
-            // subscription to admin replies
+            // Capture & persist conversation id once known — enables polling
+            // for admin replies immediately across page refreshes.
             if (result.conversation_id && result.conversation_id !== conversationId) {
                 setConversationId(result.conversation_id);
+                savePersistedValue(CONV_ID_KEY, result.conversation_id);
             }
         } catch (e) {
             const errMsg = (e as Error).message;
@@ -477,9 +519,17 @@ export default function CustomerChat() {
 
     function resetChat() {
         const fresh: ChatTurn = { id: 'welcome', role: 'assistant', content: WELCOME_MESSAGE };
+        const nextSessionId = generateSessionId();
+        sessionIdRef.current = nextSessionId;
+        lastReplyAtRef.current = null;
+        setConversationId(null);
+        setPendingImage(null);
         setTurns([fresh]);
         try {
+            window.localStorage.setItem(SESSION_KEY, nextSessionId);
             window.localStorage.removeItem(STORAGE_KEY);
+            window.localStorage.removeItem(CONV_ID_KEY);
+            window.localStorage.removeItem(LAST_REPLY_AT_KEY);
         } catch { /* noop */ }
     }
 

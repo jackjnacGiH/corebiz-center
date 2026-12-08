@@ -1,25 +1,11 @@
 /**
- * line-push v3 — admin → LINE push, with markdown images + quoted replies
- *
- * v3: accept an optional `quote_token` — when present, attach it to the first
- * text message so the customer sees a native LINE quoted reply (like LINE OA's
- * "reply to message"). The token comes from the customer message being replied
- * to (captured by line-webhook in metadata.quote_token).
- *
- * v2: split markdown ![alt](url) into native LINE image messages instead of
- * leaving raw markdown in the text.
+ * line-push v4 — admin → LINE push, with restricted CORS, staff auth, and 6,000ms timeout
  */
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { buildCorsHeaders, requireStaff } from "../_shared/staff-auth.mjs";
 
-import { requireStaff } from '../_shared/staff-auth.mjs';
-
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
+const LINE_PUSH_TIMEOUT_MS = 6_000;
 const BLOCKED_NOTICE_MARKER = /(?:🚨\s*)?ประกาศแจ้งเตือนสำคัญ/iu;
 const BLOCKED_NOTICE_FINGERPRINT = /(?:LINE\s*Official\s*Account|LINE\s*OA)[\s\S]{0,600}(?:งดการติดต่อ|ตอบกลับ|กดลิงก์)[\s\S]{0,600}(?:โทรศัพท์เท่านั้น|080161700)/iu;
 
@@ -55,20 +41,29 @@ function textToLineMessages(text: string): LineMessage[] {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: CORS_HEADERS });
+  const cors = buildCorsHeaders(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  const auth = await requireStaff(admin, req, ["owner","admin","staff"]);
-  if (auth.error) return new Response(JSON.stringify({ ok: false, error: auth.error }), { status: auth.status, headers: { "Content-Type": "application/json", ...CORS_HEADERS } });
+  const auth = await requireStaff(admin, req, ["owner", "admin", "staff"], serviceKey);
+  if (auth.error) {
+    return new Response(JSON.stringify({ ok: false, error: auth.error }), {
+      status: auth.status,
+      headers: { "Content-Type": "application/json", ...cors },
+    });
+  }
 
   let body: { conversation_id?: string; text?: string; quote_token?: string } = {};
-  try { body = await req.json(); } catch {
+  try {
+    body = await req.json();
+  } catch {
     return new Response(JSON.stringify({ ok: false, error: "invalid_json" }), {
-      status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
@@ -77,42 +72,60 @@ Deno.serve(async (req: Request) => {
   const quoteToken = (body.quote_token ?? "").trim();
   if (!conversationId || !text) {
     return new Response(JSON.stringify({ ok: false, error: "missing_conversation_or_text" }), {
-      status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
   if (containsBlockedEmergencyNotice(text)) {
     console.warn("LINE push blocked by outbound safety filter", { conversationId });
     return new Response(JSON.stringify({ ok: false, error: "outbound_content_blocked" }), {
-      status: 422, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 422,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
-  // Enforce the same room access as the caller's RLS, rather than a service-role lookup.
-  const callerDb = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization")! } }, auth: { persistSession: false } });
-  const { data: conv, error: convErr } = await callerDb.from("chat_conversations")
-    .select("channel, external_id").eq("id", conversationId).maybeSingle();
+  // Enforce the same room access as the caller's RLS unless called with service_role.
+  const convQueryDb = auth.actor?.role === "service_role"
+    ? admin
+    : createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: req.headers.get("Authorization")! } },
+      auth: { persistSession: false },
+    });
+  const { data: conv, error: convErr } = await convQueryDb
+    .from("chat_conversations")
+    .select("channel, external_id")
+    .eq("id", conversationId)
+    .maybeSingle();
   if (convErr || !conv) {
     return new Response(JSON.stringify({ ok: false, error: "conversation_not_found" }), {
-      status: 404, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 404,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
   if (conv.channel !== "line") {
     return new Response(JSON.stringify({ ok: false, error: "not_a_line_conversation" }), {
-      status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
   const lineUserId = conv.external_id as string | null;
   if (!lineUserId) {
     return new Response(JSON.stringify({ ok: false, error: "missing_line_user_id" }), {
-      status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
-  const { data: channel, error: chErr } = await admin.from("line_channels")
-    .select("channel_access_token").eq("is_active", true).limit(1).maybeSingle();
+  const { data: channel, error: chErr } = await admin
+    .from("line_channels")
+    .select("channel_access_token")
+    .eq("is_active", true)
+    .limit(1)
+    .maybeSingle();
   if (chErr || !channel) {
     return new Response(JSON.stringify({ ok: false, error: "no_active_line_channel" }), {
-      status: 503, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 503,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
@@ -123,24 +136,52 @@ Deno.serve(async (req: Request) => {
     if (firstText) firstText.quoteToken = quoteToken;
   }
 
-  const pushRes = await fetch("https://api.line.me/v2/bot/message/push", {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${(channel as { channel_access_token: string }).channel_access_token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ to: lineUserId, messages }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("LINE push timed out", "TimeoutError")),
+    LINE_PUSH_TIMEOUT_MS,
+  );
+  let pushRes: Response;
+  try {
+    pushRes = await fetch("https://api.line.me/v2/bot/message/push", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${(channel as { channel_access_token: string }).channel_access_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ to: lineUserId, messages }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const timedOut = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+    return new Response(
+      JSON.stringify({ ok: false, error: timedOut ? "line_push_timeout" : "line_push_network_error" }),
+      { status: timedOut ? 504 : 502, headers: { "Content-Type": "application/json", ...cors } },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
   const pushBody = await pushRes.json().catch(() => ({}));
   if (!pushRes.ok) {
     return new Response(JSON.stringify({ ok: false, error: "line_push_failed", details: pushBody, status: pushRes.status }), {
-      status: 502, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      status: 502,
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
 
-  const { error: auditError } = await admin.from("audit_logs").insert({ actor_id: auth.actor.id, action: "chat.line.push", target_type: "conversation", target_id: conversationId, detail: { sent: messages.length } });
-  if (auditError) console.error("line_push_audit_failed", { conversationId, code: auditError.code });
+  if (auth.actor?.id) {
+    const { error: auditError } = await admin.from("audit_logs").insert({
+      actor_id: auth.actor.id,
+      action: "chat.line.push",
+      target_type: "conversation",
+      target_id: conversationId,
+      detail: { sent: messages.length },
+    });
+    if (auditError) console.error("line_push_audit_failed", { conversationId, code: auditError.code });
+  }
   return new Response(JSON.stringify({ ok: true, sent: messages.length }), {
-    status: 200, headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+    status: 200,
+    headers: { "Content-Type": "application/json", ...cors },
   });
 });

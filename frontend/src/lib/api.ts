@@ -1622,6 +1622,20 @@ export interface AIMetrics {
   tasks_pending: number;
   tasks_done_this_month: number;
   ai_utilization_pct: number;
+  days?: number;
+  runs_total?: number;
+  ok_count?: number;
+  error_count?: number;
+  success_rate_pct?: number;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+  error_breakdown?: Record<string, number>;
+  model_breakdown?: Record<string, number>;
+  learning_pending?: number;
+  learning_approved?: number;
+  feedback_up?: number;
+  feedback_down?: number;
+  verifier_catches?: number;
 }
 
 export interface PaymentBreakdown {
@@ -1703,14 +1717,39 @@ export const kpiApi = {
     const now = new Date();
     const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
     const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
-    const [{ count: convThis }, { count: convLast }] = await Promise.all([
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const [{ count: convThis }, { count: convLast }, obsRes] = await Promise.all([
       supabase.from('chat_conversations').select('id', { count: 'exact', head: true }).gte('created_at', thisMonthStart),
       supabase.from('chat_conversations').select('id', { count: 'exact', head: true }).gte('created_at', lastMonthStart).lt('created_at', thisMonthStart),
+      db.rpc('get_ai_observability_metrics', { p_days: 30 }).then((r: { data: Record<string, unknown> | null; error: unknown }) => r).catch(() => ({ data: null, error: true })),
     ]);
-    const tasks_done_this_month = 0;
-    const tasks_pending = 0;
-    const ai_utilization_pct = 0;
-    return { conversations_this_month: convThis ?? 0, conversations_last_month: convLast ?? 0, tasks_pending, tasks_done_this_month, ai_utilization_pct };
+    const obs = (!obsRes?.error && obsRes?.data && typeof obsRes.data === 'object')
+      ? (obsRes.data as Record<string, unknown>)
+      : {};
+    const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback);
+    const nullableNum = (v: unknown) => (v === null || v === undefined ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+    return {
+      conversations_this_month: convThis ?? 0,
+      conversations_last_month: convLast ?? 0,
+      tasks_pending: num(obs.tasks_pending),
+      tasks_done_this_month: num(obs.tasks_done_this_month),
+      ai_utilization_pct: num(obs.ai_utilization_pct),
+      days: num(obs.days, 30),
+      runs_total: num(obs.runs_total),
+      ok_count: num(obs.ok_count),
+      error_count: num(obs.error_count),
+      success_rate_pct: num(obs.success_rate_pct),
+      p50_ms: nullableNum(obs.p50_ms),
+      p95_ms: nullableNum(obs.p95_ms),
+      error_breakdown: (obs.error_breakdown && typeof obs.error_breakdown === 'object' ? obs.error_breakdown : {}) as Record<string, number>,
+      model_breakdown: (obs.model_breakdown && typeof obs.model_breakdown === 'object' ? obs.model_breakdown : {}) as Record<string, number>,
+      learning_pending: num(obs.learning_pending),
+      learning_approved: num(obs.learning_approved),
+      feedback_up: num(obs.feedback_up),
+      feedback_down: num(obs.feedback_down),
+      verifier_catches: num(obs.verifier_catches),
+    };
   },
 
   async getPaymentBreakdown(): Promise<PaymentBreakdown[]> {
@@ -2707,9 +2746,12 @@ export interface ChatConversation {
   billing_address?: Record<string, unknown> | null;
   shipping_address?: Record<string, unknown> | null;
   last_customer_message_at?: string | null;
-  // Bot pause toggle (migration 0014) — defaults to true (bot replies).
-  // When false, rag-chat/line-webhook skip the auto-reply for this chat.
+  // Bot pause toggle (migration 0014 + chatbot v2 auto-pause/resume) — defaults to true.
+  // When false, rag-chat/line-webhook skip the auto-reply until resumed or bot_auto_resume_at passes.
   bot_enabled?: boolean;
+  bot_paused_at?: string | null;
+  bot_pause_reason?: 'staff_reply' | 'manual' | 'escalation' | string | null;
+  bot_auto_resume_at?: string | null;
   // Company name pulled from the contact's tax_invoice note (for the inbox
   // list). Populated by listConversations, not a real column.
   company?: string | null;
@@ -3529,8 +3571,26 @@ export interface BotLearningCandidateReview {
   review_note?: string;
 }
 
-function isSafeLearningGuidanceForReview(value: string): boolean {
-  return !/(?:\bcost\b|\bmargin\b|\bprice\b|\bstock\b|\binventory\b|\bPO\b|purchase\s*order|bank\s*account|payment|address|e-?mail|phone|ราคา|ราคาทุน|สต็อก|คงเหลือ|จำนวน|ใบสั่งซื้อ|บัญชีธนาคาร|ชำระเงิน|ที่อยู่|อีเมล|เบอร์โทร)/iu.test(value);
+export function isSafeLearningGuidanceForReview(value: string): boolean {
+  const s = value.trim();
+  if (!s) return false;
+  const patterns = [
+    // Concrete numeric prices (e.g. ฿150, 150 บาท, 150 THB, ราคา: 200)
+    /(?:฿\s*\d|\d[\d,.]*\s*(?:บาท|baht|thb)\b|(?:ราคา|price)\s*[:=]\s*\d|(?:ราคา|price)\s+\d[\d,.]*)/iu,
+    // Concrete stock/inventory counts (e.g. สต็อก 10, คงเหลือ 5 ชิ้น, stock: 12)
+    /(?:(?:สต็อก|คงเหลือ|stock|inventory|มีของ|พร้อมส่ง)\s*[:=]?\s*\d+|\d[\d,.]*\s*(?:ชิ้น|แผ่น|อัน|กล่อง|ม้วน|เส้น|ใบ|ชุด|pack|pcs?)\s*(?:ในสต็อก|คงเหลือ|พร้อมส่ง))/iu,
+    // Cost / margin / wholesale leaks
+    /(?:\b(?:cost|margin|markup|wholesale)\b|ราคาทุน|ต้นทุน|กำไร|ส่วนต่าง)/iu,
+    // Bank account numbers / payment digits
+    /(?:\b\d{3}[-\s]?\d[-\s]?\d{5}[-\s]?\d\b|(?:เลขที่บัญชี|บัญชีธนาคาร|พร้อมเพย์|bank\s*account|promptpay)\s*[:=]?\s*[\d-]{6,})/iu,
+    // Phone numbers (+66 / 0xxxxxxxxx)
+    /(?:^|[^\d])(?:(?:\+|00)?66|0)(?:[\s./()-]*\d){8,9}(?:[^\d]|$)/u,
+    // 13-digit Thai Tax ID / National ID
+    /(?:^|[^\d])(?:\d[\s./()_-]*){12}\d(?:[^\d]|$)/u,
+    // Email addresses
+    /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu,
+  ];
+  return !patterns.some((re) => re.test(s));
 }
 
 async function callBotLearning(action: string, payload: Record<string, unknown> = {}) {
@@ -3575,7 +3635,7 @@ export const botLearningApi = {
       throw new Error('กรุณาระบุคำกระตุ้นและคำแนะนำก่อนอนุมัติ');
     }
     if (!isSafeLearningGuidanceForReview(guidance)) {
-      throw new Error('คำแนะนำสำหรับการเรียนรู้ห้ามมีราคา สต็อก PO การชำระเงิน หรือข้อมูลส่วนบุคคล');
+      throw new Error('คำแนะนำสำหรับการเรียนรู้ห้ามมีตัวเลขราคา สต็อก ต้นทุน/กำไร เลขบัญชี เบอร์โทร อีเมล หรือเลขผู้เสียภาษี');
     }
     await callBotLearning('approve_candidate', {
       id,
@@ -3583,10 +3643,174 @@ export const botLearningApi = {
     });
   },
 
+  async updateApprovedCandidate(id: string, review: BotLearningCandidateReview): Promise<void> {
+    const triggerTerms = [...new Set(review.trigger_terms.map((term) => term.trim()).filter(Boolean))].slice(0, 8);
+    const guidance = review.approved_guidance.trim();
+    if (!triggerTerms.length || !guidance) {
+      throw new Error('กรุณาระบุคำกระตุ้นและคำแนะนำก่อนบันทึก');
+    }
+    if (!isSafeLearningGuidanceForReview(guidance)) {
+      throw new Error('คำแนะนำสำหรับการเรียนรู้ห้ามมีตัวเลขราคา สต็อก ต้นทุน/กำไร เลขบัญชี เบอร์โทร อีเมล หรือเลขผู้เสียภาษี');
+    }
+    await callBotLearning('update_approved_candidate', {
+      id,
+      review: { trigger_terms: triggerTerms, approved_guidance: guidance, review_note: review.review_note?.trim() || null },
+    });
+  },
+
+  async revokeCandidate(id: string, reviewNote?: string): Promise<void> {
+    await callBotLearning('revoke_candidate', { id, review_note: reviewNote?.trim() || null });
+  },
+
   async dismissCandidate(id: string, reviewNote?: string): Promise<void> {
     await callBotLearning('dismiss_candidate', { id, review_note: reviewNote?.trim() || null });
   },
 
+  async promoteToSynonym(id: string, input: { canonical: string; aliases: string[]; notes?: string | null }): Promise<void> {
+    const canonical = input.canonical.trim();
+    const aliases = [...new Set(input.aliases.map((a) => a.trim()).filter(Boolean))];
+    if (!canonical || aliases.length === 0) {
+      throw new Error('กรุณาระบุคำหลัก (canonical) และคำพ้องอย่างน้อย 1 คำ');
+    }
+    await callBotLearning('promote_to_synonym', {
+      id,
+      canonical,
+      aliases,
+      notes: input.notes?.trim() || null,
+    });
+  },
+
+  async promoteToKb(
+    id: string,
+    input: {
+      title: string;
+      content: string;
+      category?: string;
+      tags?: string[];
+      language?: 'th' | 'en' | 'mixed';
+      visibility?: 'public' | 'internal';
+    },
+  ): Promise<{ source_path?: string; chunks_count?: number }> {
+    const title = input.title.trim();
+    const content = input.content.trim();
+    if (!title || !content) {
+      throw new Error('กรุณาระบุหัวข้อและเนื้อหาสำหรับ Knowledge Base');
+    }
+    const result = await callBotLearning('promote_to_kb', {
+      id,
+      title,
+      content,
+      category: input.category?.trim() || 'faq',
+      tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+      language: input.language ?? 'th',
+      visibility: input.visibility ?? 'public',
+    });
+    return {
+      source_path: typeof result.source_path === 'string' ? result.source_path : undefined,
+      chunks_count: typeof result.chunks_count === 'number' ? result.chunks_count : undefined,
+    };
+  },
+
+  async reembedAllKnowledge(batchSize = 20): Promise<{ total: number; updated: number; provider?: string; model?: string }> {
+    const result = await callBotLearning('reembed_all_knowledge', { batch_size: batchSize });
+    return {
+      total: Number(result.total ?? 0),
+      updated: Number(result.updated ?? 0),
+      provider: typeof result.provider === 'string' ? result.provider : undefined,
+      model: typeof result.model === 'string' ? result.model : undefined,
+    };
+  },
+
+};
+
+export interface ChatMessageFeedback {
+  id: string;
+  message_id: string;
+  conversation_id: string;
+  rating: 'up' | 'down';
+  reason: string | null;
+  staff_correction: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export const chatFeedbackApi = {
+  async listForConversation(conversationId: string): Promise<ChatMessageFeedback[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data, error } = await db
+      .from('chat_message_feedback')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data ?? []) as ChatMessageFeedback[];
+  },
+
+  async submitFeedback(input: {
+    messageId: string;
+    conversationId: string;
+    rating: 'up' | 'down';
+    reason?: string | null;
+    staffCorrection?: string | null;
+  }): Promise<ChatMessageFeedback> {
+    const { data: userData } = await supabase.auth.getUser();
+    const userId = userData.user?.id ?? null;
+    if (!userId) throw new Error('กรุณาเข้าสู่ระบบก่อนให้คะแนน');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data, error } = await db
+      .from('chat_message_feedback')
+      .upsert(
+        {
+          message_id: input.messageId,
+          conversation_id: input.conversationId,
+          rating: input.rating,
+          reason: input.reason?.trim() || null,
+          staff_correction: input.staffCorrection?.trim() || null,
+          created_by: userId,
+        },
+        { onConflict: 'message_id,created_by' },
+      )
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data as ChatMessageFeedback;
+  },
+
+  async createCandidateFromChat(input: {
+    conversationId: string;
+    messageId?: string | null;
+    candidateKind?: BotLearningCandidateKind;
+    sampleText: string;
+    triggerTerms?: string[];
+    approvedGuidance?: string | null;
+    reviewNote?: string | null;
+  }): Promise<void> {
+    await callBotLearning('create_candidate', {
+      conversation_id: input.conversationId,
+      message_id: input.messageId ?? null,
+      candidate_kind: input.candidateKind ?? 'follow_up_needed',
+      sample_text: input.sampleText,
+      trigger_terms: input.triggerTerms ?? [],
+      approved_guidance: input.approvedGuidance?.trim() || null,
+      review_note: input.reviewNote?.trim() || null,
+    });
+  },
+
+  async recordStaffOverride(input: {
+    conversationId: string;
+    botMessageId?: string | null;
+    botMessageText?: string | null;
+    staffReplyText: string;
+  }): Promise<void> {
+    await callBotLearning('record_staff_override', {
+      conversation_id: input.conversationId,
+      bot_message_id: input.botMessageId ?? null,
+      bot_message_text: input.botMessageText ?? null,
+      staff_reply_text: input.staffReplyText,
+    });
+  },
 };
 
 // =========================================================================
@@ -3678,15 +3902,17 @@ export const chatProfileApi = {
     if (error) throw error;
   },
 
-  /** Per-conversation bot toggle (migration 0014). bot_enabled column not
-   *  yet in database.types.ts — cast through unknown. */
+  /** Per-conversation bot toggle (migration 0014 + v2 pause metadata). */
   async setBotEnabled(conversationId: string, enabled: boolean): Promise<void> {
+    const patch = enabled
+      ? { bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
+      : { bot_enabled: false, bot_paused_at: new Date().toISOString(), bot_pause_reason: 'manual', bot_auto_resume_at: null };
     const { error } = await (supabase.from('chat_conversations') as unknown as {
-      update: (p: { bot_enabled: boolean }) => {
+      update: (p: typeof patch) => {
         eq: (col: string, v: string) => Promise<{ error: Error | null }>;
       };
     })
-      .update({ bot_enabled: enabled })
+      .update(patch)
       .eq('id', conversationId);
     if (error) throw error;
   },

@@ -33,6 +33,7 @@ export async function ragRuntime(admin, completions = [], extraOverrides = {}) {
     recordAiRun: async () => {}, recordFailedAiRun: () => {}, updateConversationMemoryState: async () => {},
     captureLearningCandidate: async () => {},
     dispatchTool: async (...args) => { trace.dispatched.push(args[1]); throw Error("Unexpected operational tool"); },
+    embedQueryWithFallback: async () => ({ vector: null, provider: null, model: null, errorCode: null, elapsedMs: 0 }),
     streamGeminiWithFallback: async (_key, _system, _contents, _tools, onText) => {
       trace.modelCalls++;
       const next = completions.shift();
@@ -41,6 +42,7 @@ export async function ragRuntime(admin, completions = [], extraOverrides = {}) {
       onText(next.text ?? "");
       return { model: "synthetic-model", toolCalls: next.tools ?? [], allParts: [{ text: next.text ?? "" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
     },
+    streamGeminiWithRoute: async ({ onText } = {}) => await overrides.streamGeminiWithFallback(null, null, null, null, onText ?? (() => {})),
     ...extraOverrides,
   };
   values.overrides = overrides;

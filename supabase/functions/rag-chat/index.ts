@@ -130,15 +130,27 @@ import {
   resolveTrustedConversationId,
   sanitizeMemoryToolOutcome,
 } from "../_shared/conversation-memory.mjs";
+import { buildCorsHeaders, timingSafeEqualStr, verifyServiceRoleToken } from "../_shared/staff-auth.mjs";
+import { embedQueryWithFallback } from "../_shared/embeddings.mjs";
+import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../_shared/gemini-router.mjs";
+import { detectRepetition, hasLeadingGreeting, stripDuplicateGreeting } from "../_shared/anti-repetition.mjs";
+import {
+  buildQuickRepliesFromOptions,
+  computeAvailableStock,
+  createFactLedger,
+  enforceNumberedProductList,
+  recordContextFacts,
+  recordExactPrice,
+  recordProductRows,
+  recordQuoteResult,
+} from "../_shared/fact-ledger.mjs";
+import { verifyAnswerAgainstLedger } from "../_shared/fact-verifier.mjs";
 
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const OPENAI_EMBED_MODEL = "text-embedding-3-small";
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
 const TOKEN_OPTIMIZATION_ENABLED = Deno.env.get("CHAT_TOKEN_OPTIMIZATION_ENABLED") !== "false";
 const QUOTE_QUANTITY_CONTINUATION_ENABLED = Deno.env.get("CHAT_QUOTE_QUANTITY_CONTINUATION_ENABLED") !== "false";
 const PARALLEL_RETRIEVAL_ENABLED = Deno.env.get("CHAT_PARALLEL_RETRIEVAL_ENABLED") !== "false";
 const MAX_TOOL_ITERATIONS = TOKEN_OPTIMIZATION_ENABLED ? 3 : 5;
-const RETRY_PER_MODEL = 5;
 const DEFAULT_MATCH_COUNT = TOKEN_OPTIMIZATION_ENABLED ? 3 : 5;
 const DEFAULT_MATCH_THRESHOLD = 0.3;
 const MAX_CONTEXT_CHUNKS = TOKEN_OPTIMIZATION_ENABLED ? 5 : 30;
@@ -148,18 +160,13 @@ const MAX_HISTORY_ITEMS = TOKEN_OPTIMIZATION_ENABLED ? 16 : 20;
 const MAX_HISTORY_ITEM_CHARS = TOKEN_OPTIMIZATION_ENABLED ? 1_200 : 4_000;
 const MAX_HISTORY_TOTAL_CHARS = TOKEN_OPTIMIZATION_ENABLED ? 8_000 : 80_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000;
+const MAX_WEB_IMAGE_BASE64_CHARS = 5_600_000; // ~4MB decoded
 const PERSONA_CACHE_TTL_MS = 60_000;
 const KEYWORD_CACHE_TTL_MS = 60_000;
 const BOT_FLAG_CACHE_TTL_MS = 30_000;
 const LEARNING_SETTINGS_CACHE_TTL_MS = 30_000;
 const MAX_LEARNING_GUIDANCE = 3;
 const ALLOWED_CHANNELS = new Set(["default", "line", "web", "messenger"]);
-
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
 
 let cachedGeminiKey: string | null = null;
 let cachedOpenAIKey: string | null = null;
@@ -205,6 +212,9 @@ type ConversationState = {
   pending_questions: string[];
   preferences: string[];
   last_action: string | null;
+  greeting_sent_at: string | null;
+  unresolved_streak: number;
+  last_bot_act: string | null;
 };
 type ConversationMemory = {
   summary: string;
@@ -288,14 +298,18 @@ function resolveResponseLanguage(
 }
 
 
-function normalizeImages(raw: unknown): ImagePart[] {
+function normalizeImages(raw: unknown, isInternalCall = false): ImagePart[] {
   if (!Array.isArray(raw)) return [];
+  const maxImages = isInternalCall ? 4 : 2;
+  const maxChars = isInternalCall ? MAX_IMAGE_BASE64_CHARS : MAX_WEB_IMAGE_BASE64_CHARS;
   const out: ImagePart[] = [];
-  for (const it of raw.slice(0, 4)) {
+  for (const it of raw.slice(0, maxImages)) {
     if (!it) continue;
     if (typeof it === "string") {
       const m = it.match(/^data:([^;]+);base64,(.+)$/);
-      if (m) out.push({ mimeType: m[1], data: m[2] });
+      if (m && m[2].length <= maxChars && /^image\/(jpeg|png|webp|gif)$/i.test(m[1])) {
+        out.push({ mimeType: m[1], data: m[2] });
+      }
       continue;
     }
     const o = it as Record<string, unknown>;
@@ -304,7 +318,7 @@ function normalizeImages(raw: unknown): ImagePart[] {
       : (typeof o.mime_type === "string" ? o.mime_type : "image/jpeg");
     const m = data.match(/^data:([^;]+);base64,(.+)$/);
     if (m) { mimeType = m[1]; data = m[2]; }
-    if (data && data.length <= MAX_IMAGE_BASE64_CHARS && /^image\/(jpeg|png|webp|gif)$/i.test(mimeType)) {
+    if (data && data.length <= maxChars && /^image\/(jpeg|png|webp|gif)$/i.test(mimeType)) {
       out.push({ mimeType, data });
     }
   }
@@ -314,7 +328,7 @@ function normalizeImages(raw: unknown): ImagePart[] {
 const MSG = {
   th: {
     costRefusal: "ขออภัยค่ะ ข้อมูลราคาทุน / ต้นทุน / margin เป็นข้อมูลภายในของบริษัท ไม่สามารถเปิดเผยได้ค่ะ\n\nหากต้องการทราบราคาขาย, รายละเอียดสินค้า, สต็อกคงเหลือ สามารถถามได้เลยนะคะ 😊",
-    noAnswer: "ขออภัย ยังไม่สามารถตอบคำถามนี้ได้ รบกวนลองพิมพ์ใหม่อีกครั้งหรือติดต่อทีมงานครับ",
+    noAnswer: "ขออภัยค่ะ ยังไม่สามารถตอบคำถามนี้ได้ รบกวนลองพิมพ์ใหม่อีกครั้งหรือติดต่อทีมงานนะคะ",
     geminiKeyMissing: "GEMINI_API_KEY ยังไม่ได้ตั้ง",
     openaiKeyMissing: "OPENAI_API_KEY ยังไม่ได้ตั้ง",
     queryRequired: "กรุณาพิมพ์คำถาม หรือส่งรูป",
@@ -408,8 +422,8 @@ const TOOL_DEFINITIONS = [
 
 const QUOTE_TOOL_RE = /ใบเสนอราคา|เสนอราคา|quotation|\bquote\b/i;
 const PRICE_TOOL_RE = /ราคา|เท่าไหร่|เท่าไร|ส่วนลด|\bprice\b|\bdiscount\b/i;
-const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b/i;
-const GROUP_TOOL_RE = /กลุ่มสินค้า|หมวดสินค้า|ประเภทสินค้า|\bcategory\b|\bproduct\s*group\b/i;
+const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
+const GROUP_TOOL_RE = /กลุ่มสินค้า|กลุ่มงาน|หมวดสินค้า|หมวดหมู่|ประเภทสินค้า|\bcategor(?:y|ies)\b|\bproduct\s*groups?\b/i;
 const SIMPLE_ACK_RE = /^(?:(?:สวัสดี|หวัดดี|ขอบคุณ|ขอบใจ|โอเค|รับทราบ|ได้)(?:มาก)?(?:ครับ|ค่ะ|คะ|จ้า)?|ครับ|ค่ะ|hello|hi|thanks?|thank\s+you|ok|okay)[\s!🙏😊🙂.]*$/iu;
 
 function selectToolDefinitions(
@@ -519,9 +533,25 @@ async function isConversationBotEnabled(admin: SupabaseClient, convId: string): 
   if (cached && cached.expires > now) return cached.enabled;
   let enabled = true;
   try {
-    const { data, error } = await admin.from("chat_conversations").select("bot_enabled").eq("id", convId).maybeSingle();
+    const { data, error } = await admin.from("chat_conversations")
+      .select("bot_enabled, bot_auto_resume_at")
+      .eq("id", convId)
+      .maybeSingle();
     if (error) throw error;
-    if (data && (data as Record<string, unknown>).bot_enabled === false) enabled = false;
+    const row = data as { bot_enabled?: boolean | null; bot_auto_resume_at?: string | null } | null;
+    if (row && row.bot_enabled === false) {
+      if (row.bot_auto_resume_at && Number.isFinite(Date.parse(row.bot_auto_resume_at)) && Date.parse(row.bot_auto_resume_at) <= now) {
+        const { error: resumeErr } = await admin.from("chat_conversations").update({
+          bot_enabled: true,
+          bot_paused_at: null,
+          bot_pause_reason: null,
+          bot_auto_resume_at: null,
+        }).eq("id", convId);
+        enabled = !resumeErr;
+      } else {
+        enabled = false;
+      }
+    }
   } catch (_e) { enabled = false; }
   convBotCache.set(convId, { enabled, expires: now + BOT_FLAG_CACHE_TTL_MS });
   return enabled;
@@ -750,7 +780,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
   const requestedSku = exactSkus.length === 1 ? exactSkus[0] : exactSkus.length === 0 ? bareIdentifier : null;
   if (requestedSku) {
     const { data, error } = await admin.from("products")
-      .select(`${PRODUCT_COLUMNS_CUSTOMER}, inventory(quantity)`)
+      .select(`${PRODUCT_COLUMNS_CUSTOMER}, inventory(quantity, reserved)`)
       .eq("sku", requestedSku).eq("status", "active").limit(2);
     if (error) return { products: [], error: error.message, requested_sku: requestedSku };
     if ((data ?? []).length > 1) return { products: [], error: "ambiguous exact SKU", requested_sku: requestedSku };
@@ -787,6 +817,31 @@ async function findProducts(admin: SupabaseClient, query: string) {
   let directMatches = ((data ?? []) as Record<string, unknown>[])
     .map((p) => ({ p, match: evaluateProductMatch(q, p) }))
     .filter(({ p, match }) => match.safe && matchesExplicitProductVariant(q, p));
+  let hybridRescued = false;
+  if (directMatches.length === 0) {
+    try {
+      const { data: hybridRows, error: hybridErr } = await admin.rpc("search_products_hybrid", {
+        p_query: q,
+        p_limit: 24,
+      }) as { data: Array<{ product_id?: string; sku: string; available_stock?: number }> | null; error: { code?: string; message?: string } | null };
+      if (!hybridErr && Array.isArray(hybridRows) && hybridRows.length > 0) {
+        const hybridSkus = hybridRows.map((row) => String(row.sku ?? "")).filter(Boolean);
+        if (hybridSkus.length > 0) {
+          const { data: hydratedRows } = await admin.from("products")
+            .select(PRODUCT_MATCH_COLUMNS)
+            .eq("status", "active")
+            .in("sku", hybridSkus);
+          const safeHybrid = ((hydratedRows ?? []) as Record<string, unknown>[])
+            .map((p) => ({ p, match: evaluateProductMatch(q, p) }))
+            .filter(({ p, match }) => match.safe && matchesExplicitProductVariant(q, p));
+          if (safeHybrid.length > 0) {
+            directMatches = safeHybrid;
+            hybridRescued = true;
+          }
+        }
+      }
+    } catch { /* hybrid RPC optional pre-migration */ }
+  }
   const standaloneCodes = [...new Set(identityQuery.match(/\b\d{4,6}\b/gu) ?? [])];
   if (standaloneCodes.length > 0) {
     // A partial SKU hit is not evidence that a bare code names this product.
@@ -920,7 +975,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
     );
     const selectedSkus = selectedMatches.map(({ p }) => String(p.sku ?? "")).filter(Boolean);
     const { data: detailedRows, error: detailsError } = await admin.from("products")
-      .select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), group:product_groups(name), inventory(quantity, reorder_level)`)
+      .select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), group:product_groups(name), inventory(quantity, reserved, reorder_level)`)
       .eq("status", "active")
       .in("sku", selectedSkus);
     if (detailsError) return { error: detailsError.message };
@@ -930,6 +985,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
     return {
       query: q, original_query: original !== q ? original : undefined,
       synonym_rewrites: applied.length > 0 ? applied : undefined,
+      hybrid_rescued: hybridRescued || undefined,
       tokens,
       stripped: rawTokens.length !== tokens.length ? rawTokens.filter((t) => !tokens.includes(t)) : [],
       requested_product_family: requestedFamily,
@@ -1065,17 +1121,27 @@ async function findProducts(admin: SupabaseClient, query: string) {
       // A misspelling can defeat the word scan; the existing trigram index
       // supplies another bounded, read-only candidate source.
       if (pool.size === 0) {
-        const { data: fuzzy } = await admin.rpc("search_products_fuzzy", {
-          p_query: identityQuery, p_limit: 80, p_threshold: 0.12,
-        });
+        let fuzzySkus: string[] = [];
+        try {
+          const { data: hybrid } = await admin.rpc("search_products_hybrid", {
+            p_query: identityQuery, p_limit: 40,
+          }) as { data: Array<{ sku: string }> | null };
+          fuzzySkus = (hybrid ?? []).map((row) => row.sku).filter(Boolean);
+        } catch { /* fallback to search_products_fuzzy */ }
+        if (fuzzySkus.length === 0) {
+          const { data: fuzzy } = await admin.rpc("search_products_fuzzy", {
+            p_query: identityQuery, p_limit: 80, p_threshold: 0.12,
+          });
+          fuzzySkus = (fuzzy ?? []).map((row: { sku: string }) => row.sku).filter(Boolean);
+        }
         scanComplete = false;
-        const fuzzySkus = (fuzzy ?? []).map((row: { sku: string }) => row.sku).filter(Boolean);
         if (fuzzySkus.length > 0) {
           const { data: fuzzyRows } = await admin.from("products").select(PRODUCT_MATCH_COLUMNS)
             .eq("status", "active").in("sku", fuzzySkus);
           for (const product of (fuzzyRows ?? []) as Record<string, unknown>[]) {
             pool.set(String(product.sku ?? ""), product);
           }
+          if (pool.size > 0) hybridRescued = true;
         }
       }
       const requestedType = productTypeFor(q);
@@ -1203,7 +1269,11 @@ async function findProducts(admin: SupabaseClient, query: string) {
 async function getProductDetail(admin: SupabaseClient, sku: string) {
   const s = (sku ?? "").trim();
   if (!s) return { error: "empty sku" };
-  const { data, error } = await admin.from("products").select(`${PRODUCT_COLUMNS_CUSTOMER}, description_th, description_en, spec, is_featured, category:categories(name_th, name_en), group:product_groups(name, description), inventory(quantity, reorder_level, shelf, row_no)`).eq("sku", s).maybeSingle();
+  const { data, error } = await admin.from("products")
+    .select(`${PRODUCT_COLUMNS_CUSTOMER}, description_th, description_en, spec, is_featured, category:categories(name_th, name_en), group:product_groups(name, description), inventory(quantity, reserved, reorder_level, shelf, row_no)`)
+    .eq("sku", s)
+    .eq("status", "active")
+    .maybeSingle();
   if (error) return { error: error.message };
   if (!data) return { error: `SKU '${s}' not found` };
   return formatProductForLLM(data as Record<string, unknown>, true);
@@ -1271,7 +1341,7 @@ async function getGroupMembers(admin: SupabaseClient, groupName: string) {
   const exact = groups.find((g: Record<string, unknown>) => g.name === n);
   const target = exact ?? groups[0];
   const targetId = (target as Record<string, unknown>).id as string;
-  const { data: members, error: mErr } = await admin.from("products").select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), inventory(quantity)`).eq("group_id", targetId).eq("status", "active").order("name_th", { ascending: true });
+  const { data: members, error: mErr } = await admin.from("products").select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), inventory(quantity, reserved)`).eq("group_id", targetId).eq("status", "active").order("name_th", { ascending: true });
   if (mErr) return { error: mErr.message };
   return { group: { name: target.name, description: target.description }, member_count: (members ?? []).length, members: (members ?? []).map((p: Record<string, unknown>) => formatProductForLLM(p)) };
 }
@@ -1283,8 +1353,7 @@ async function listCategories(admin: SupabaseClient) {
 }
 
 function formatProductForLLM(p: Record<string, unknown>, detail = false) {
-  const inv = Array.isArray(p.inventory) ? p.inventory as Array<{ quantity: number }> : null;
-  const stock = inv?.reduce((acc, i) => acc + Number(i.quantity ?? 0), 0) ?? null;
+  const stock = computeAvailableStock(p);
   const imgs = Array.isArray(p.images) ? (p.images as string[]) : [];
   const base = {
     sku: p.sku, name_th: p.name_th, name_en: p.name_en, brand: p.brand,
@@ -1798,6 +1867,7 @@ async function updateConversationMemoryState(
   previousMemory: ConversationMemory | null,
   settings: LearningSettings,
   turnStartedAt: number,
+  meta?: { greetingSentAt?: string | null; unresolved?: boolean; lastBotAct?: string | null },
 ): Promise<void> {
   if (!conversationId || !settings.enabled || !settings.context_memory_enabled || previousMemory?.locked) return;
   if (isSensitiveLearningInput(query)) return;
@@ -1810,19 +1880,34 @@ async function updateConversationMemoryState(
   if (!settings.structured_memory_enabled) {
     // Keep the deployed legacy continuity behavior exactly while the new flag
     // is closed. This makes the database/function rollout reversible.
-    const legacySummaryLimit = Math.min(600, settings.max_context_chars);
+    const legacySummaryLimit = Math.min(1200, settings.max_context_chars);
     const safeQuery = redactLearningText(query, Math.max(80, legacySummaryLimit - 42));
     if (safeQuery.length < 3) return;
+    const summaryText = `Latest customer context: ${safeQuery}`.slice(0, legacySummaryLimit);
     const { error } = await admin.rpc("upsert_bot_conversation_memory_state", {
       p_conversation_id: conversationId,
-      p_summary: `Latest customer context: ${safeQuery}`.slice(0, legacySummaryLimit),
+      p_summary: summaryText,
       p_topics: topics,
       p_structured_state: previousMemory?.structured_state ?? normalizeConversationState(null),
       p_source_channel: channel,
       p_expires_at: expiresAt,
       p_turn_at: turnAt,
     });
-    if (error) throw error;
+    if (error) {
+      if (error.code === "22023" && summaryText.length > 600) {
+        await admin.rpc("upsert_bot_conversation_memory_state", {
+          p_conversation_id: conversationId,
+          p_summary: summaryText.slice(0, 600),
+          p_topics: topics,
+          p_structured_state: previousMemory?.structured_state ?? normalizeConversationState(null),
+          p_source_channel: channel,
+          p_expires_at: expiresAt,
+          p_turn_at: turnAt,
+        });
+      } else {
+        throw error;
+      }
+    }
     return;
   }
   if (!query) return;
@@ -1833,38 +1918,48 @@ async function updateConversationMemoryState(
     previousState: previousMemory?.structured_state,
     query,
     toolOutcomes,
+    greetingSentAt: meta?.greetingSentAt ?? null,
+    unresolved: meta?.unresolved === true,
+    lastBotAct: meta?.lastBotAct ?? null,
   }) as ConversationState;
   if (!hasUsefulConversationState(state)) return;
 
+  const summaryLimit = Math.min(1200, settings.max_context_chars);
+  const fullSummary = conversationStateSummary(state, summaryLimit);
   const { error } = await admin.rpc("upsert_bot_conversation_memory_state", {
     p_conversation_id: conversationId,
-    p_summary: conversationStateSummary(state, Math.min(600, settings.max_context_chars)),
+    p_summary: fullSummary,
     p_topics: topics,
     p_structured_state: state,
     p_source_channel: channel,
     p_expires_at: expiresAt,
     p_turn_at: turnAt,
   });
-  if (error) throw error;
+  if (error) {
+    if (error.code === "22023" && fullSummary.length > 600) {
+      await admin.rpc("upsert_bot_conversation_memory_state", {
+        p_conversation_id: conversationId,
+        p_summary: conversationStateSummary(state, 600),
+        p_topics: topics,
+        p_structured_state: state,
+        p_source_channel: channel,
+        p_expires_at: expiresAt,
+        p_turn_at: turnAt,
+      });
+    } else {
+      throw error;
+    }
+  }
 }
 
-async function recordLearningCandidate(admin: SupabaseClient, input: {
-  conversationId: string | null;
-  channel: string;
-  query: string;
-  sourceCount: number;
-  toolNames: string[];
-  settings: LearningSettings;
-}): Promise<void> {
-  if (!input.settings.enabled || !input.settings.candidate_capture_enabled || !input.query || isSensitiveLearningInput(input.query)) return;
-  const candidateKind = input.sourceCount === 0
-    && input.toolNames.length === 0
-    && input.query.trim().length >= 8
-    && isLearningCandidateEligible(input.query)
-    ? "knowledge_gap"
-    : null;
-  if (!candidateKind) return;
-  const sampleText = redactLearningText(input.query);
+async function upsertLearningCandidateRow(
+  admin: SupabaseClient,
+  conversationId: string | null,
+  candidateKind: "knowledge_gap" | "repeat_question" | "follow_up_needed" | "product_alias",
+  rawSample: string,
+  riskLevel: "low" | "medium" | "high" = "low",
+): Promise<void> {
+  const sampleText = redactLearningText(rawSample);
   const normalized = normalizeLearningMatch(sampleText);
   if (normalized.length < 4) return;
   const fingerprint = learningFingerprint(`${candidateKind}:${normalized}`);
@@ -1881,17 +1976,51 @@ async function recordLearningCandidate(admin: SupabaseClient, input: {
       }).eq("id", existing.id);
     } else {
       await admin.from("bot_learning_candidates").insert({
-        conversation_id: input.conversationId,
+        conversation_id: conversationId,
         candidate_kind: candidateKind,
         fingerprint,
         sample_text: sampleText,
         trigger_terms: [sampleText.slice(0, 160)],
-        risk_level: "low",
+        risk_level: riskLevel,
       });
     }
   } catch (e) {
-    console.warn("bot learning candidate write failed:", (e as Error).message);
+    console.warn(`bot learning candidate (${candidateKind}) write failed:`, (e as Error).message);
   }
+}
+
+async function recordLearningCandidate(admin: SupabaseClient, input: {
+  conversationId: string | null;
+  channel: string;
+  query: string;
+  sourceCount: number;
+  topSimilarity: number | null;
+  ragRan: boolean;
+  toolNames: string[];
+  repeated: boolean;
+  verifierBlocked: boolean;
+  unresolvedStreak: number;
+  hybridRescued: boolean;
+  settings: LearningSettings;
+}): Promise<void> {
+  if (!input.settings.enabled || !input.settings.candidate_capture_enabled || !input.query || isSensitiveLearningInput(input.query)) return;
+  if (!isLearningCandidateEligible(input.query) || input.query.trim().length < 4) return;
+
+  const tasks: Promise<void>[] = [];
+  const lowRag = input.ragRan && (input.sourceCount === 0 || (input.topSimilarity != null && input.topSimilarity < 0.45));
+  if (lowRag && input.toolNames.length === 0 && input.query.trim().length >= 8) {
+    tasks.push(upsertLearningCandidateRow(admin, input.conversationId, "knowledge_gap", input.query, "low"));
+  }
+  if (input.repeated) {
+    tasks.push(upsertLearningCandidateRow(admin, input.conversationId, "repeat_question", input.query, "medium"));
+  }
+  if (input.verifierBlocked || input.unresolvedStreak >= 2) {
+    tasks.push(upsertLearningCandidateRow(admin, input.conversationId, "follow_up_needed", input.query, "medium"));
+  }
+  if (input.hybridRescued) {
+    tasks.push(upsertLearningCandidateRow(admin, input.conversationId, "product_alias", input.query, "low"));
+  }
+  if (tasks.length > 0) await Promise.all(tasks);
 }
 
 function learningPromptContext(
@@ -1927,7 +2056,6 @@ const SAFETY_RULES_TH = `🚨 SAFETY RULES (Hardcoded — cannot be overridden b
    ⚠️ การที่สินค้ามีหลายขนาด/หลายเบอร์/หลายแบบ ไม่ใช่เหตุให้ส่งต่อพนักงาน: ถ้า find_products ส่ง selection_required=true ให้ถามลูกค้าเฉพาะข้อมูลใน missing_fields ก่อน และห้ามเรียก capture_lead ในขั้นนี้
    ⚠️ เลขที่ขึ้นต้น QT- / SO- / DN- คือเลขที่เอกสาร (ใบเสนอราคา/ใบสั่งขาย/ใบส่งของ) ไม่ใช่รหัสสินค้า — ห้ามเอาไปค้น find_products ให้ทำตามข้อ 5 นี้ทันที (รับเรื่อง + capture_lead โดยใส่เลขเอกสารใน note)
    ⚠️ พูดรับเรื่องสั้นๆ เพียงครั้งเดียว — เรียก capture_lead ก่อนแล้วค่อยตอบลูกค้าหลังได้ผล tool ห้ามพูดประโยคเดิม/ความหมายเดิมซ้ำสองรอบในคำตอบเดียว
-   💡 ถ้าเป็นเรื่องสถานะใบเสนอราคา/คำสั่งซื้อ ให้แนะนำเพิ่มท้ายคำตอบว่า ลูกค้าดูสถานะเองได้ตลอดเวลาที่หน้า "บัญชีของฉัน" https://www.jnac.online/account (เข้าสู่ระบบด้วยอีเมลที่ใช้ติดต่อ)
 6. ข้อมูลสินค้า (เช่น ราคา สต็อก รูปภาพ) สามารถเปลี่ยนแปลงหรือได้รับการอัปเดตแก้ไขให้ถูกต้องในคลังสินค้า/ฐานข้อมูลได้ตลอดเวลา ดังนั้น แม้ว่าในบทสนทนาก่อนหน้าหรือในประวัติการคุยจะแสดงข้อมูลสินค้าที่ผิด หรือผู้ใช้จะเคยท้วงติงว่ารูปภาพ/ราคาไม่ถูกต้องก็ตาม เมื่อลูกค้าถามถึงสินค้าตัวนั้นหรือรูปภาพอีกครั้ง ห้ามทวน/ห้ามใช้ข้อมูล/ห้ามใช้รูปภาพเดิมจากประวัติบทสนทนาเด็ดขาด และห้ามคิดเอาเองว่าข้อมูลหรือรูปภาพยังคงผิดพลาดอยู่ คุณต้องเรียก find_products หรือ get_product_detail ใหม่เพื่อดึงข้อมูลสินค้าล่าสุด และเมื่อจะตอบตัวเลขราคาต้องเรียก get_exact_price ใหม่ทุกครั้ง หากฐานข้อมูลอัปเดตเป็นรูปใหม่แล้ว ให้ส่งรูปภาพใหม่จาก tool ให้ลูกค้าทันที`;
 
 const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
@@ -1941,7 +2069,6 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
    ⚠️ Multiple sizes, grits, or variants are not a reason to escalate. When find_products returns selection_required=true, ask only for missing_fields and do not call capture_lead yet.
    ⚠️ Numbers starting QT- / SO- / DN- are DOCUMENT numbers (quote / sales order / delivery note), NOT product SKUs — never search find_products for them; apply this rule immediately (own it + capture_lead with the doc number in the note).
    ⚠️ Acknowledge ONCE only — call capture_lead first, then reply after the tool result; never repeat the same sentence/meaning twice in one answer.
-   💡 For quote/order status questions, also mention the customer can self-check anytime at "บัญชีของฉัน" https://www.jnac.online/account (log in with the e-mail they use with us).
 6. Product details (price, stock, images) can be updated or corrected in the database at any time. Even if the conversation history shows that the customer complained about an incorrect image/price, or that a previous answer contained incorrect details, you MUST NOT assume the data remains incorrect, and you MUST NEVER reuse stale details or image URLs. Use find_products or get_product_detail for current product facts, and call get_exact_price again every time before stating any numeric selling price.`;
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
@@ -2029,14 +2156,9 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 • These tools do NOT message the customer — they record in the system + notify the internal JNAC team.
 • Call capture_lead only ONCE per conversation. Never promise special prices yourself.`;
 
-function buildSystemPrompt(
+function buildStaticSystemPrompt(
   persona: string,
-  contextText: string | null,
   lang: Lang,
-  memory: ConversationMemory | null,
-  guidance: LearningGuidance[],
-  customerContext: TrustedCustomerContext | null,
-  structuredMemoryEnabled: boolean,
   compactTooling: boolean,
 ): string {
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
@@ -2045,91 +2167,25 @@ function buildSystemPrompt(
       ? "ตอบสั้น เป็นธรรมชาติ และใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากไม่มีคำตอบที่ยืนยันได้ ให้เรียก capture_lead เมื่อมีเครื่องมือนี้ ห้ามเดาข้อมูล"
       : "Reply briefly and naturally using only verified context or memory. If the answer cannot be verified, call capture_lead when available. Never invent facts.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
-  const ctx = contextText ? `\n\n[knowledge base context]\n${contextText}` : "";
+  return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
+}
+
+function buildDynamicContextBlocks(
+  contextText: string | null,
+  memory: ConversationMemory | null,
+  guidance: LearningGuidance[],
+  customerContext: TrustedCustomerContext | null,
+  structuredMemoryEnabled: boolean,
+  activeContextText: string,
+  imageInstruction: string,
+): string[] {
+  const blocks: string[] = [];
   const learning = learningPromptContext(memory, guidance, customerContext, structuredMemoryEnabled);
-  const learningCtx = learning ? `\n\n[guarded learning context]\n${learning}` : "";
-  return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}${ctx}${learningCtx}`;
-}
-
-interface GeminiStreamResult { fullText: string; toolCalls: Array<{ name: string; args: Record<string, unknown> }>; allParts: unknown[]; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; model: string; }
-
-async function streamGeminiOnce(apiKey: string, model: string, systemPrompt: string, contents: unknown[], tools: unknown[], onText: (chunk: string) => void, classifyImage: boolean): Promise<GeminiStreamResult> {
-  const toolConfig = tools.length > 0 ? { tools } : {};
-  const res = await fetch(`${GEMINI_BASE}/${model}:streamGenerateContent?alt=sse&key=${apiKey}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] }, contents, ...toolConfig,
-      generationConfig: {
-        temperature: 0, maxOutputTokens: TOKEN_OPTIMIZATION_ENABLED ? 512 : 1024, topP: 0.95,
-        // Make the first image turn's output budget available for classification.
-        ...(classifyImage ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-      },
-      safetySettings: [
-        { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
-      ],
-    }),
-  });
-  if (!res.ok) { const errText = await res.text(); throw new Error(`Gemini ${res.status} (${model}): ${errText.slice(0, 500)}`); }
-  if (!res.body) throw new Error(`Gemini empty body (${model})`);
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = ""; let fullText = "";
-  const toolCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
-  const allParts: unknown[] = [];
-  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) !== -1 || (idx = buffer.indexOf("\r\n\r\n")) !== -1) {
-      const sep = buffer.substring(idx, idx + 4) === "\r\n\r\n" ? 4 : 2;
-      const event = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + sep);
-      const lines = event.split(/\r?\n/);
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const dataStr = line.slice(line[5] === " " ? 6 : 5);
-        if (!dataStr || dataStr === "[DONE]") continue;
-        try {
-          const data = JSON.parse(dataStr);
-          const parts = data?.candidates?.[0]?.content?.parts ?? [];
-          for (const part of parts) {
-            if (typeof part.text === "string" && part.text) { fullText += part.text; onText(part.text); }
-            if (part.functionCall) { toolCalls.push({ name: part.functionCall.name, args: part.functionCall.args ?? {} }); }
-            allParts.push(part);
-          }
-          const u = data?.usageMetadata;
-          if (u) {
-            usage.prompt_tokens = Number(u.promptTokenCount ?? usage.prompt_tokens);
-            usage.completion_tokens = Number(u.candidatesTokenCount ?? usage.completion_tokens);
-            usage.total_tokens = Number(u.totalTokenCount ?? usage.total_tokens);
-          }
-        } catch (_e) { /* skip */ }
-      }
-    }
-  }
-  return { fullText, toolCalls, allParts, usage, model };
-}
-
-async function streamGeminiWithFallback(apiKey: string, systemPrompt: string, contents: unknown[], tools: unknown[], onText: (chunk: string) => void, classifyImage: boolean): Promise<GeminiStreamResult> {
-  let lastErr: Error | null = null;
-  for (const model of GEMINI_MODELS) {
-    for (let attempt = 0; attempt < RETRY_PER_MODEL; attempt++) {
-      try { return await streamGeminiOnce(apiKey, model, systemPrompt, contents, tools, onText, classifyImage); }
-      catch (e) {
-        lastErr = e as Error;
-        const msg = (e as Error).message ?? "";
-        const transient = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("429");
-        if (!transient) break;
-        await new Promise((r) => setTimeout(r, 400 + attempt * 800));
-      }
-    }
-  }
-  throw lastErr ?? new Error("Gemini all models failed");
+  if (learning) blocks.push(`[guarded learning context]\n${learning}`);
+  if (activeContextText) blocks.push(activeContextText);
+  if (contextText) blocks.push(`[knowledge base context]\n${contextText}`);
+  if (imageInstruction) blocks.push(`[Mandatory image classification]\n${imageInstruction}`);
+  return blocks;
 }
 
 async function getGeminiKey(admin: SupabaseClient): Promise<string | null> {
@@ -2170,16 +2226,6 @@ async function getOpenAIKey(admin: SupabaseClient): Promise<string | null> {
   }
   return null;
 }
-async function embedQueryOpenAI(apiKey: string, query: string): Promise<number[]> {
-  const res = await fetch("https://api.openai.com/v1/embeddings", {
-    method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ input: query, model: OPENAI_EMBED_MODEL }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(`OpenAI embed ${res.status}: ${JSON.stringify(data).slice(0, 200)}`);
-  return (data?.data?.[0]?.embedding ?? []) as number[];
-}
-
 async function upsertLivechatConversation(admin: SupabaseClient, sessionId: string, displayName: string): Promise<string | null> {
   const { data: existing, error: selErr } = await admin.from("chat_conversations").select("id").eq("channel", "livechat").eq("external_id", sessionId).maybeSingle();
   if (selErr) { console.warn("livechat conv select failed:", selErr.message); return null; }
@@ -2249,6 +2295,8 @@ async function recordAiRun(admin: SupabaseClient, input: {
   conversationId: string | null;
   channel: string;
   model: string;
+  embeddingModel?: string | null;
+  embeddingVersion?: string | null;
   retrievalCount: number;
   topSimilarity: number | null;
   toolNames: string[];
@@ -2271,8 +2319,8 @@ async function recordAiRun(admin: SupabaseClient, input: {
       conversation_id: input.conversationId,
       channel: input.channel,
       model: input.model,
-      embedding_model: OPENAI_EMBED_MODEL,
-      embedding_version: "openai-1536-v1",
+      embedding_model: input.embeddingModel ?? null,
+      embedding_version: input.embeddingVersion ?? null,
       retrieval_count: input.retrievalCount,
       top_similarity: input.topSimilarity,
       tool_names: [...new Set(input.toolNames)].slice(0, 20),
@@ -2342,8 +2390,24 @@ function recordFailedAiRun(
   }));
 }
 
-function isInternalServiceCall(req: Request, serviceKey: string): boolean {
-  return req.headers.get("authorization") === `Bearer ${serviceKey}`;
+async function isInternalServiceCall(req: Request, supabaseUrl: string, serviceKey: string): Promise<boolean> {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) return false;
+  if (serviceKey && timingSafeEqualStr(token, serviceKey)) return true;
+  return await verifyServiceRoleToken(supabaseUrl, token, serviceKey);
+}
+
+async function isStaffCaller(admin: SupabaseClient, req: Request): Promise<boolean> {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) return false;
+  try {
+    const { data, error } = await admin.auth.getUser(token);
+    if (error || !data?.user || data.user.is_anonymous) return false;
+    const { data: profile } = await admin.from("profiles").select("role, is_active").eq("id", data.user.id).maybeSingle();
+    return Boolean(profile?.is_active && ["owner", "admin", "staff"].includes(String(profile.role)));
+  } catch {
+    return false;
+  }
 }
 
 function isUuid(value: unknown): value is string {
@@ -2352,23 +2416,24 @@ function isUuid(value: unknown): value is string {
 
 Deno.serve(async (req: Request) => {
   const requestStartedAt = Date.now();
-  if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
+  const cors = buildCorsHeaders(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const internalServiceCall = isInternalServiceCall(req, serviceKey);
+  const internalServiceCall = await isInternalServiceCall(req, supabaseUrl, serviceKey);
 
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch {
-    return new Response(JSON.stringify({ error: MSG.th.invalidJson + " / " + MSG.en.invalidJson }), { status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS } });
+    return new Response(JSON.stringify({ error: MSG.th.invalidJson + " / " + MSG.en.invalidJson }), { status: 400, headers: { "Content-Type": "application/json", ...cors } });
   }
 
   const rawQuery = String(body.query ?? "").trim();
   if (rawQuery.length > MAX_QUERY_CHARS) {
-    return new Response(JSON.stringify({ error: "ข้อความยาวเกิน 4,000 ตัวอักษร / Message exceeds 4,000 characters" }), { status: 413, headers: { "Content-Type": "application/json", ...CORS_HEADERS } });
+    return new Response(JSON.stringify({ error: "ข้อความยาวเกิน 4,000 ตัวอักษร / Message exceeds 4,000 characters" }), { status: 413, headers: { "Content-Type": "application/json", ...cors } });
   }
   const query = rawQuery;
-  const images = normalizeImages(body.images);
+  const images = normalizeImages(body.images, internalServiceCall);
   const rawHistory = Array.isArray(body.history) ? body.history : [];
   const history: Array<{ role: string; content: string; verified_product?: unknown }> = [];
   let historyChars = 0;
@@ -2389,7 +2454,11 @@ Deno.serve(async (req: Request) => {
   const match_count = Math.max(1, Math.min(MAX_CONTEXT_CHUNKS, Number(body.match_count ?? DEFAULT_MATCH_COUNT) || DEFAULT_MATCH_COUNT));
   const matchThreshold = Math.max(0, Math.min(1, Number(body.match_threshold ?? DEFAULT_MATCH_THRESHOLD) || DEFAULT_MATCH_THRESHOLD));
   const wantStream = body.stream !== false;
-  const sessionId = typeof body.session_id === "string" && body.session_id.length >= 8 ? body.session_id : null;
+  const rawSessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
+  if (rawSessionId && (rawSessionId.length < 16 || rawSessionId.length > 160)) {
+    return new Response(JSON.stringify({ error: "invalid_session_id" }), { status: 400, headers: { "Content-Type": "application/json", ...cors } });
+  }
+  const sessionId = rawSessionId.length >= 16 && rawSessionId.length <= 160 ? rawSessionId : null;
   const displayName = typeof body.display_name === "string" ? body.display_name : "";
   const channelRaw = typeof body.channel === "string" ? body.channel.toLowerCase() : "default";
   const channel = ALLOWED_CHANNELS.has(channelRaw) ? channelRaw : "default";
@@ -2410,7 +2479,26 @@ Deno.serve(async (req: Request) => {
     turnToken: internalServiceCall && isUuid(body.conversation_turn_token) ? body.conversation_turn_token : null,
   };
 
-  if (!query && images.length === 0) return new Response(JSON.stringify({ error: MSG[lang].queryRequired }), { status: 400, headers: { "Content-Type": "application/json", ...CORS_HEADERS } });
+  if (!query && images.length === 0) return new Response(JSON.stringify({ error: MSG[lang].queryRequired }), { status: 400, headers: { "Content-Type": "application/json", ...cors } });
+
+  const callerIsStaff = internalServiceCall ? true : await isStaffCaller(admin, req);
+  if (!internalServiceCall && !callerIsStaff) {
+    const clientIp = (req.headers.get("x-forwarded-for") ?? req.headers.get("cf-connecting-ip") ?? "anon").split(",")[0].trim().slice(0, 64);
+    const rateBucket = `web:${sessionId ?? clientIp}`;
+    try {
+      const { data: allowedRate, error: rateErr } = await admin.rpc("check_chat_rate_limit", {
+        p_bucket: rateBucket,
+        p_limit: 20,
+        p_window_seconds: 60,
+      });
+      if (!rateErr && allowedRate === false) {
+        return new Response(JSON.stringify({ error: MSG[lang].aiBusy, rate_limited: true }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", ...cors },
+        });
+      }
+    } catch { /* fail open if rate-limit RPC unavailable pre-migration */ }
+  }
 
   // Only a service-role caller (the LINE webhook) may attach an existing
   // conversation. Browser callers can create/read only their own livechat
@@ -2432,7 +2520,7 @@ Deno.serve(async (req: Request) => {
       read_only: false,
     }), {
       status: readOnlyState.status ?? 400,
-      headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      headers: { "Content-Type": "application/json", ...cors },
     });
   }
   const readOnly = readOnlyState.enabled;
@@ -2457,7 +2545,7 @@ Deno.serve(async (req: Request) => {
         const send = (event: Record<string, unknown>) => {
           try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch (_e) { /* closed */ }
         };
-        try { await handleQuery(admin, query, images, history, match_count, matchThreshold, lang, channel, conversationId, internalConversationId, persistMessages, readOnly, telemetry, send); }
+        try { await handleQuery(admin, query, images, history, match_count, matchThreshold, lang, channel, conversationId, internalConversationId, persistMessages, readOnly, telemetry, send, callerIsStaff); }
         catch (e) {
           const friendly = MSG[lang].aiBusy; // Never expose raw provider/database errors.
           send({ type: "error", message: friendly, read_only: readOnly });
@@ -2465,11 +2553,11 @@ Deno.serve(async (req: Request) => {
         } finally { try { controller.close(); } catch (_e) { /* ignore */ } }
       },
     });
-    return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "Connection": "keep-alive", ...CORS_HEADERS } });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "Connection": "keep-alive", ...cors } });
   }
 
   const events: Array<Record<string, unknown>> = [];
-  try { await handleQuery(admin, query, images, history, match_count, matchThreshold, lang, channel, conversationId, internalConversationId, persistMessages, readOnly, telemetry, (e) => events.push(e)); }
+  try { await handleQuery(admin, query, images, history, match_count, matchThreshold, lang, channel, conversationId, internalConversationId, persistMessages, readOnly, telemetry, (e) => events.push(e), callerIsStaff); }
   catch (e) {
     const friendly = MSG[lang].aiBusy; // Never expose raw provider/database errors.
     events.push({ type: "error", message: friendly, read_only: readOnly });
@@ -2499,18 +2587,25 @@ Deno.serve(async (req: Request) => {
     read_only: readOnly,
     verbatim: done.verbatim === true,
     active_item: done.active_item ?? null,
+    quick_replies: done.quick_replies ?? null,
+    quote_code: done.quote_code ?? null,
+    verifier_blocked: done.verifier_blocked === true,
     clarification_candidates,
     paused: pausedEv ? (pausedEv as Record<string, unknown>).reason : undefined,
     blocked: blockedAnswer ? "cost_query" : undefined,
     error: errEv ? (errEv.message as string) : undefined,
-  }), { status: errEv ? 500 : 200, headers: { "Content-Type": "application/json", ...CORS_HEADERS } });
+  }), { status: errEv ? 500 : 200, headers: { "Content-Type": "application/json", ...cors } });
 });
 
-async function handleQuery(...args: Parameters<typeof handleQueryCore>) {
-  const [admin, query, images, history, matchCount, threshold, lang, channel, conversationId, trustedId, persist, readOnly, telemetry, send] = args;
+async function handleQuery(
+  admin: SupabaseClient, query: string, images: ImagePart[], history: Array<{ role: string; content: string }>,
+  matchCount: number, threshold: number, lang: Lang, channel: string, conversationId: string | null,
+  trustedId: string | null, persist: boolean, readOnly: boolean, telemetry: RequestTelemetry,
+  send: (event: Record<string, unknown>) => void, trustedCaller = false,
+) {
   const run = async (token: string | null) => {
     const events: Array<Record<string, unknown>> = [];
-    await handleQueryCore(admin, query, images, history, matchCount, threshold, lang, channel, conversationId, trustedId, false, readOnly, { ...telemetry, turnToken: token }, event => events.push(event));
+    await handleQueryCore(admin, query, images, history, matchCount, threshold, lang, channel, conversationId, trustedId, false, readOnly, { ...telemetry, turnToken: token }, (event) => events.push(event), trustedCaller);
     if (conversationId && token && !await currentConversationTurn(admin, conversationId, token)) {
       send({ type: "paused", reason: "stale_conversation_turn" });
       return;
@@ -2539,7 +2634,7 @@ async function handleQuery(...args: Parameters<typeof handleQueryCore>) {
   return await withConversationTurn(admin, conversationId, async (lease: { token: string }) => await run(lease.token), { inheritedToken: telemetry.turnToken ?? null });
 }
 
-async function handleQueryCore(admin: SupabaseClient, query: string, images: ImagePart[], history: Array<{ role: string; content: string }>, match_count: number, matchThreshold: number, lang: Lang, channel: string, conversationId: string | null, trustedConversationId: string | null, persistMessages: boolean, readOnly: boolean, telemetry: RequestTelemetry, send: (event: Record<string, unknown>) => void) {
+async function handleQueryCore(admin: SupabaseClient, query: string, images: ImagePart[], history: Array<{ role: string; content: string }>, match_count: number, matchThreshold: number, lang: Lang, channel: string, conversationId: string | null, trustedConversationId: string | null, persistMessages: boolean, readOnly: boolean, telemetry: RequestTelemetry, send: (event: Record<string, unknown>) => void, trustedCaller = false) {
   const botFlagsStartedAt = Date.now();
   const [globalOn, channelOn, convOn] = await Promise.all([
     isGlobalBotEnabled(admin),
@@ -2647,11 +2742,49 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     return;
   }
 
+  // Deterministic document-status intake (QT-/SO-/DN- are operational documents,
+  // never product SKUs and never directed to /account).
+  const docNumberMatch = /\b(?:QT|SO|DN)-\d[\w-]*\b/i.exec(query);
+  if (query && images.length === 0 && docNumberMatch && !QUOTE_TOOL_RE.test(query)) {
+    const docNum = docNumberMatch[0].toUpperCase();
+    const toolStartedAt = Date.now();
+    const args = { interest: `ตรวจสถานะเอกสาร ${docNum}`, note: query };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result;
+    const toolMs = Date.now() - toolStartedAt;
+    const answer = readOnly
+      ? (lang === "th"
+        ? `โหมดทดสอบตรวจพบการสอบถามสถานะเอกสาร ${docNum} และรับเรื่องส่งต่อคุณเชอร์รี่แล้วค่ะ (ไม่สร้างงานจริง)`
+        : `Read-only evaluation detected document inquiry ${docNum} and logged a staff follow-up without creating a task.`)
+      : (lang === "th"
+        ? `เดี๋ยวเอยขอตรวจสอบสถานะเอกสาร ${docNum} กับคุณเชอร์รี่และทีมงานให้ก่อนนะคะ แล้วจะรีบแจ้งกลับโดยเร็วค่ะ 😊`
+        : `Let me check the status of document ${docNum} with Khun Cherry and our team, and I'll get back to you shortly. 😊`);
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:doc_status_lead", tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:doc_status_lead", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:doc_status_lead", "doc_status_lead", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
+
   const persistedHistory = !trustedConversationId && conversationId
     ? await loadVerifiedChatHistory(admin, conversationId, telemetry.startedAt)
     : null;
   const trustedQuoteHistory = Boolean(trustedConversationId || persistedHistory !== null);
-  const contextHistory = persistedHistory ?? history;
+  const contextHistory = persistedHistory !== null
+    ? persistedHistory
+    : (trustedCaller ? history : history.filter((item) => item.role === "user"));
   const declinedOptions = trustedQuoteHistory && images.length === 0 && declinedProductOptions(query, contextHistory);
   const rollChoiceHistory = softRollChoiceHistory(query, contextHistory);
   const productContextHistory = rollChoiceHistory ?? contextHistory;
@@ -2671,9 +2804,32 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const selectedOption = images.length === 0 && previousMenu?.role === "assistant"
     && PRODUCT_OPTIONS_MENU_RE.test(previousMenu.content) && catalogChoice(query, previousMenu.content);
   const activeQuery = selectedOption ? query : resolvedActiveQuery(activeContext, query);
-  const finishContextReply = (answer: string, model: string, toolCalls: unknown[] = [], product: Record<string, unknown> | null = null) => {
-    send({ type: "text", chunk: answer });
-    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model, tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly, active_item: product?.sku ? { source: "catalogue", sku: product.sku } : null });
+  const finishContextReply = (
+    answer: string,
+    model: string,
+    toolCalls: unknown[] = [],
+    product: Record<string, unknown> | null = null,
+    quoteCode: string | null = null,
+  ) => {
+    const cleanAnswer = enforceNumberedProductList(answer);
+    const lines = cleanAnswer.split(/\r?\n/).filter((l) => /^\s*\d{1,2}\.\s+/.test(l));
+    const quickReplies = lines.length > 0 ? buildQuickRepliesFromOptions(lines) : null;
+    send({ type: "text", chunk: cleanAnswer });
+    send({
+      type: "done",
+      sources: [],
+      tokens: zeroTokens(),
+      elapsed_ms: zeroElapsed(),
+      model,
+      tool_calls: toolCalls,
+      request_id: telemetry.requestId,
+      conversation_id: conversationId,
+      channel,
+      read_only: readOnly,
+      quick_replies: quickReplies && quickReplies.length > 0 ? quickReplies : null,
+      quote_code: quoteCode,
+      active_item: product?.sku ? { source: "catalogue", sku: product.sku } : null,
+    });
     scheduleSimpleRun(model, "active_context", Date.now() - telemetry.startedAt);
   };
   const currentSkus = extractExplicitProductSkus(query);
@@ -2687,12 +2843,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     const product = products.length === 1 && products[0]?.sku === sku ? products[0] as Record<string, unknown> : null;
     if (!product || "error" in lookup) {
       const unavailable = "error" in lookup;
+      const skuToolCalls = [{ name: "find_products", args: { query: sku }, result_meta: { disposition: unavailable ? "unavailable" : "not_found", selected_skus: [] } }];
       finishContextReply(lang === "th"
         ? unavailable ? `ขณะนี้ยังตรวจข้อมูล SKU ${sku} จากระบบไม่ได้ค่ะ กรุณาลองอีกครั้งนะคะ`
-          : `ยังไม่พบ SKU ${sku} ในรายการสินค้าที่เปิดจำหน่ายค่ะ รบกวนตรวจสอบรหัสสินค้าอีกครั้งนะคะ`
+          : `เอยกำลังให้คุณเชอร์รี่ช่วยตรวจสอบรหัสสินค้า ${sku} และจัดหา/สั่งผลิตให้นะคะ หากมีรายละเอียดเพิ่มเติมแจ้งได้เลยค่ะ`
         : unavailable ? `I cannot verify SKU ${sku} right now. Please try again.`
-          : `SKU ${sku} was not found in the active catalogue. Please check the product code.`,
-      unavailable ? "catalog:exact_sku_unavailable" : "catalog:exact_sku_not_found");
+          : `Let me ask Khun Cherry to check sourcing/made-to-order options for SKU ${sku} and get back to you shortly.`,
+      unavailable ? "catalog:exact_sku_unavailable" : "catalog:exact_sku_not_found", skuToolCalls);
       return;
     }
     // Only the current message may supply quantity for this explicit SKU.
@@ -2729,7 +2886,15 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         : receipt.state === "received" ? "A staff member accepted the request. Verification is still pending."
         : receipt.state === "read_only" ? "Read-only test: no staff request was sent."
         : "There is no verified receipt for the staff request yet. Please try again here.";
-    finishContextReply(answer, declinedOptions ? "guardrail:product_options_handoff" : "guardrail:active_item_review");
+    const reviewToolCalls = !declinedOptions && kind === "human_request"
+      ? [{
+          name: "capture_lead",
+          args: { interest: kind, note: query },
+          result_summary: JSON.stringify({ state: receipt.state }).slice(0, 200),
+          ...(readOnly ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+        }]
+      : [];
+    finishContextReply(answer, declinedOptions ? "guardrail:product_options_handoff" : "guardrail:active_item_review", reviewToolCalls);
   };
   if (declinedOptions || activeContext.human_requested || activeContext.conflicting.length > 0) {
     await reviewActiveItem(declinedOptions || activeContext.human_requested ? "human_request" : "product_specification");
@@ -2779,7 +2944,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         : response.quote_reused === true ? (lang === "th" ? `ใช้ใบเสนอราคาเดิมเลขที่ ${response.existing_quote_code} สำหรับรายการและจำนวนเดิมค่ะ` : `Use existing quotation ${response.existing_quote_code} for the same item and quantity.`)
         : response.customer_details_required === true ? (lang === "th" ? "ขอข้อมูลที่ยังขาดสำหรับออกบิล: ชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) ค่ะ" : "Please provide the missing billing details: company name, billing address, 13-digit tax ID and branch, if any.") : null;
       if (!answer) { await reviewActiveItem("product_specification"); return; }
-      finishContextReply(answer, "catalog:active_item_quote", [{ name: "request_quote", args: { items: [{ sku, qty: quantity }] }, result_summary: JSON.stringify(response).slice(0, 200) }], product);
+      const activeQuoteCode = response.quote_created === true && typeof response.quote_code === "string"
+        ? response.quote_code : null;
+      finishContextReply(answer, "catalog:active_item_quote", [{ name: "request_quote", args: { items: [{ sku, qty: quantity }] }, result_summary: JSON.stringify(response).slice(0, 200) }], product, activeQuoteCode);
       return;
     }
     // Billing replies stay in the existing linking tool path. The deterministic
@@ -2852,7 +3019,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         tool_calls: toolCalls.map((call) => ({ name: call.name, args: call.args })),
       });
     }
-    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "catalog:quote_acceptance", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    const createdQuoteCode = quote.quote_created === true && typeof quote.quote_code === "string"
+      ? quote.quote_code : null;
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "catalog:quote_acceptance", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly, quote_code: createdQuoteCode });
     scheduleSimpleRun("catalog:quote_acceptance", "ok", firstTokenMs, toolCalls.map((call) => call.name), Date.now() - startedAt, toolCalls.length);
     return;
   }
@@ -2926,14 +3095,17 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           result_meta: { disposition: "resolved", selection_required: false },
         });
         const firstTokenMs = Date.now() - telemetry.startedAt;
-        send({ type: "text", chunk: guidedAnswer });
+        const formattedGuided = enforceNumberedProductList(guidedAnswer);
+        const guidedLines = formattedGuided.split(/\r?\n/).filter((l) => /^\s*\d{1,2}\.\s+/.test(l));
+        const guidedQuickReplies = guidedLines.length > 0 ? buildQuickRepliesFromOptions(guidedLines) : null;
+        send({ type: "text", chunk: formattedGuided });
         if (conversationId && persistMessages) {
-          await saveMessage(admin, conversationId, "bot", guidedAnswer, {
+          await saveMessage(admin, conversationId, "bot", formattedGuided, {
             model: "catalog:guided_selection", channel,
             tool_calls: toolCalls.map((call) => ({ name: call.name, args: call.args })),
           });
         }
-        send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "catalog:guided_selection", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly, active_item: exactProduct?.sku ? { source: "catalogue", sku: exactProduct.sku } : null });
+        send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "catalog:guided_selection", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly, quick_replies: guidedQuickReplies && guidedQuickReplies.length > 0 ? guidedQuickReplies : null, active_item: exactProduct?.sku ? { source: "catalogue", sku: exactProduct.sku } : null });
         scheduleSimpleRun("catalog:guided_selection", "ok", firstTokenMs, toolCalls.map((call) => call.name), Date.now() - guidedStartedAt, toolCalls.length);
         return;
       }
@@ -2944,36 +3116,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
 
   const setupStartedAt = Date.now();
   const learningSettings = await getLearningSettings(admin);
-  // Decide retrieval before loading the rest of the prompt context so the
-  // embedding request can overlap independent database reads.
-  const ragRoutingQuery = guidedQuery ?? (activeQuery !== query ? activeQuery : mergeFacetOnlyProductQuery(query, productHistory));
-  const requestToolDefinitions = selectToolDefinitions(ragRoutingQuery, productHistory, images.length > 0);
-  const requestToolCount = requestToolDefinitions.length > 0
-    ? ((requestToolDefinitions[0] as { functionDeclarations?: unknown[] }).functionDeclarations?.length ?? 0)
-    : 0;
-  const skipKnowledgeByRoute = TOKEN_OPTIMIZATION_ENABLED && (
-    SIMPLE_ACK_RE.test(query.trim())
-    || isCallbackRequest(query)
-    || PRODUCT_TOOL_RE.test(ragRoutingQuery)
-  );
-  const shouldRetrieveKnowledge = Boolean(
-    query
-    && images.length === 0
-    && !shouldSkipRAG(ragRoutingQuery)
-    && !skipKnowledgeByRoute
-  );
-  const openaiKeyPromise = getOpenAIKey(admin);
-  const prefetchedEmbeddingPromise: Promise<{ embedding: number[]; elapsedMs: number } | null> =
-    PARALLEL_RETRIEVAL_ENABLED && shouldRetrieveKnowledge
-      ? openaiKeyPromise.then(async (apiKey) => {
-        if (!apiKey) return null;
-        const startedAt = Date.now();
-        return {
-          embedding: await embedQueryOpenAI(apiKey, query),
-          elapsedMs: Date.now() - startedAt,
-        };
-      })
-      : Promise.resolve(null);
+  // Load conversation memory first if needed so we can merge structured_state into
+  // multi-turn facet queries and history-aware RAG query contextualization.
   const [
     geminiKey,
     openaiKey,
@@ -2981,47 +3125,110 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     conversationMemory,
     approvedGuidance,
     trustedCustomerContext,
-    prefetchedEmbedding,
   ] = await Promise.all([
     getGeminiKey(admin),
-    openaiKeyPromise,
+    getOpenAIKey(admin),
     getPersonaPrompt(admin, channel),
     loadConversationMemory(admin, conversationId, learningSettings),
     loadApprovedLearningGuidance(admin, query, learningSettings),
     loadTrustedCustomerContext(admin, trustedConversationId, learningSettings),
-    prefetchedEmbeddingPromise,
   ]);
-  const setupMs = Date.now() - setupStartedAt;
   if (!geminiKey) throw new Error(MSG[lang].geminiKeyMissing);
-  if (!openaiKey) throw new Error(MSG[lang].openaiKeyMissing);
+
+  const ragRoutingQuery = guidedQuery
+    ?? (activeQuery !== query ? activeQuery : mergeFacetOnlyProductQuery(query, productHistory, conversationMemory?.structured_state ?? null));
+  const requestToolDefinitions = selectToolDefinitions(ragRoutingQuery, productHistory, images.length > 0);
+  const requestToolCount = requestToolDefinitions.length > 0
+    ? ((requestToolDefinitions[0] as { functionDeclarations?: unknown[] }).functionDeclarations?.length ?? 0)
+    : 0;
+  const recentProductFollowup = productHistory.slice(-4).some((h) => PRODUCT_TOOL_RE.test(h.content) || shouldSkipRAG(h.content));
+  const skipKnowledgeByRoute = TOKEN_OPTIMIZATION_ENABLED && (
+    SIMPLE_ACK_RE.test(query.trim())
+    || isCallbackRequest(query)
+    || PRODUCT_TOOL_RE.test(ragRoutingQuery)
+    || (PRICE_TOOL_RE.test(query) && recentProductFollowup)
+  );
+  const shouldRetrieveKnowledge = Boolean(
+    query
+    && images.length === 0
+    && !shouldSkipRAG(ragRoutingQuery)
+    && !skipKnowledgeByRoute
+  );
+
+  // History-aware RAG query contextualizer: combine active product/topic from
+  // structured_state + recent turns when the query is short or uses pronouns.
+  const isShortOrPronounQuery = query.length <= 60
+    || /(?:อันนี้|ตัวนี้|รุ่นนี้|อันนั้น|ตัวนั้น|แล้ว|ส่งกี่วัน|ใช้เวลากี่วัน|กี่วันถึง|ขั้นต่ำ|รับประกัน|ชำระเงิน|ยังไง|เท่าไหร่)/iu.test(query);
+  const stateTopic = conversationMemory?.structured_state?.products?.at(-1)?.name
+    || conversationMemory?.structured_state?.active_intent
+    || conversationMemory?.topics?.[0]
+    || "";
+  const recentUserSnippets = productHistory
+    .filter((h) => h.role === "user")
+    .slice(-2)
+    .map((h) => h.content.slice(0, 120));
+  const ragSearchQuery = isShortOrPronounQuery
+    ? [stateTopic, ...recentUserSnippets, query].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 600)
+    : query;
+
+  const setupMs = Date.now() - setupStartedAt;
 
   send({ type: "status", message: "thinking", channel });
   let embed_ms = 0;
   let search_ms = 0;
+  let embeddingModelUsed: string | null = null;
+  let embeddingVersionUsed: string | null = null;
   let matchedRows: Array<{ id: string; content: string; metadata: unknown; similarity: number; source_path: string; tags: string[]; title: string | null }> = [];
   let expandedRows: Array<{ source_path: string; chunk_index: number; title: string | null; content: string }> = [];
   let forcedRows: Array<{ source_path: string; chunk_index: number; title: string | null; content: string }> = [];
   let contextText: string | null = null;
 
   if (shouldRetrieveKnowledge) {
-    let queryEmbedding: number[];
-    if (prefetchedEmbedding) {
-      queryEmbedding = prefetchedEmbedding.embedding;
-      embed_ms = prefetchedEmbedding.elapsedMs;
-    } else {
-      const t0 = Date.now();
-      queryEmbedding = await embedQueryOpenAI(openaiKey, query);
-      embed_ms = Date.now() - t0;
-    }
-    const t1 = Date.now();
-    const { data: matches, error: matchErr } = await admin.rpc("match_knowledge", {
-      query_embedding: JSON.stringify(queryEmbedding), match_threshold: matchThreshold, match_count, filter_language: lang, filter_visibility: "public",
+    const embedRes = await embedQueryWithFallback({
+      geminiKey,
+      openaiKey,
+      text: ragSearchQuery,
+      taskType: "RETRIEVAL_QUERY",
+      allowNull: true,
     });
-    if (matchErr) throw matchErr;
+    embed_ms = embedRes.elapsedMs;
+    if (embedRes.provider) {
+      embeddingModelUsed = embedRes.model;
+      embeddingVersionUsed = embedRes.provider === "gemini" ? "gemini-1536-v1" : "openai-1536-v1";
+    }
+    const vectorStr = embedRes.vector ? JSON.stringify(embedRes.vector) : null;
+
+    const t1 = Date.now();
+    let matches: unknown[] | null = null;
+    const { data: hybridData, error: hybridErr } = await admin.rpc("match_knowledge_hybrid", {
+      query_text: ragSearchQuery,
+      query_embedding: vectorStr,
+      match_threshold: matchThreshold,
+      match_count,
+      filter_language: lang,
+      filter_visibility: "public",
+    });
+    if (hybridErr) {
+      if ((hybridErr.code === "42883" || hybridErr.code === "PGRST202") && vectorStr) {
+        const { data: legacyData, error: legacyErr } = await admin.rpc("match_knowledge", {
+          query_embedding: vectorStr,
+          match_threshold: matchThreshold,
+          match_count,
+          filter_language: lang,
+          filter_visibility: "public",
+        });
+        if (legacyErr) throw legacyErr;
+        matches = legacyData as unknown[];
+      } else if (hybridErr.code !== "42883" && hybridErr.code !== "PGRST202") {
+        throw hybridErr;
+      }
+    } else {
+      matches = hybridData as unknown[];
+    }
     matchedRows = (matches ?? []) as typeof matchedRows;
     const sourcePaths = [...new Set(matchedRows.map((m) => m.source_path))];
     if (TOKEN_OPTIMIZATION_ENABLED) {
-      // Vector search already returns the most relevant chunks. Sending every
+      // Hybrid search already returns the most relevant chunks. Sending every
       // chunk from every matched document caused the largest prompt spikes.
       expandedRows = matchedRows.slice(0, MAX_CONTEXT_CHUNKS).map((row, index) => ({
         source_path: row.source_path,
@@ -3102,27 +3309,80 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     send({ type: "status", message: images.length > 0 ? "vision" : "rag_skipped_product_query" });
   }
 
-  const systemPrompt = buildSystemPrompt(
+  const isBroadOverviewQuery = Boolean(
+    query
+    && images.length === 0
+    && GROUP_TOOL_RE.test(query)
+    && !activeContext.identity
+    && !QUOTE_TOOL_RE.test(query),
+  );
+  let overviewGroupBlock = "";
+  const preFetchedToolCalls: Array<{ name: string; args: Record<string, unknown>; result_summary?: string }> = [];
+  if (isBroadOverviewQuery) {
+    try {
+      const [groupsRes, catsRes] = await Promise.all([
+        listProductGroups(admin),
+        listCategories(admin),
+      ]);
+      preFetchedToolCalls.push(
+        { name: "list_product_groups", args: {}, result_summary: JSON.stringify(groupsRes).slice(0, 200) },
+        { name: "list_categories", args: {}, result_summary: JSON.stringify(catsRes).slice(0, 200) },
+      );
+      overviewGroupBlock = `[verified catalog overview]\n${JSON.stringify({ groups: groupsRes, categories: catsRes }).slice(0, 2400)}`;
+    } catch { /* fallback to tool call inside loop */ }
+  }
+
+  const geminiRoute = selectGeminiRoute({
+    query,
+    images,
+    history: productHistory,
+    hasProductHint: shouldSkipRAG(ragRoutingQuery) || PRODUCT_TOOL_RE.test(ragRoutingQuery) || PRICE_TOOL_RE.test(query) || recentProductFollowup,
+    needsQuote: QUOTE_TOOL_RE.test(ragRoutingQuery),
+  });
+
+  // Implicit Context Caching: immutable static prefix in systemInstruction,
+  // dynamic turn context blocks appended in the user turn block.
+  const staticSystemPrompt = buildStaticSystemPrompt(
     persona,
-    contextText,
     lang,
-    null, // Derive factual continuity from bounded message/tool evidence, never dirty model memory.
+    false,
+  );
+  const dynamicContextBlocks = buildDynamicContextBlocks(
+    contextText,
+    conversationMemory,
     approvedGuidance,
     images.length > 0 ? trustedCustomerContext
       : trustedCustomerContext && { ...trustedCustomerContext, history: [] },
     learningSettings.structured_memory_enabled,
-    TOKEN_OPTIMIZATION_ENABLED && requestToolCount <= 1,
-  ) + `\n\n${activeItemPrompt(activeContext)}`
-    + (images.length > 0 ? `\n\n[Mandatory image classification]\n${IMAGE_KIND_INSTRUCTION}` : "");
+    [activeItemPrompt(activeContext), overviewGroupBlock].filter(Boolean).join("\n\n"),
+    images.length > 0 ? IMAGE_KIND_INSTRUCTION : "",
+  );
+  const cachePrompt = buildCacheFriendlyPrompt({
+    staticSystemPrompt,
+    dynamicBlocks: dynamicContextBlocks,
+    appendDynamicToSystem: false,
+  });
+
+  const ledger = createFactLedger();
+  if (contextText) recordContextFacts(ledger, contextText);
+  if (query) recordContextFacts(ledger, query);
+  if (trustedCustomerContext?.history) {
+    for (const h of trustedCustomerContext.history) {
+      if (h.sku) ledger.allowedSkus.add(h.sku.toUpperCase());
+    }
+  }
+
   const generationStartedAt = Date.now();
   const defaultImgPrompt = lang === "en"
     ? "The customer sent this image. Please inspect it according to image rules."
     : "ลูกค้าส่งรูปภาพนี้มา ช่วยตรวจสอบตามกฎการจัดการรูปภาพ";
-  const userParts: Array<Record<string, unknown>> = [{
-    text: guidedQuery && guidedQuery !== query
-      ? `${query}\n[สินค้าในตัวเลือกที่ลูกค้าหมายถึง: ${guidedQuery}]`
-      : query || defaultImgPrompt,
-  }];
+  const userTurnText = guidedQuery && guidedQuery !== query
+    ? `${query}\n[สินค้าในตัวเลือกที่ลูกค้าหมายถึง: ${guidedQuery}]`
+    : query || defaultImgPrompt;
+  const userParts: Array<Record<string, unknown>> = [
+    ...(cachePrompt.userContextBlock ? [{ text: cachePrompt.userContextBlock }] : []),
+    { text: userTurnText },
+  ];
   for (const im of images) userParts.push({ inlineData: { mimeType: im.mimeType, data: im.data } });
   const contents: unknown[] = [
     ...productHistory.map((h) => ({ role: h.role === "user" ? "user" : "model", parts: [{ text: h.content }] })),
@@ -3134,11 +3394,12 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     args: Record<string, unknown>;
     result_summary?: string;
     result_meta?: ToolResultMeta;
-  }> = [];
+  }> = [...preFetchedToolCalls];
   const memoryToolOutcomes: MemoryToolOutcome[] = [];
-  let usedModel = GEMINI_MODELS[0];
+  let usedModel = geminiRoute.primaryModel;
   let fullAnswer = "";
   let criticalAnswer = false;
+  let hybridRescued = false;
   let firstTokenMs: number | null = null;
   let llm_ms = 0;
   let tool_ms = 0;
@@ -3168,6 +3429,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const hasContextualProductQuery = contextualProductQuery !== query;
   console.info("chat token budget", {
     optimization_enabled: TOKEN_OPTIMIZATION_ENABLED,
+    route_tier: geminiRoute.tier,
+    primary_model: geminiRoute.primaryModel,
     history_items: productHistory.length,
     history_chars: productHistory.reduce((total, item) => total + item.content.length, 0),
     context_chars: contextText?.length ?? 0,
@@ -3188,13 +3451,18 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   generationLoop: for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
     let iterText = "";
     const llmStartedAt = Date.now();
-    const r = await streamGeminiWithFallback(geminiKey, systemPrompt, contents, requestToolDefinitions, (chunk) => {
-      if (chunk && firstTokenMs === null) firstTokenMs = Date.now() - telemetry.startedAt;
-      // Always hold the first model turn until its function calls are known.
-      // This prevents eager prose from reaching the customer before product
-      // selection and mutating-tool guards have been applied.
-      iterText += chunk;
-    }, images.length > 0 && iter === 0);
+    const r = await streamGeminiWithRoute({
+      apiKey: geminiKey,
+      route: geminiRoute,
+      systemPrompt: cachePrompt.systemInstruction,
+      contents,
+      tools: requestToolDefinitions,
+      onText: (chunk: string) => {
+        if (chunk && firstTokenMs === null) firstTokenMs = Date.now() - telemetry.startedAt;
+        iterText += chunk;
+      },
+      forceZeroThinking: images.length > 0 && iter === 0,
+    });
     llm_ms += Date.now() - llmStartedAt;
     usedModel = r.model;
     usage.prompt_tokens += r.usage.prompt_tokens;
@@ -3282,12 +3550,18 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           if (request.ok) {
             const requestKey = `${request.sku}\u0000${request.quantity}`;
             exactPriceOutcomes.set(requestKey, isSuccessfulExactPriceResult(result) ? result : null);
+            if (isSuccessfulExactPriceResult(result)) recordExactPrice(ledger, result);
           }
         } else if (call.name === "request_quote") {
-          if (isTrustedQuoteResult(result)) trustedQuoteResult = result;
-          else if ((result as Record<string, unknown> | null)?.customer_details_required === true) {
+          if (isTrustedQuoteResult(result)) {
+            trustedQuoteResult = result;
+            recordQuoteResult(ledger, result);
+          } else if ((result as Record<string, unknown> | null)?.customer_details_required === true) {
             quoteCustomerDetailsRequired = true;
           }
+        } else if (call.name === "get_group_members" && result && typeof result === "object") {
+          const members = (result as Record<string, unknown>).members;
+          if (Array.isArray(members)) recordProductRows(ledger, members);
         }
         if (call.name === "get_exact_price" && dispatched.resultMeta) {
           // Keep customer identity/provenance server-side. tool_calls are part
@@ -3317,12 +3591,16 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         const lookupDisposition = productSearchDisposition(result);
         if (lookupDisposition === "needs_selection") productSelectionPending = true;
         const selection = result && typeof result === "object" ? result as Record<string, unknown> : null;
+        if (selection?.hybrid_rescued === true) hybridRescued = true;
         const productRows = Array.isArray(selection?.products)
           ? selection.products as Array<Record<string, unknown>>
           : [];
         const clarificationRows = Array.isArray(selection?.clarification_candidates)
           ? selection.clarification_candidates as Array<Record<string, unknown>>
           : [];
+        if (productRows.length > 0) recordProductRows(ledger, productRows);
+        if (clarificationRows.length > 0) recordProductRows(ledger, clarificationRows);
+        if (typeof selection?.sku === "string") recordProductRows(ledger, [selection]);
         const selectedSkus = [
           typeof selection?.sku === "string" ? selection.sku : "",
           ...productRows.map((product) => typeof product.sku === "string" ? product.sku : ""),
@@ -3413,9 +3691,61 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       : "Could you tell me which product or detail you are looking for?");
     console.warn("empty model output recovered with retry request", { request_id: telemetry.requestId });
   }
+  let repeatedTurn = false;
+  let verifierBlocked = false;
+  const unresolvedStreakBefore = conversationMemory?.structured_state?.unresolved_streak ?? 0;
+  let nextGreetingSentAt = conversationMemory?.structured_state?.greeting_sent_at ?? null;
+  const greetingSentRecently = Boolean(
+    (nextGreetingSentAt && Number.isFinite(Date.parse(nextGreetingSentAt)) && (Date.now() - Date.parse(nextGreetingSentAt)) < 12 * 3600_000)
+    || contextHistory.some((h) => h.role === "assistant"),
+  );
+  const recentBotReplies = contextHistory.filter((h) => h.role === "assistant").slice(-3).map((h) => h.content);
+
   // Receipt handling is receipt-backed in resolveCriticalReply, never a text
   // transformation claiming an accounting handoff.
   if (!criticalAnswer) {
+    fullAnswer = stripDuplicateGreeting(fullAnswer, { greetingSentRecently, lang });
+
+    const rep = detectRepetition({
+      draft: fullAnswer,
+      recentBotReplies,
+      sameIntent: true,
+      unresolvedStreak: unresolvedStreakBefore,
+      lang,
+    });
+    if (rep.shouldEscalate) {
+      repeatedTurn = true;
+      fullAnswer = rep.escalateMessage;
+      if (!readOnly && conversationId) {
+        await captureLead(admin, { interest: "unresolved_escalation", note: query }, channel, conversationId).catch(() => null);
+      }
+    } else if (rep.shouldRegenerate) {
+      repeatedTurn = true;
+      try {
+        const repairRoute = selectGeminiRoute({ query, images, history: productHistory, isRepair: true });
+        const repairRes = await streamGeminiWithRoute({
+          apiKey: geminiKey,
+          route: repairRoute,
+          systemPrompt: cachePrompt.systemInstruction,
+          contents: [
+            ...contents,
+            { role: "model", parts: [{ text: fullAnswer }] },
+            { role: "user", parts: [{ text: rep.repairInstruction }] },
+          ],
+          tools: [],
+          forceZeroThinking: false,
+        });
+        if (repairRes.fullText.trim()) {
+          fullAnswer = stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang });
+          usage.prompt_tokens += repairRes.usage.prompt_tokens;
+          usage.completion_tokens += repairRes.usage.completion_tokens;
+          usage.total_tokens += repairRes.usage.total_tokens;
+        }
+      } catch (repErr) {
+        console.warn("anti-repetition regenerate failed:", (repErr as Error).message);
+      }
+    }
+
     // Every non-null outcome has passed the exact-price guard, whose first
     // prerequisite is an object. Make that existing invariant explicit to TS.
     const exactPriceResults = [...exactPriceOutcomes.values()].filter((result): result is Record<string, unknown> => result !== null && typeof result === 'object');
@@ -3472,6 +3802,47 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
     if (isProductOptionsReply(fullAnswer)) fullAnswer = formatProductOptions(fullAnswer, lang);
     fullAnswer = withQuoteQuickReplies(fullAnswer, lang);
+
+    // Layer 2 Fail-Closed Fact Verification against GroundedFactLedger
+    const factCheck = verifyAnswerAgainstLedger({ answer: fullAnswer, query, ledger, lang });
+    if (!factCheck.ok) {
+      let repairedOk = false;
+      try {
+        const verifyRoute = selectGeminiRoute({ query, images, history: productHistory, isRepair: true });
+        const repairRes = await streamGeminiWithRoute({
+          apiKey: geminiKey,
+          route: verifyRoute,
+          systemPrompt: cachePrompt.systemInstruction,
+          contents: [
+            ...contents,
+            { role: "model", parts: [{ text: fullAnswer }] },
+            { role: "user", parts: [{ text: factCheck.repairInstruction }] },
+          ],
+          tools: [],
+          forceZeroThinking: false,
+        });
+        usage.prompt_tokens += repairRes.usage.prompt_tokens;
+        usage.completion_tokens += repairRes.usage.completion_tokens;
+        usage.total_tokens += repairRes.usage.total_tokens;
+        const candidate = stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang });
+        const recheck = verifyAnswerAgainstLedger({ answer: candidate, query, ledger, lang });
+        if (candidate && recheck.ok) {
+          fullAnswer = candidate;
+          repairedOk = true;
+        }
+      } catch (vErr) {
+        console.warn("fact verifier repair pass failed:", (vErr as Error).message);
+      }
+      if (!repairedOk) {
+        fullAnswer = factCheck.fallbackAnswer;
+        verifierBlocked = true;
+        console.warn("fact verifier blocked unverified facts", {
+          request_id: telemetry.requestId,
+          violations: factCheck.violations,
+        });
+      }
+    }
+    fullAnswer = enforceNumberedProductList(fullAnswer);
   }
   // Last gate, after every response transformation and before streaming or
   // persistence. An unsolicited generated critical claim is never repaired
@@ -3481,7 +3852,21 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   });
   fullAnswer = finalCriticalReply.answer;
   criticalAnswer ||= finalCriticalReply.handled;
+  if (!nextGreetingSentAt && hasLeadingGreeting(fullAnswer)) {
+    nextGreetingSentAt = new Date().toISOString();
+  }
   if (fullAnswer) send({ type: "text", chunk: fullAnswer });
+
+  const optionLines = !criticalAnswer
+    ? fullAnswer.split(/\r?\n/).filter((l) => /^\s*\d{1,2}\.\s+/.test(l))
+    : [];
+  const quickReplies = optionLines.length > 0 ? buildQuickRepliesFromOptions(optionLines) : null;
+  const trustedQuoteObj = trustedQuoteResult && typeof trustedQuoteResult === "object"
+    ? trustedQuoteResult as Record<string, unknown>
+    : null;
+  const quoteCodeOut = trustedQuoteObj?.quote_created === true && typeof trustedQuoteObj.quote_code === "string"
+    ? trustedQuoteObj.quote_code
+    : null;
 
   const generationMs = Date.now() - generationStartedAt;
   const sources = [
@@ -3496,12 +3881,39 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       model: usedModel, channel,
       tool_calls: allToolCalls.map((t) => ({ name: t.name, args: t.args })),
       tokens: usage,
+      quick_replies: quickReplies && quickReplies.length > 0 ? quickReplies : undefined,
+      quote_code: quoteCodeOut ?? undefined,
+      verifier_blocked: verifierBlocked || undefined,
     }));
   }
   await Promise.all(responseCriticalWrites);
   const totalMs = Date.now() - telemetry.startedAt;
-  send({ type: "done", sources: criticalAnswer ? [] : sources, tokens: usage, elapsed_ms: elapsed, model: usedModel, tool_calls: criticalAnswer ? [] : allToolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly, verbatim: criticalAnswer, active_item: !criticalAnswer && exactPriceEligibleSkus.size === 1 && verifiedExactProduct?.sku ? { source: "catalogue", sku: verifiedExactProduct.sku } : null });
+  send({
+    type: "done",
+    sources: criticalAnswer ? [] : sources,
+    tokens: usage,
+    elapsed_ms: elapsed,
+    model: usedModel,
+    tool_calls: criticalAnswer ? [] : allToolCalls,
+    request_id: telemetry.requestId,
+    conversation_id: conversationId,
+    channel,
+    read_only: readOnly,
+    verbatim: criticalAnswer,
+    quick_replies: quickReplies && quickReplies.length > 0 ? quickReplies : null,
+    quote_code: quoteCodeOut,
+    verifier_blocked: verifierBlocked,
+    active_item: !criticalAnswer && exactPriceEligibleSkus.size === 1 && verifiedExactProduct?.sku ? { source: "catalogue", sku: verifiedExactProduct.sku } : null,
+  });
   if (!readOnly) {
+    const unresolvedTurn = Boolean(verifierBlocked || (allToolCalls.length === 0 && matchedRows.length === 0 && forcedRows.length === 0 && shouldRetrieveKnowledge));
+    const lastBotAct = quoteCodeOut ? "quote"
+      : verifierBlocked ? "handoff"
+      : productSelectionPending ? "clarification"
+      : verifiedExactProduct ? "product_info"
+      : toolNames.includes("capture_lead") ? "handoff"
+      : shouldRetrieveKnowledge ? "faq"
+      : "ack";
     // This starts only after the response's final event. The RPC compares
     // p_turn_at with the stored turn timestamp, so a slower older summary can
     // never overwrite a newer turn while memory work stays off the reply path.
@@ -3515,41 +3927,52 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       conversationMemory,
       learningSettings,
       telemetry.startedAt,
+      { greetingSentAt: nextGreetingSentAt, unresolved: unresolvedTurn, lastBotAct },
     ));
+    const topSim = matchedRows.length > 0 ? Number(matchedRows[0].similarity ?? 0) : null;
     runInBackground("post_reply", Promise.all([
       recordAiRun(admin, {
-      requestId: telemetry.requestId,
-      conversationId,
-      channel,
-      model: usedModel,
-      retrievalCount: matchedRows.length + forcedRows.length,
-      topSimilarity: matchedRows.length > 0 ? Number(matchedRows[0].similarity ?? 0) : null,
-      toolNames,
-      usage,
-      elapsed,
-      totalMs,
-      firstTokenMs,
-      toolMs: tool_ms,
-      toolIterations,
-      edgeRegion: telemetry.edgeRegion,
-      routingVariant: telemetry.routingVariant,
-      contentKind: telemetry.contentKind,
-      phaseTimings: {
-        bot_flags_ms: botFlagsMs,
-        setup_ms: setupMs,
-        embed_ms,
-        search_ms,
-        llm_ms,
-        tool_ms,
-        generation_ms: generationMs,
-      },
+        requestId: telemetry.requestId,
+        conversationId,
+        channel,
+        model: usedModel,
+        embeddingModel: embeddingModelUsed,
+        embeddingVersion: embeddingVersionUsed,
+        retrievalCount: matchedRows.length + forcedRows.length,
+        topSimilarity: topSim,
+        toolNames,
+        usage,
+        elapsed,
+        totalMs,
+        firstTokenMs,
+        toolMs: tool_ms,
+        toolIterations,
+        edgeRegion: telemetry.edgeRegion,
+        routingVariant: telemetry.routingVariant,
+        contentKind: telemetry.contentKind,
+        phaseTimings: {
+          bot_flags_ms: botFlagsMs,
+          setup_ms: setupMs,
+          embed_ms,
+          search_ms,
+          llm_ms,
+          tool_ms,
+          generation_ms: generationMs,
+          verifier_blocked: verifierBlocked ? 1 : 0,
+        },
       }),
       recordLearningCandidate(admin, {
         conversationId,
         channel,
         query,
         sourceCount: matchedRows.length + forcedRows.length,
+        topSimilarity: topSim,
+        ragRan: shouldRetrieveKnowledge,
         toolNames,
+        repeated: repeatedTurn,
+        verifierBlocked,
+        unresolvedStreak: unresolvedTurn ? unresolvedStreakBefore + 1 : 0,
+        hybridRescued,
         settings: learningSettings,
       }),
     ]));

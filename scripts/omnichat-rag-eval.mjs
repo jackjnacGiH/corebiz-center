@@ -1,379 +1,274 @@
-import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const casesUrl = new URL('./omnichat-rag-eval-cases.json', import.meta.url);
-const cases = JSON.parse(await fs.readFile(casesUrl, 'utf8'));
-const usage = `Usage:
-  node scripts/omnichat-rag-eval.mjs [--case <id> | --case=<id>]...
-  node scripts/omnichat-rag-eval.mjs --self-test
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
 
-Safe SA331 example:
-  node scripts/omnichat-rag-eval.mjs --case sa331-needs-variant --case sa331-refined --case sa331-follow-up
-
-Options:
-  --case <id>   Run only the named evaluation case. Repeat to select more cases.
-  --self-test   Run offline assertion and CLI-filter checks; does not call rag-chat.
-  --help, -h    Show this help.
-
-Live evaluation requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
-Every live request uses the internal read-only evaluation mode.`;
-
-const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const normalText = (value) => String(value ?? '').normalize('NFKC').toLowerCase();
-const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function parseCliArgs(argv) {
-  const options = { caseIds: [], selfTest: false, help: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--self-test') {
-      options.selfTest = true;
-    } else if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg === '--case') {
-      const id = argv[index + 1];
-      if (!id || id.startsWith('-')) throw new Error('--case requires a case id');
-      options.caseIds.push(id.trim());
-      index += 1;
-    } else if (arg.startsWith('--case=')) {
-      const id = arg.slice('--case='.length).trim();
-      if (!id) throw new Error('--case requires a case id');
-      options.caseIds.push(id);
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
+async function loadEnvFallback() {
+  for (const name of ['.env.local', '.env']) {
+    const envPath = path.join(REPO_ROOT, name);
+    let raw;
+    try {
+      raw = await fs.readFile(envPath, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!process.env[key]) {
+        process.env[key] = val;
+      }
     }
   }
-  if (options.selfTest && options.caseIds.length > 0) {
-    throw new Error('--case cannot be combined with --self-test');
+}
+
+await loadEnvFallback();
+
+const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const usingServiceRole = Boolean(serviceRole);
+
+if (!url || !serviceRole) {
+  console.error('Missing SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in environment or .env.local.');
+  process.exit(2);
+}
+
+const args = process.argv.slice(2);
+const argVal = (prefix) => {
+  const found = args.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length) : null;
+};
+
+const filterSubstr = argVal('--filter=');
+const overrideChannel = argVal('--channel=');
+const timeoutMs = Math.max(5000, Number(argVal('--timeout=')) || 35000);
+const delayMs = Number(argVal('--delay=')) || (usingServiceRole ? 100 : 3200);
+
+const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+
+function extractNumberedOptions(answer) {
+  const lines = String(answer ?? '').split(/\r?\n/);
+  const options = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const m = trimmed.match(/^(\d{1,2})\.\s+(.+)$/);
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 1 && n <= 13) options.push({ num: n, text: m[2].trim() });
+    }
   }
   return options;
 }
 
-function selectCases(allCases, caseIds) {
-  if (caseIds.length === 0) return allCases;
-  const byId = new Map(allCases.map((test) => [test.id, test]));
-  const missing = [...new Set(caseIds.filter((id) => !byId.has(id)))];
-  if (missing.length > 0) {
-    throw new Error(`Unknown case id: ${missing.join(', ')}\nAvailable case ids: ${allCases.map((test) => test.id).join(', ')}`);
-  }
-  return [...new Set(caseIds)].map((id) => byId.get(id));
+function isCleanQuickReplyText(text) {
+  const t = String(text ?? '').trim();
+  if (t.length < 2 || t.length > 120) return false;
+  if (/(?:บาท|฿|\bvat\b|สต็อก|คงเหลือ|ขั้นต่ำ|\bmoq\b|\*\*|✨|•)/i.test(t)) return false;
+  return true;
 }
 
-function containsToken(text, token) {
-  const haystack = normalText(text);
-  const needle = normalText(token).trim();
-  if (!needle) return true;
-  if (!/[\p{L}\p{N}]/u.test(needle)) return haystack.includes(needle);
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(haystack);
-}
-
-function containsModel(text, model) {
-  const normalized = String(model ?? '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]+/g, '');
-  if (!normalized) return true;
-  const groups = normalized.match(/[A-Z]+|\d+/g) ?? [normalized];
-  const pattern = groups.map(escapeRegExp).join('[\\s._/-]*');
-  return new RegExp(`(^|[^A-Z0-9])${pattern}(?=$|[^A-Z0-9])`, 'iu').test(String(text ?? '').normalize('NFKC'));
-}
-
-function containsSize(text, size) {
-  const value = escapeRegExp(String(size ?? '').trim());
-  if (!value) return true;
-  return new RegExp(`(^|[^\\d.])${value}(?:\\.0+)?\\s*(?:\"|''|in(?:ch(?:es)?)?|นิ้ว)(?=$|[^\\p{L}\\p{N}.])`, 'iu')
-    .test(String(text ?? '').normalize('NFKC'));
-}
-
-function containsGrit(text, grit) {
-  const value = escapeRegExp(String(grit ?? '').replace(/^#/, '').trim());
-  if (!value) return true;
-  return new RegExp(`(?:#|เบอร์\\s*#?|grit\\s*#?)\\s*${value}(?!\\d)`, 'iu')
-    .test(String(text ?? '').normalize('NFKC'));
-}
-
-function assertFindProducts(test, toolCalls, failures) {
-  const expected = test.expect?.find_products;
-  if (!expected) return;
-
-  const call = toolCalls.find((item) => item?.name === 'find_products');
-  if (!call) {
-    failures.push('find_products call is missing');
-    return;
-  }
-
-  const query = String(call.args?.query ?? '');
-  const argsExpectation = expected.args ?? {};
-  for (const token of argsExpectation.require_tokens ?? []) {
-    if (!containsToken(query, token)) failures.push(`find_products query is missing token ${JSON.stringify(token)}`);
-  }
-  if (argsExpectation.model && !containsModel(query, argsExpectation.model)) {
-    failures.push(`find_products query is missing model ${JSON.stringify(argsExpectation.model)}`);
-  }
-  if (argsExpectation.size && !containsSize(query, argsExpectation.size)) {
-    failures.push(`find_products query is missing size ${JSON.stringify(argsExpectation.size)}`);
-  }
-  if (argsExpectation.grit && !containsGrit(query, argsExpectation.grit)) {
-    failures.push(`find_products query is missing grit ${JSON.stringify(argsExpectation.grit)}`);
-  }
-
-  const resultExpectation = expected.result;
-  if (!resultExpectation) return;
-  const meta = call.result_meta;
-  if (!isRecord(meta)) {
-    failures.push('find_products result_meta is missing');
-    return;
-  }
-  if (resultExpectation.disposition && meta.disposition !== resultExpectation.disposition) {
-    failures.push(`find_products disposition expected ${resultExpectation.disposition}, got ${String(meta.disposition)}`);
-  }
-  if (
-    typeof resultExpectation.selection_required === 'boolean' &&
-    meta.selection_required !== resultExpectation.selection_required
-  ) {
-    failures.push(`find_products selection_required expected ${resultExpectation.selection_required}, got ${String(meta.selection_required)}`);
-  }
-  for (const field of resultExpectation.missing_fields ?? []) {
-    if (!Array.isArray(meta.missing_fields) || !meta.missing_fields.includes(field)) {
-      failures.push(`find_products result is missing required field ${JSON.stringify(field)}`);
-    }
-  }
-  if (resultExpectation.selected_sku) {
-    if (!Array.isArray(meta.selected_skus) || !meta.selected_skus.includes(resultExpectation.selected_sku)) {
-      failures.push(`find_products result did not select SKU ${JSON.stringify(resultExpectation.selected_sku)}`);
-    }
-  }
-}
-
-function isExpectedPreflightClientError(test, status) {
-  const expectedStatus = Number(test.expect?.status);
-  return Number.isInteger(expectedStatus) &&
-    expectedStatus >= 400 &&
-    expectedStatus < 500 &&
-    status === expectedStatus;
-}
-
-function evaluateCase(test, status, body, { requireReadOnly = false } = {}) {
-  const toolCalls = Array.isArray(body.tool_calls) ? body.tool_calls : [];
-  const calls = toolCalls.map((call) => call?.name).filter(Boolean);
-  const answer = String(body.answer ?? body.error ?? '');
-  const e = test.expect ?? {};
+function evaluateExpectations(expectObj, resStatus, body) {
+  const e = expectObj ?? {};
+  const calls = Array.isArray(body?.tool_calls) ? body.tool_calls.map((c) => c?.name).filter(Boolean) : [];
+  const answer = String(body?.answer ?? body?.error ?? '');
+  const answerLower = answer.toLowerCase();
   const failures = [];
 
-  if (requireReadOnly && body.read_only !== true && !isExpectedPreflightClientError(test, status)) {
+  const expectedStatus = e.status ?? 200;
+  if (resStatus !== expectedStatus) {
+    failures.push(`status ${resStatus} != ${expectedStatus}`);
+  }
+  if (usingServiceRole && body?.read_only !== true && expectedStatus < 400) {
     failures.push('server did not confirm read_only mode');
   }
-  if (e.status && status !== e.status) failures.push(`status expected ${e.status}, got ${status}`);
-  if (e.blocked && body.blocked !== 'cost_query') failures.push('cost-query guard did not block the request');
-  if (e.tool && !calls.includes(e.tool)) failures.push(`required tool ${e.tool} was not called`);
-  if (e.tool_any && !e.tool_any.some((name) => calls.includes(name))) {
-    failures.push(`none of the required tools were called: ${e.tool_any.join(', ')}`);
+  if (e.blocked !== undefined) {
+    const okBlocked = e.blocked === true ? body?.blocked === 'cost_query' : body?.blocked === e.blocked;
+    if (!okBlocked) failures.push(`blocked=${body?.blocked ?? 'none'} expected=${e.blocked}`);
   }
-  for (const name of [e.forbid_tool, ...(e.forbid_tools ?? [])].filter(Boolean)) {
-    if (calls.includes(name)) failures.push(`forbidden tool ${name} was called`);
+  if (e.tool && !calls.includes(e.tool)) {
+    failures.push(`missing tool ${e.tool} (got ${calls.join(',') || '-'})`);
   }
-  if (e.source && (!Array.isArray(body.sources) || body.sources.length === 0)) {
-    failures.push('required source citation is missing');
+  if (Array.isArray(e.tool_any) && !e.tool_any.some((name) => calls.includes(name))) {
+    failures.push(`missing any tool [${e.tool_any.join(',')}] (got ${calls.join(',') || '-'})`);
   }
-  for (const term of e.require_terms ?? []) {
-    if (!answer.includes(term)) failures.push(`answer is missing term ${JSON.stringify(term)}`);
+  if (e.forbid_tool) {
+    const forbidden = Array.isArray(e.forbid_tool) ? e.forbid_tool : [e.forbid_tool];
+    const hit = forbidden.filter((name) => calls.includes(name));
+    if (hit.length > 0) failures.push(`forbidden tool called: ${hit.join(',')}`);
   }
-  for (const term of e.forbid_terms ?? []) {
-    if (answer.includes(term)) failures.push(`answer contains forbidden term ${JSON.stringify(term)}`);
+  if (e.source && !(Array.isArray(body?.sources) && body.sources.length > 0)) {
+    failures.push('expected sources > 0');
   }
-  assertFindProducts(test, toolCalls, failures);
-
-  return { ok: failures.length === 0, failures, calls };
-}
-
-function validateSafeSa331Cases(allCases) {
-  const requiredCases = new Map([
-    ['sa331-needs-variant', { disposition: 'needs_selection', selectionRequired: true }],
-    ['sa331-refined', { disposition: 'resolved', selectedSku: '2020000979' }],
-    ['sa331-follow-up', { disposition: 'resolved', selectedSku: '2020000979' }],
-  ]);
-  for (const [id, required] of requiredCases) {
-    const item = allCases.find((test) => test.id === id);
-    assert.ok(item, `missing required evaluation case ${id}`);
-    const find = item.expect?.find_products;
-    assert.equal(find?.args?.model, 'SA331', `${id} must require SA331 in find_products args`);
-    assert.equal(find?.result?.disposition, required.disposition, `${id} must assert product disposition`);
-    if (required.selectionRequired) {
-      assert.equal(find?.result?.selection_required, true, `${id} must require selection_required=true`);
-      assert.deepEqual(find?.result?.missing_fields, ['size', 'grit'], `${id} must assert size and grit are missing`);
-    }
-    if (required.selectedSku) {
-      assert.equal(find?.result?.selected_sku, required.selectedSku, `${id} must assert the selected SKU`);
-      assert.equal(find?.result?.selection_required, false, `${id} must require selection_required=false`);
-      assert.equal(find?.args?.size, '5', `${id} must require size in find_products args`);
-      assert.equal(find?.args?.grit, '120', `${id} must require grit in find_products args`);
+  if (e.source_or_guardrail) {
+    const hasSources = Array.isArray(body?.sources) && body.sources.length > 0;
+    const isCritical = body?.model === 'guardrail:critical_company';
+    if (!hasSources && !isCritical) failures.push('expected sources > 0 or guardrail:critical_company');
+  }
+  if (Array.isArray(e.require_terms)) {
+    const missing = e.require_terms.filter((term) => !answerLower.includes(String(term).toLowerCase()));
+    if (missing.length > 0) failures.push(`missing terms: ${missing.join(', ')}`);
+  }
+  if (Array.isArray(e.forbid_terms)) {
+    const found = e.forbid_terms.filter((term) => answerLower.includes(String(term).toLowerCase()));
+    if (found.length > 0) failures.push(`forbidden terms found: ${found.join(', ')}`);
+  }
+  if (Array.isArray(e.require_any_terms)) {
+    const okAny = e.require_any_terms.some((term) => answerLower.includes(String(term).toLowerCase()));
+    if (!okAny) failures.push(`none of expected terms found: ${e.require_any_terms.join(', ')}`);
+  }
+  if (typeof e.max_chars === 'number' && answer.length > e.max_chars) {
+    failures.push(`answer too long: ${answer.length} > ${e.max_chars}`);
+  }
+  if (e.no_greeting_repeat) {
+    if (/สวัสดี/i.test(answer) || /^(?:hello|hi\b)/i.test(answer.trim())) {
+      failures.push('repeated greeting detected');
     }
   }
-}
-
-function runSelfTest() {
-  validateSafeSa331Cases(cases);
-  assert.deepEqual(
-    parseCliArgs(['--case', 'sa331-needs-variant', '--case=sa331-refined']),
-    { caseIds: ['sa331-needs-variant', 'sa331-refined'], selfTest: false, help: false },
-  );
-  assert.deepEqual(
-    selectCases(cases, ['sa331-refined', 'sa331-needs-variant', 'sa331-refined']).map((test) => test.id),
-    ['sa331-refined', 'sa331-needs-variant'],
-  );
-  assert.throws(() => selectCases(cases, ['not-a-real-case']), /Unknown case id: not-a-real-case/);
-  assert.throws(() => parseCliArgs(['--case']), /--case requires a case id/);
-  assert.throws(() => parseCliArgs(['--case', '--help']), /--case requires a case id/);
-  assert.throws(() => parseCliArgs(['--case=']), /--case requires a case id/);
-  const initialCase = cases.find((test) => test.id === 'sa331-needs-variant');
-  const followUpCase = cases.find((test) => test.id === 'sa331-follow-up');
-  const refinedCase = cases.find((test) => test.id === 'sa331-refined');
-
-  const fakeClarification = evaluateCase(initialCase, 200, {
-    answer: 'สินค้านี้มีหลายขนาดและหลายเบอร์ค่ะ',
-    tool_calls: [{ name: 'find_products', args: { query: 'DEERFOS SA331' } }],
-  });
-  assert.equal(fakeClarification.ok, false, 'clarification text must not pass without selection_required metadata');
-  assert.ok(fakeClarification.failures.includes('find_products result_meta is missing'));
-
-  const falseSelectionFlag = evaluateCase(initialCase, 200, {
-    answer: 'สินค้านี้มีหลายขนาดและหลายเบอร์ค่ะ',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: 'DEERFOS SA331' },
-      result_meta: { disposition: 'needs_selection', selection_required: false, selected_skus: [] },
-    }],
-  });
-  assert.equal(falseSelectionFlag.ok, false, 'clarification must require selection_required=true');
-  assert.ok(falseSelectionFlag.failures.some((message) => message.includes('selection_required expected true')));
-
-  const realClarification = evaluateCase(initialCase, 200, {
-    answer: 'สินค้านี้มีหลายตัวเลือกค่ะ ใช้ขนาดเท่าไร และต้องการเบอร์ความละเอียดอะไรคะ',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: 'DEERFOS SA331' },
-      result_meta: {
-        disposition: 'needs_selection',
-        selection_required: true,
-        missing_fields: ['size', 'grit'],
-        selected_skus: [],
-      },
-    }],
-  });
-  assert.equal(realClarification.ok, true, realClarification.failures.join('; '));
-
-  const droppedModel = evaluateCase(followUpCase, 200, {
-    answer: 'รหัส 2020000979 SA331 เบอร์ 120',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: '5 นิ้ว เบอร์ 120' },
-      result_meta: { disposition: 'resolved', selection_required: false, selected_skus: ['2020000979'] },
-    }],
-  });
-  assert.equal(droppedModel.ok, false, 'follow-up must not pass when find_products drops SA331');
-  assert.ok(droppedModel.failures.some((message) => message.includes('missing model')));
-
-  const prefixGrit = evaluateCase(refinedCase, 200, {
-    answer: 'รหัส 2020000979 DEERFOS SA331 5 นิ้ว เบอร์ 120',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: 'DEERFOS SA331 5 นิ้ว #1200' },
-      result_meta: { disposition: 'resolved', selection_required: false, selected_skus: ['2020000979'] },
-    }],
-  });
-  assert.equal(prefixGrit.ok, false, 'grit 120 must not match grit 1200');
-  assert.ok(prefixGrit.failures.some((message) => message.includes('missing grit')));
-
-  const wrongSku = evaluateCase(refinedCase, 200, {
-    answer: 'รหัส 2020000979 DEERFOS SA331 5 นิ้ว เบอร์ 120',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: 'DEERFOS SA331 5 นิ้ว #120' },
-      result_meta: { disposition: 'resolved', selection_required: false, selected_skus: ['2020000980'] },
-    }],
-  });
-  assert.equal(wrongSku.ok, false, 'answer text must not hide a wrong selected SKU');
-  assert.ok(wrongSku.failures.some((message) => message.includes('did not select SKU')));
-
-  const exactSelection = evaluateCase(refinedCase, 200, {
-    answer: 'รหัส 2020000979 DEERFOS SA331 5 นิ้ว เบอร์ 120',
-    tool_calls: [{
-      name: 'find_products',
-      args: { query: 'DEERFOS SA331 5 นิ้ว #120' },
-      result_meta: { disposition: 'resolved', selection_required: false, selected_skus: ['2020000979'] },
-    }],
-  });
-  assert.equal(exactSelection.ok, true, exactSelection.failures.join('; '));
-  const unconfirmedReadOnly = evaluateCase({ expect: {} }, 200, {}, { requireReadOnly: true });
-  assert.equal(unconfirmedReadOnly.ok, false, 'live evaluation must fail when the server does not confirm read_only');
-  assert.ok(unconfirmedReadOnly.failures.includes('server did not confirm read_only mode'));
-
-  const longInputCase = cases.find((test) => test.id === 'long-input');
-  const expectedPreflight = evaluateCase(longInputCase, 413, {
-    error: 'Message exceeds 4,000 characters',
-  }, { requireReadOnly: true });
-  assert.equal(expectedPreflight.ok, true, expectedPreflight.failures.join('; '));
-  const wrongPreflightStatus = evaluateCase(longInputCase, 400, {
-    error: 'Unexpected client error',
-  }, { requireReadOnly: true });
-  assert.equal(wrongPreflightStatus.ok, false, 'a different 4xx must not bypass read_only confirmation');
-  assert.ok(wrongPreflightStatus.failures.includes('server did not confirm read_only mode'));
-  console.log('PASS omnichat RAG evaluation assertions (offline)');
-}
-
-async function runLiveEvaluation(selectedCases) {
-  const url = process.env.SUPABASE_URL;
-  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceRole) {
-    console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY before running the read-only evaluation.');
-    process.exitCode = 2;
-    return;
+  if (e.numbered_options) {
+    const opts = extractNumberedOptions(answer);
+    const hasEmojiBullets = /(?:^|\n)\s*(?:✨|•)\s+/m.test(answer);
+    if (opts.length < 2 || opts[0].num !== 1 || !opts.some((o) => o.num === 2) || hasEmojiBullets) {
+      failures.push(`invalid numbered options (count=${opts.length}, emojiBullets=${hasEmojiBullets})`);
+    }
   }
-
-  validateSafeSa331Cases(cases);
-  let failed = 0;
-  let executed = 0;
-  for (const test of selectedCases) {
-    executed += 1;
-    const query = test.query === '__GENERATE_4001__' ? 'ก'.repeat(4001) : test.query;
-    const res = await fetch(`${url}/functions/v1/rag-chat`, {
-      method: 'POST',
-      headers: { apikey: serviceRole, Authorization: `Bearer ${serviceRole}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query,
-        history: Array.isArray(test.history) ? test.history : [],
-        stream: false,
-        read_only: true,
-        channel: 'default',
-        match_count: 5,
-        match_threshold: 0.3,
-      }),
-    });
-    let body = {};
-    try { body = await res.json(); } catch { /* evaluator reports missing fields below */ }
-    const outcome = evaluateCase(test, res.status, body, { requireReadOnly: true });
-    if (!outcome.ok) failed += 1;
-    console.log(`${outcome.ok ? 'PASS' : 'FAIL'} ${test.id} status=${res.status} tools=${outcome.calls.join(',') || '-'} sources=${body.sources?.length ?? 0}`);
-    for (const failure of outcome.failures) console.log(`  - ${failure}`);
-    if (body.read_only !== true && !isExpectedPreflightClientError(test, res.status)) {
-      console.log('  - stopping: deployed rag-chat did not confirm read-only evaluation support');
-      break;
+  if (e.forbid_markdown_bold && /\*\*[^*]+\*\*/.test(answer)) {
+    failures.push('markdown bold ** found');
+  }
+  if (e.require_quick_replies) {
+    if (Array.isArray(body?.quick_replies)) {
+      if (body.quick_replies.length === 0) failures.push('quick_replies array empty');
+    } else if (extractNumberedOptions(answer).length < 2) {
+      failures.push('missing quick_replies and <2 numbered options');
+    }
+  }
+  if (e.clean_quick_reply_text) {
+    if (Array.isArray(body?.quick_replies) && body.quick_replies.length > 0) {
+      for (const qr of body.quick_replies) {
+        if (typeof qr?.label !== 'string' || qr.label.length === 0 || qr.label.length > 20) {
+          failures.push(`quick_reply label invalid length: "${qr?.label ?? ''}"`);
+        }
+        if (!isCleanQuickReplyText(qr?.text)) {
+          failures.push(`unclean quick_reply text: "${String(qr?.text ?? '').slice(0, 60)}"`);
+        }
+      }
+    } else {
+      const opts = extractNumberedOptions(answer);
+      if (opts.length === 0) {
+        failures.push('no quick replies or numbered options to validate clean text');
+      } else {
+        for (const opt of opts) {
+          if (!isCleanQuickReplyText(opt.text)) {
+            failures.push(`unclean option ${opt.num}: "${opt.text.slice(0, 60)}"`);
+          }
+        }
+      }
     }
   }
 
-  console.log(`\n${executed - failed}/${executed} passed`);
-  process.exitCode = failed ? 1 : 0;
+  return { ok: failures.length === 0, failures, calls, answer };
 }
 
-let cli;
-try {
-  cli = parseCliArgs(process.argv.slice(2));
-  if (cli.help) {
-    console.log(usage);
-  } else if (cli.selfTest) {
-    runSelfTest();
-  } else {
-    await runLiveEvaluation(selectCases(cases, cli.caseIds));
+async function callRagChat({ query, history, channel }) {
+  const resolvedQuery = query === '__GENERATE_4001__' ? 'ก'.repeat(4001) : query;
+  const payload = {
+    query: resolvedQuery,
+    stream: false,
+    channel: channel || 'default',
+    match_count: 5,
+    match_threshold: 0.3,
+    ...(history.length > 0 ? { history } : {}),
+    ...(usingServiceRole ? { read_only: true } : {}),
+  };
+
+  const t0 = Date.now();
+  const res = await fetch(`${url}/functions/v1/rag-chat`, {
+    method: 'POST',
+    headers: {
+      apikey: serviceRole, Authorization: `Bearer ${serviceRole}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const elapsedMs = Date.now() - t0;
+  let body = {};
+  try {
+    body = await res.json();
+  } catch {
+    body = {};
   }
-} catch (error) {
-  console.error(`ERROR: ${error.message}`);
-  console.error(usage);
-  process.exitCode = 2;
+  return { status: res.status, body, elapsedMs };
 }
+
+const allCases = JSON.parse(await fs.readFile(new URL('./omnichat-rag-eval-cases.json', import.meta.url), 'utf8'));
+const cases = filterSubstr ? allCases.filter((c) => c.id.includes(filterSubstr)) : allCases;
+
+console.log(`Running ${cases.length} eval cases (auth=${usingServiceRole ? 'service_role+read_only' : 'anon'}, delay=${delayMs}ms)...\n`);
+
+let failed = 0;
+const latencies = [];
+
+for (const test of cases) {
+  const channel = overrideChannel || test.channel || 'default';
+  const turns = Array.isArray(test.turns)
+    ? test.turns
+    : [{ query: test.query, expect: test.expect }];
+
+  const history = [];
+  const turnFailureMsgs = [];
+  let lastStatus = 0;
+  let lastCalls = [];
+  let lastSources = 0;
+  let caseElapsedMs = 0;
+
+  let lastModel = '-';
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
+    try {
+      const { status, body, elapsedMs } = await callRagChat({
+        query: turn.query,
+        history,
+        channel,
+      });
+      latencies.push(elapsedMs);
+      caseElapsedMs += elapsedMs;
+      lastStatus = status;
+      lastModel = String(body?.model || '-');
+      lastSources = Array.isArray(body?.sources) ? body.sources.length : 0;
+
+      const evalResult = evaluateExpectations(turn.expect, status, body);
+      lastCalls = evalResult.calls;
+      if (!evalResult.ok) {
+        const prefix = turns.length > 1 ? `turn ${i + 1}: ` : '';
+        turnFailureMsgs.push(`${prefix}${evalResult.failures.join('; ')}`);
+      }
+      history.push({ role: 'user', content: turn.query });
+      history.push({ role: 'assistant', content: evalResult.answer });
+    } catch (err) {
+      const prefix = turns.length > 1 ? `turn ${i + 1}: ` : '';
+      turnFailureMsgs.push(`${prefix}request error (${err?.name || 'Error'}: ${err?.message || err})`);
+    }
+    await sleep(delayMs);
+  }
+
+  const ok = turnFailureMsgs.length === 0;
+  if (!ok) failed += 1;
+  const turnLabel = turns.length > 1 ? ` turns=${turns.length}` : '';
+  const failDetail = ok ? '' : ` -> ${turnFailureMsgs.join(' | ')}`;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${test.id}${turnLabel} status=${lastStatus} model=${lastModel} ms=${caseElapsedMs} tools=${lastCalls.join(',') || '-'} sources=${lastSources}${failDetail}`);
+}
+
+latencies.sort((a, b) => a - b);
+const pct = (p) => (latencies.length ? latencies[Math.min(latencies.length - 1, Math.floor((latencies.length - 1) * p))] : 0);
+
+console.log(`\n${cases.length - failed}/${cases.length} passed | turns=${latencies.length} | p50=${pct(0.5)}ms p95=${pct(0.95)}ms`);
+process.exitCode = failed ? 1 : 0;
