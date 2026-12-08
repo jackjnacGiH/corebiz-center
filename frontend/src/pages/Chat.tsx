@@ -1375,7 +1375,7 @@ export default function Chat() {
     const applySentMessage = useCallback((message: ChatMessage) => {
         const isAgentMsg = message.sender_type === 'agent';
         const autoResumeAt = isAgentMsg
-            ? new Date(Date.parse(message.created_at) + 24 * 60 * 60 * 1000).toISOString()
+            ? new Date(Date.parse(message.created_at) + 5 * 60 * 1000).toISOString()
             : undefined;
         const updateConversation = (conversation: ChatConversation): ChatConversation => ({
             ...conversation,

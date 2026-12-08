@@ -85,3 +85,18 @@ test('rag-chat answers standalone greetings via fast-path with zero LLM calls an
   assert.match(enRes.data.answer, /Welcome to J NAC Thailand/);
   assert.equal(runtime.trace.modelCalls, 0);
 });
+
+test('staff reply auto-resume is configured to 5 minutes across migration, Chat UI, and uncached room flags', () => {
+  const migration = readFileSync(new URL('../supabase/migrations/20261208182500_bot_auto_resume_5m.sql', import.meta.url), 'utf8');
+  assert.match(migration, /now\(\)\s*\+\s*interval\s*'5 minutes'/);
+
+  const chatPage = readFileSync(new URL('../frontend/src/pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(chatPage, /Date\.parse\(message\.created_at\)\s*\+\s*5\s*\*\s*60\s*\*\s*1000/);
+
+  const lineWebhook = readFileSync(new URL('../supabase/functions/line-webhook/index.ts', import.meta.url), 'utf8');
+  assert.equal(lineWebhook.includes('conversationBotFlagCache'), false);
+
+  const ragChat = readFileSync(new URL('../supabase/functions/rag-chat/index.ts', import.meta.url), 'utf8');
+  assert.equal(ragChat.includes('convBotCache'), false);
+  assert.match(ragChat, /globalBotCache\s*=\s*\{\s*enabled,\s*expires:/);
+});
