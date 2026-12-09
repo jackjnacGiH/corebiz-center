@@ -20,7 +20,7 @@ function readEnvFlag(name, fallback = true) {
  * Select optimal Gemini model tier + thinking budget for the turn.
  * Simple turns -> gemini-2.5-flash-lite (thinkingBudget: 0)
  * Complex turns -> gemini-3.5-flash-lite (thinkingLevel: low) with fallback to gemini-2.5-flash-lite (thinkingBudget: 0)
- * @param {{ query?: string, images?: unknown[], history?: unknown[], hasProductHint?: boolean, needsQuote?: boolean, isRepair?: boolean, smartRoutingEnabled?: boolean }} [opts]
+ * @param {{ query?: string, images?: unknown[], history?: unknown[], hasProductHint?: boolean, needsQuote?: boolean, isRepair?: boolean, hasKnowledgeContext?: boolean, smartRoutingEnabled?: boolean }} [opts]
  */
 export function selectGeminiRoute({
   query = "",
@@ -29,6 +29,7 @@ export function selectGeminiRoute({
   hasProductHint = false,
   needsQuote = false,
   isRepair = false,
+  hasKnowledgeContext = false,
   smartRoutingEnabled = readEnvFlag("CHAT_SMART_ROUTING_ENABLED", true),
 } = {}) {
   const cleanQuery = String(query ?? "").trim();
@@ -38,6 +39,7 @@ export function selectGeminiRoute({
     && !hasProductHint
     && !needsQuote
     && !isRepair
+    && !hasKnowledgeContext
     && !multiConstraint
     && (GREETING_OR_ACK_RE.test(cleanQuery) || (cleanQuery.length <= 90 && (Array.isArray(history) ? history.length : 0) <= 6));
 

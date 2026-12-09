@@ -8,6 +8,11 @@ const COMPANY = /(?:ชื่อ(?:นิติบุคคล|บริษั�
 const ADDRESS = /(?:ที่อยู่(?:บริษัท|จดทะเบียน|สำนักงาน|โรงงาน|ทางร้าน|ร้าน)|(?:บริษัท|ทางร้าน|ร้าน)(?:อยู่ที่ไหน|ตั้งอยู่)|ขอ(?:ทราบ)?ที่อยู่|(?:your|company|registered|seller(?:'s)?)\s+(?:billing\s+)?address|where\s+(?:is|are)\s+(?:your|the)\s+(?:company|office|factory))/iu;
 // Customer billing data belongs to the quotation workflow, not seller master.
 const CUSTOMER_BILLING = /(?:ชื่อบริษัท|company\s*name)\s*[:：].+(?:ที่อยู่|address|เลขผู้เสียภาษี|tax\s*id)|(?:บริษัท(?:ผม|เรา)|\bmy\s+company|\bour\s+company)/isu;
+const SELLER_COMPANY_HINT = /(?:ของ(?:ร้าน|ทางร้าน|คุณ|บริษัทคุณ)|เจ\s*แนค|\bjnac\b|ขอ(?:ทราบ)?(?:ชื่อ|ที่อยู่)(?:ของ)?(?:บริษัท|ทางร้าน|ร้าน))/iu;
+const CUSTOMER_BILLING_BLOCK = /(?:บริษัท\s+[^\n]{1,120}\s+จำกัด(?:\s*\([^)\n]{1,40}\))?[\s\S]{0,160}(?:ที่อยู่|ตำบล|แขวง|อำเภอ|เขต|จังหวัด|\b\d{5}\b)|(?:ที่อยู่\s*[:：]?\s*\d{1,5}(?:\/\d{1,5})?\s+[^\n]{1,140}(?:ตำบล|แขวง).{1,80}(?:อำเภอ|เขต).{0,80}\d{5}))/iu;
+const BANK_OR_PAYMENT_PREFIX = /(?:เลข(?:ที่)?\s*บัญชี|บัญชี(?:ธนาคาร|รับโอน|สำหรับโอน)?|ธนาคาร|พร้อมเพย์|พรอมต์เพย์|prompt\s*pay|bank\s*(?:account|details)?|account\s*(?:number|no\.?|name)|iban|swift)\s*[:：]?\s*$/iu;
+const SENSITIVE_CUSTOMER_SEGMENT = /บัญชี|ธนาคาร|พร้อมเพย์|prompt\s*pay|สลิป|โอน|ชำระ|เจ\s*แนค|\bjnac\b|\bbank\b|\baccount\b|\bpayment\b|\breceipt\b|\bslip\b/iu;
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const detectionText = value => String(value ?? "").normalize("NFKC")
   .replace(/\u0e4d\u0e32/gu, "\u0e33") // Keep Thai sara-am compatible with Thai intent patterns.
   .replace(/[\u200b-\u200f\u2060\ufeff]/gu, "")
@@ -18,17 +23,56 @@ export function criticalIntent(query) {
   const text = detectionText(query);
   if (RECEIPT.test(text)) return "payment_receipt";
   if (BANK.test(text) || BANK.test(text.replace(/\s+/gu, ""))) return "payment";
-  if (CUSTOMER_BILLING.test(text)) return null;
+  if (CUSTOMER_BILLING.test(text) || (!SELLER_COMPANY_HINT.test(text) && CUSTOMER_BILLING_BLOCK.test(text))) return null;
   if (ADDRESS.test(text) || /โลเคช[ัิ]้?่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
   if (COMPANY.test(text)) return "company";
   return null;
 }
 
-export function hasCriticalClaim(answer) {
-  const text = detectionText(answer)
+function stripAllowedCriticalTokens(text, options = {}) {
+  let out = text;
+  const allowedNumbers = Array.isArray(options?.allowedNumbers) ? options.allowedNumbers : [];
+  for (const raw of allowedNumbers) {
+    const token = detectionText(raw).trim();
+    if (!token || token.length < 4 || SENSITIVE_CUSTOMER_SEGMENT.test(token)) continue;
+    const digitsOnly = token.replace(/[\s./()-]+/gu, "");
+    const pattern = /^\d{6,12}$/.test(digitsOnly)
+      ? `(?<!\\d)${digitsOnly.split("").map(escapeRegex).join("[\\s./()-]*")}(?!\\d)`
+      : escapeRegex(token).replace(/\s+/gu, "\\s+");
+    const re = new RegExp(pattern, "giu");
+    out = out.replace(re, (match, offset, full) => {
+      const prefix = full.slice(Math.max(0, offset - 32), offset);
+      return BANK_OR_PAYMENT_PREFIX.test(prefix) ? match : "";
+    });
+  }
+
+  const customerQuery = typeof options?.customerQuery === "string" ? detectionText(options.customerQuery) : "";
+  if (customerQuery && !SELLER_COMPANY_HINT.test(customerQuery) && criticalIntent(customerQuery) === null) {
+    const companySegments = (customerQuery.match(/บริษัท\s+[^\n]{1,120}?\s+จำกัด/gu) ?? [])
+      .map((s) => ({ body: s.trim(), optionalSuffix: "(?:\\s*\\([^)\\n]{1,40}\\))?" }));
+    const addressSegments = (customerQuery.match(/(?:ที่อยู่\s*[:：]?\s*)?(?:\d{1,5}(?:\/\d{1,5})?\s+[^\n]{1,140}(?:ตำบล|แขวง|อำเภอ|เขต|จังหวัด)[^\n]{0,80}|(?:ตำบล|แขวง)[^\n]{1,100}(?:อำเภอ|เขต)[^\n]{0,80}(?:\d{5})?)/gu) ?? [])
+      .map((s) => ({ body: s.replace(/^\s*ที่อยู่\s*[:：]?\s*/u, "").trim(), optionalPrefix: "(?:ที่อยู่\\s*[:：]?\\s*)?" }));
+    const seen = new Set();
+    for (const seg of [...companySegments, ...addressSegments]) {
+      if (seg.body.length < 8 || seen.has(seg.body) || SENSITIVE_CUSTOMER_SEGMENT.test(seg.body)) continue;
+      seen.add(seg.body);
+      const bodyPattern = escapeRegex(seg.body).replace(/\s+/gu, "\\s+");
+      const re = new RegExp(`${seg.optionalPrefix ?? ""}${bodyPattern}${seg.optionalSuffix ?? ""}`, "giu");
+      out = out.replace(re, (match, offset, full) => {
+        const prefix = full.slice(Math.max(0, offset - 32), offset);
+        return BANK_OR_PAYMENT_PREFIX.test(prefix) ? match : "";
+      });
+    }
+  }
+  return out;
+}
+
+export function hasCriticalClaim(answer, options = {}) {
+  const baseText = detectionText(answer)
     .replace(/"sku"\s*:\s*"[A-Z0-9._/-]+"/giu, "")
     .replace(/(?:\bSKU|รหัสสินค้า)\s*[:：]?\s*[A-Z0-9._/-]+/giu, "")
     .replace(/https?:\/\/(?:www\.)?jnac\.online\/p\/[A-Z0-9._/-]+/giu, "");
+  const text = stripAllowedCriticalTokens(baseText, options);
   return CLAIM.test(text)
     || /(?:ชื่อบริษัท|ชื่อนิติบุคคล)\s*(?:คือ|ได้แก่|[:：])|(?:legal\s+)?company\s+name\s*(?:is|[:：])|our\s+company\s+is|QR\s*code|คิวอาร์|สแกน(?:จ่าย|ชำระ)|\b\d{1,5}\s+[^\n]{1,80}\b(?:road|street|avenue)\b/iu.test(text)
     || /โอนเงิน|รับ(?:ชำระ|ยอดเงิน)|ชำระ.{0,30}(?:สำเร็จ|เรียบร้อย)|โอน.{0,40}(?:บาท|สำเร็จ|เรียบร้อย)|payment.{0,30}(?:confirmed|successful|received)|received.{0,20}(?:payment|THB|baht)|(?:ส่ง|แจ้ง|ประสาน).{0,30}(?:ฝ่ายบัญชี|ทีมบัญชี|accounting)|เงิน(?:เข้า|ถึง|ครบ).{0,20}แล้ว/iu.test(text)
@@ -180,7 +224,9 @@ export async function createCriticalReview(admin, { conversationId, channel, que
 /** One gate for explicit requests and unexpected model claims. */
 export async function resolveCriticalReply(admin, input) {
   const intent = input.intent ?? criticalIntent(input.query);
-  if (!intent && !hasCriticalClaim(input.answer)) return { handled: false, answer: input.answer };
+  if (!intent && !hasCriticalClaim(input.answer, { customerQuery: input.query, allowedNumbers: input.allowedNumbers })) {
+    return { handled: false, answer: input.answer };
+  }
   // Unsolicited generated facts are discarded, even if they happen to match.
   // Only an explicit customer request authorizes deterministic master output.
   const master = ["payment", "company"].includes(intent) ? await loadApprovedMaster(admin) : null;

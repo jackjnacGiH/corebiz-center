@@ -116,3 +116,33 @@ test("unexpected generated facts and unclassified images cannot authorize master
   assert.equal(inspectImageTurn("", "purchase_order").review, false);
   assert.equal(inspectImageTurn("[[IMAGE:billing]] Please confirm billing details").review, false);
 });
+
+test("customer billing/shipping address and allowlisted SKUs or public KB phones do not false-trigger critical guard", async () => {
+  const shippingQuery = "ม่ีค่าส่งเท่าไหร่คะ\nบริษัท แอลซัพพลาย จำกัด (สำนักงานใหญ่)\nที่อยู่ 169 หมู่ 7 ตำบลเวียงยอง อำเภอเมือง จังหวัดลำพูน 51000";
+  assert.equal(criticalIntent(shippingQuery), null);
+
+  const echoedShippingAnswer = "ค่าส่งสำหรับจัดส่งไป บริษัท แอลซัพพลาย จำกัด (สำนักงานใหญ่) ที่อยู่ 169 หมู่ 7 ตำบลเวียงยอง อำเภอเมือง จังหวัดลำพูน 51000 ค่าส่งทั่วไทย 100 บาท/ครั้ง (จัดส่งทาง FLASH) ค่ะ";
+  assert.equal(hasCriticalClaim(echoedShippingAnswer, { customerQuery: shippingQuery }), false);
+
+  // Security invariant: even with customerQuery, seller company claims or bank account/payment numbers stay blocked
+  assert.equal(hasCriticalClaim("บริษัท สมมติ จำกัด เลขที่บัญชี 123-4-56789-0", { customerQuery: shippingQuery }), true);
+  assert.equal(hasCriticalClaim("โอนเข้าบัญชี 1234567890 บริษัท แอลซัพพลาย จำกัด", { customerQuery: shippingQuery }), true);
+
+  // Verified SKU (without "SKU" prefix) and verified public non-bank KB phone are allowed, unless paired with bank label
+  assert.equal(hasCriticalClaim("รุ่น 2020002847 สั่งผลิต 3-5 วันทำการ โทรสอบถาม 08 0016 1700", {
+    allowedNumbers: ["2020002847", "08 0016 1700"],
+  }), false);
+  assert.equal(hasCriticalClaim("โอนเข้าเลขที่บัญชี 08 0016 1700", {
+    allowedNumbers: ["08 0016 1700"],
+  }), true);
+  assert.equal(hasCriticalClaim("ติดต่อ 0899999999", { allowedNumbers: ["08 0016 1700"] }), true);
+
+  const db = database({ master: snapshot() });
+  const passThrough = await resolveCriticalReply(db, request({
+    query: shippingQuery,
+    answer: echoedShippingAnswer,
+    allowedNumbers: ["2020002847"],
+  }));
+  assert.equal(passThrough.handled, false);
+  assert.equal(passThrough.answer, echoedShippingAnswer);
+});
