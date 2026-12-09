@@ -56,7 +56,7 @@ export function computeAutoTags(
   const lastCustomerMsg = conv.last_customer_message_at ?? conv.last_message_at ?? null;
 
   if (customer) {
-    if (customer.tier === 'vip') tags.push('VIP');
+    if (customer.tier === 'vip') tags.push('Platinum');
     else if (customer.tier === 'gold') tags.push('Gold');
     else if (customer.tier === 'silver') tags.push('Silver');
 
@@ -85,7 +85,7 @@ export interface TagPalette {
 }
 
 export function tagPalette(tag: string): TagPalette {
-  if (tag === 'VIP') return { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200' };
+  if (tag === 'Platinum' || tag === 'VIP') return { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200' };
   if (tag === 'Gold') return { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' };
   if (tag === 'Silver') return { bg: 'bg-slate-50', text: 'text-slate-700', border: 'border-slate-200' };
   if (tag === 'ลูกค้าซื้อครั้งแรก') return { bg: 'bg-green-50', text: 'text-green-700', border: 'border-green-200' };

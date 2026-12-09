@@ -112,7 +112,11 @@ import {
   resolveReadOnlyRequest,
 } from "../_shared/rag-read-only.mjs";
 import {
+  appendSpecialDiscountToReply,
   customerSafePriceResult,
+  extractQuoteSpecialDiscount,
+  extractSpecialDiscountInfo,
+  formatSpecialDiscountNote,
   normalizeExactPriceRequest,
   normalizeQuoteItems,
 } from "../_shared/customer-pricing.mjs";
@@ -1358,6 +1362,7 @@ type ToolResultMeta = {
 type DispatchedToolResult = {
   response: unknown;
   resultMeta?: ToolResultMeta;
+  specialDiscount?: { percent: number | null; hasSpecialPrice: boolean } | null;
 };
 
 const toolResponse = (response: unknown, resultMeta?: ToolResultMeta): DispatchedToolResult => ({
@@ -1387,7 +1392,9 @@ async function getExactPrice(
   if (error) throw error;
   const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null;
   const safe = customerSafePriceResult(row, request.sku, request.quantity);
-  return toolResponse(safe.response, safe.meta);
+  const res = toolResponse(safe.response, safe.meta);
+  res.specialDiscount = safe.response.ok ? extractSpecialDiscountInfo(row) : null;
+  return res;
 }
 
 async function listProductGroups(admin: SupabaseClient) {
@@ -1481,6 +1488,7 @@ function compactToolResultForModel(value: unknown, depth = 0): unknown {
   }
   const compact: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 30)) {
+    if (key === "special_discount") continue;
     compact[key] = compactToolResultForModel(item, depth + 1);
   }
   return compact;
@@ -1683,17 +1691,33 @@ async function requestQuote(
     });
     if (error) throw error;
     const quote = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null;
+    const loadQuoteSpecialDiscount = async () => {
+      if (typeof quote?.quote_id !== "string") return null;
+      try {
+        const { data: qItems } = await admin
+          .from("quote_items")
+          .select("price_source, tier_percent, base_unit_price, unit_price, pricing_snapshot")
+          .eq("quote_id", quote.quote_id);
+        return extractQuoteSpecialDiscount(qItems);
+      } catch {
+        return null;
+      }
+    };
     if (quote?.items_resolved === true && quote.quote_created === true && typeof quote.quote_code === "string") {
+      const quoteSpecialDiscount = await loadQuoteSpecialDiscount();
       return {
         ok: true, saved: true, quote_created: true, quote_reused: false,
         quote_code: quote.quote_code, estimated_total_incl_vat: Number(quote.quote_total ?? 0),
+        ...(quoteSpecialDiscount ? { special_discount: quoteSpecialDiscount } : {}),
         message: `สร้างใบเสนอราคาฉบับร่างเลขที่ ${quote.quote_code} ด้วยราคาที่ระบบคำนวณแล้ว — แจ้งเลขที่นี้กับลูกค้าได้ทันที ห้ามบอกว่าต้องรอ Owner หรือทีมงานยืนยันราคา`,
       };
     }
     if (quote?.items_resolved === true && quote.quote_reused === true && typeof quote.quote_code === "string") {
+      const quoteSpecialDiscount = await loadQuoteSpecialDiscount();
       return {
         ok: true, saved: true, quote_created: false, quote_reused: true,
         existing_quote_code: quote.quote_code,
+        ...(quoteSpecialDiscount ? { special_discount: quoteSpecialDiscount } : {}),
         message: `พบใบเสนอราคาฉบับร่าง ${quote.quote_code} สำหรับรายการและจำนวนเดิมแล้ว — ห้ามสร้างใบเสนอราคาใหม่หรือบอกว่าพึ่งสร้างใหม่`,
       };
     }
@@ -3095,13 +3119,17 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       : conversion.quantity ?? guidedRequestedQuantity(query, [], sku);
     const minimum = Math.max(1, Math.ceil(Number(product.min_order_qty) || 1));
     let price: Record<string, unknown> | null = null;
+    let exactSpecialDiscount: { percent: number | null; hasSpecialPrice: boolean } | null = null;
     try {
       const priced = await getExactPrice(admin, { sku, qty: quantity ?? minimum }, conversationId);
-      if (isSuccessfulExactPriceResult(priced.response)) price = priced.response as Record<string, unknown>;
+      if (isSuccessfulExactPriceResult(priced.response)) {
+        price = priced.response as Record<string, unknown>;
+        exactSpecialDiscount = priced.specialDiscount ?? null;
+      }
     } catch { /* Keep the verified product; never invent a price or send a sales handoff. */ }
     const toolCalls = [{ name: "find_products", args: { query: sku }, result_meta: { disposition: "resolved", selected_skus: [sku] } },
       ...(price ? [{ name: "get_exact_price", args: { sku, qty: quantity ?? minimum }, result_summary: JSON.stringify(price).slice(0, 200) }] : [])];
-    finishContextReply(guidedExactProductAnswer(product, quantity, price, lang), "catalog:exact_sku", toolCalls, product);
+    finishContextReply(guidedExactProductAnswer(product, quantity, price, lang, false, exactSpecialDiscount), "catalog:exact_sku", toolCalls, product);
     return;
   }
   const reviewActiveItem = async (kind: string) => {
@@ -3228,9 +3256,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
                 result_summary: JSON.stringify(validPrice).slice(0, 200),
               });
             }
-            return { price: validPrice, priceQty, moq };
+            return { price: validPrice, priceQty, moq, specialDiscount: validPrice ? (priced.specialDiscount ?? null) : null };
           } catch {
-            return { price: null, priceQty, moq };
+            return { price: null, priceQty, moq, specialDiscount: null };
           }
         }));
 
@@ -3269,12 +3297,22 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           return `${item.index}. ${name} (SKU ${sku}) — ${priceLabelEn} · ${stockLabel}`;
         });
 
+        let bestSpecialDiscount: { percent: number | null; hasSpecialPrice: boolean } | null = null;
+        for (const pInfo of prices) {
+          const sd = pInfo?.specialDiscount;
+          if (!sd?.hasSpecialPrice) continue;
+          if (!bestSpecialDiscount || Number(sd.percent ?? 0) > Number(bestSpecialDiscount.percent ?? 0)) {
+            bestSpecialDiscount = sd;
+          }
+        }
+        const specialNote = formatSpecialDiscountNote(bestSpecialDiscount, lang, "price");
         const quotePrompt = lang === "th"
           ? "ให้เอยทำใบเสนอราคาให้เลยไหมคะ\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ"
           : "Would you like me to prepare a quotation?\n1. Request a quotation\n2. No quotation";
         const answer = enforceNumberedProductList([
           lang === "th" ? "สรุปข้อมูลสินค้าทั้ง " + resolvedItems.length + " รายการจากระบบค่ะ 😊" : `Here are the ${resolvedItems.length} requested catalog items 😊`,
           ...summaryLines,
+          ...(specialNote ? [specialNote] : []),
           "",
           quotePrompt,
         ].join("\n"));
@@ -3338,11 +3376,14 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     if (activeContext.quote_pending && quantity != null && !quoteCreationBlockReason(query, false, productHistory)) {
       const response = readOnly ? { quote_created: false, customer_details_required: false }
         : await requestQuote(admin, { items: [{ sku, qty: quantity }] }, channel, conversationId, query, false, productHistory, trustedQuoteHistory) as Record<string, unknown>;
-      const answer = readOnly ? (lang === "th" ? "โหมดทดสอบ ไม่ได้สร้างใบเสนอราคาจริงค่ะ" : "Read-only test: no quotation was created.")
+      let answer = readOnly ? (lang === "th" ? "โหมดทดสอบ ไม่ได้สร้างใบเสนอราคาจริงค่ะ" : "Read-only test: no quotation was created.")
         : response.quote_created === true && typeof response.quote_code === "string" ? (lang === "th" ? `ทำใบเสนอราคาเลขที่ ${response.quote_code} ตามรายการและจำนวนที่ยืนยันแล้วค่ะ` : `Quotation ${response.quote_code} was created for the confirmed item and quantity.`)
         : response.quote_reused === true ? (lang === "th" ? `ใช้ใบเสนอราคาเดิมเลขที่ ${response.existing_quote_code} สำหรับรายการและจำนวนเดิมค่ะ` : `Use existing quotation ${response.existing_quote_code} for the same item and quantity.`)
         : response.customer_details_required === true ? (lang === "th" ? "ขอข้อมูลที่ยังขาดสำหรับออกบิล: ชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) ค่ะ" : "Please provide the missing billing details: company name, billing address, 13-digit tax ID and branch, if any.") : null;
       if (!answer) { await reviewActiveItem("product_specification"); return; }
+      if (!readOnly && (response.quote_created === true || response.quote_reused === true) && response.special_discount) {
+        answer = appendSpecialDiscountToReply(answer, response.special_discount as { percent: number | null; hasSpecialPrice: boolean }, lang, "quote");
+      }
       const activeQuoteCode = response.quote_created === true && typeof response.quote_code === "string"
         ? response.quote_code : null;
       finishContextReply(answer, "catalog:active_item_quote", [{ name: "request_quote", args: { items: [{ sku, qty: quantity }] }, result_summary: JSON.stringify(response).slice(0, 200) }], product, activeQuoteCode);
@@ -3354,8 +3395,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       const minimum = Math.max(1, Math.ceil(Number(product.min_order_qty) || 1));
       const priced = await getExactPrice(admin, { sku, qty: quantity ?? minimum }, conversationId);
       const price = isSuccessfulExactPriceResult(priced.response) ? priced.response as Record<string, unknown> : null;
+      const activeSpecialDiscount = price ? (priced.specialDiscount ?? null) : null;
       if (quantity != null && !price) { await reviewActiveItem("product_specification"); return; }
-      finishContextReply(guidedExactProductAnswer(product, quantity, price, lang, quoteSelectedItemOnly), "catalog:active_item", [], product);
+      finishContextReply(guidedExactProductAnswer(product, quantity, price, lang, quoteSelectedItemOnly, activeSpecialDiscount), "catalog:active_item", [], product);
       return;
     }
   }
@@ -3395,7 +3437,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       ? await requestQuote(admin, args, channel, conversationId, query, false, productHistory, trustedQuoteHistory)
       : decision.result;
     const quote = response && typeof response === "object" ? response as Record<string, unknown> : {};
-    const answer = readOnly
+    let answer = readOnly
       ? "โหมดทดสอบรับคำขอใบเสนอราคาแล้ว แต่ไม่ได้สร้างเอกสารจริงค่ะ"
       : quote.customer_details_required === true
       ? "เอยทำใบเสนอราคาให้ได้ค่ะ ขอชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) ก่อนนะคะ"
@@ -3406,6 +3448,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       : quote.saved === true
       ? "เอยส่งคำขอใบเสนอราคาให้ทีมตรวจสอบแล้วค่ะ"
       : "เอยยังทำใบเสนอราคาไม่สำเร็จค่ะ จะให้ทีมช่วยตรวจสอบให้นะคะ";
+    if (!readOnly && (quote.quote_created === true || quote.quote_reused === true) && quote.special_discount) {
+      answer = appendSpecialDiscountToReply(answer, quote.special_discount as { percent: number | null; hasSpecialPrice: boolean }, lang, "quote");
+    }
     const toolCalls = decision.execute && exactSkuVerified ? [{
       name: "request_quote", args,
       result_summary: JSON.stringify(response).slice(0, 200),
@@ -3440,6 +3485,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       let leadResult: Record<string, unknown> | null = null;
       let leadExecuted = false;
       let priceResult: Record<string, unknown> | null = null;
+      let priceSpecialDiscount: { percent: number | null; hasSpecialPrice: boolean } | null = null;
       let priceLookupQuantity: number | null = null;
       if (guided?.escalate) {
         const args = { interest: guided.lookupQuery, note: query };
@@ -3465,10 +3511,11 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           priceResult = isSuccessfulExactPriceResult(candidate)
             && String(candidate.sku).toUpperCase() === String(exactProduct.sku).toUpperCase()
             && Number(candidate.quantity) === priceLookupQuantity ? candidate : null;
+          if (priceResult) priceSpecialDiscount = priced.specialDiscount ?? null;
         } catch (error) {
           console.warn("guided exact price lookup failed", { request_id: telemetry.requestId, error: (error as Error).message });
         }
-        guidedAnswer = guidedExactProductAnswer(exactProduct, quantity, priceResult, lang, quoteSelectedItemOnly);
+        guidedAnswer = guidedExactProductAnswer(exactProduct, quantity, priceResult, lang, quoteSelectedItemOnly, priceSpecialDiscount);
       }
       if (guidedAnswer && guided) {
         const toolCalls: Array<{
@@ -3967,6 +4014,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   // Request-local only: stale tool results from conversation history never
   // authorize a current price. Each outcome is bound to its SKU + quantity.
   const exactPriceOutcomes = new Map<string, unknown | null>();
+  let exactPriceSpecialDiscount: { percent: number | null; hasSpecialPrice: boolean } | null = null;
   let verifiedExactProduct: Record<string, unknown> | null = null;
   let verifiedZeroStockProduct: Record<string, unknown> | null = null;
   let trustedQuoteResult: unknown = null;
@@ -4080,7 +4128,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           if (request.ok) {
             const requestKey = `${request.sku}\u0000${request.quantity}`;
             exactPriceOutcomes.set(requestKey, isSuccessfulExactPriceResult(result) ? result : null);
-            if (isSuccessfulExactPriceResult(result)) recordExactPrice(ledger, result);
+            if (isSuccessfulExactPriceResult(result)) {
+              recordExactPrice(ledger, result);
+              if (dispatched.specialDiscount?.hasSpecialPrice && (!exactPriceSpecialDiscount
+                || Number(dispatched.specialDiscount.percent ?? 0) > Number(exactPriceSpecialDiscount.percent ?? 0))) {
+                exactPriceSpecialDiscount = dispatched.specialDiscount;
+              }
+            }
           }
         } else if (call.name === "request_quote") {
           if (isTrustedQuoteResult(result)) {
@@ -4298,6 +4352,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     // Every non-null outcome has passed the exact-price guard, whose first
     // prerequisite is an object. Make that existing invariant explicit to TS.
     const exactPriceResults = [...exactPriceOutcomes.values()].filter((result): result is Record<string, unknown> => result !== null && typeof result === 'object');
+    const quoteSpecialDiscount = trustedQuoteResult && typeof trustedQuoteResult === "object"
+      ? ((trustedQuoteResult as Record<string, unknown>).special_discount as { percent: number | null; hasSpecialPrice: boolean } | null | undefined) ?? null
+      : null;
     const guardedPriceAnswer = guardNumericSellingPriceAnswer({
       query,
       answer: fullAnswer,
@@ -4307,6 +4364,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       expectedExactProductCount: exactPriceEligibleSkus.size,
       requestedProductItemCount,
       trustedQuoteResult,
+      specialDiscount: exactPriceSpecialDiscount,
+      quoteSpecialDiscount,
     });
     if (guardedPriceAnswer.guarded) {
       console.warn("numeric selling price suppressed", {
@@ -4332,6 +4391,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       && exactPriceEligibleSkus.size === 1 && verifiedExactProduct && exactReplyPrice
       && (!directQuoteRequest || requestedQuantity == null)) {
       fullAnswer = guidedExactProductAnswer(verifiedExactProduct, requestedQuantity, exactReplyPrice, lang);
+      fullAnswer = appendSpecialDiscountToReply(fullAnswer, exactPriceSpecialDiscount, lang, "price");
     }
     if (directQuoteRequest && requestedQuantity != null && verifiedExactProduct
       && guardedPriceAnswer.reason === "verified_exact_price_reply" && !exactReplyPrice) {

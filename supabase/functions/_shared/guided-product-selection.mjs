@@ -1,6 +1,7 @@
 import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeFlapDiscName, normalizeProductSearchQuery, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
 import { formatProductOptions, numberedChoices, pendingProductQuestion, PRODUCT_OPTIONS_MENU_RE } from "./product-turn-context.mjs";
 import { computeAvailableStock } from "./fact-ledger.mjs";
+import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
 
 const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const PRODUCT_RE = /กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|จาานราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|\b(?:SA331|PS36|MIRKA|MIKA)\b/iu;
@@ -307,9 +308,10 @@ export function guidedRequestedQuantity(query, history = [], resolvedQuery = que
  * @param {Record<string, unknown> | null} [price]
  * @param {string} [lang]
  * @param {boolean} [quoteSelectedItemOnly]
+ * @param {{ percent: number | null, hasSpecialPrice: boolean } | null} [specialDiscount]
  * @returns {string}
  */
-export function guidedExactProductAnswer(product, quantity = null, price = null, lang = "th", quoteSelectedItemOnly = false) {
+export function guidedExactProductAnswer(product, quantity = null, price = null, lang = "th", quoteSelectedItemOnly = false, specialDiscount = null) {
   const name = clean(lang === "th" ? product.name_th || product.name_en : product.name_en || product.name_th);
   const verifiedColor = clean(product.verified_color);
   const displayName = lang === "th" && verifiedColor && !name.includes(`สี${verifiedColor}`)
@@ -326,26 +328,29 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
   const verifiedPrice = price?.ok === true && price?.exact_match === true && price?.sku === sku
     && Number(price.quantity) === pricedQuantity && Number.isFinite(Number(price.unit_price))
     && Number(price.unit_price) > 0 && Number.isFinite(Number(price.line_total));
+  const specialNote = verifiedPrice ? formatSpecialDiscountNote(specialDiscount, lang, "price") : "";
   const money = (value) => Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (quantity != null && quantity < minimum) {
-    return lang === "th"
+    return (lang === "th"
       ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : ""}${stockText ? ` ${stockText}` : ""} ขั้นต่ำ ${minimum} ${unit} ต้องการปรับจำนวนเป็นเท่าไรคะ`
-      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`;
+      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`)
+      + (specialNote ? `\n${specialNote}` : "");
   }
   if (quantity != null && verifiedPrice) {
     const quoteQuestion = lang === "th"
       ? quoteSelectedItemOnly ? "ให้เอยทำใบเสนอราคาเฉพาะรายการนี้เลยไหมคะ" : "ให้เอยทำใบเสนอราคาให้เลยไหมคะ"
       : quoteSelectedItemOnly ? "Would you like a quotation for this item only?" : "Would you like a quotation?";
     return lang === "th"
-      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็นสินค้าสั่งผลิตค่ะ` : stockText}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
-      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stockText}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
+      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็นสินค้าสั่งผลิตค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
+      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
   }
   if (quantity != null) return lang === "th"
     ? `รับจำนวน ${quantity} ${unit} สำหรับ ${displayName} (SKU ${sku}) แล้วค่ะ${stockText ? ` ${stockText}` : ""} แต่ยังตรวจราคาปัจจุบันจากระบบไม่ได้ จึงยังยืนยันยอดและออกใบเสนอราคาไม่ได้ค่ะ`
     : `I have the quantity of ${quantity} ${unit} for ${name} (SKU ${sku}).${stockText ? ` ${stockText}.` : ""} I cannot verify the current price yet, so I cannot confirm the total or issue a quotation.`;
-  return lang === "th"
+  return (lang === "th"
     ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : " ยังตรวจราคาปัจจุบันไม่ได้"}${stockText ? ` ${stockText}` : ""} ต้องการกี่${unit}คะ${minimum > 1 ? ` (ขั้นต่ำ ${minimum} ${unit})` : ""}`
-    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`;
+    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`)
+    + (specialNote ? `\n${specialNote}` : "");
 }
 
 /** Keep quote choices actionable in LINE even when the answer came from the model. */

@@ -12,7 +12,7 @@ const SEG_LABEL: Record<string, string> = {
   champion: 'แชมเปี้ยน', loyal: 'ลูกค้าประจำ', cant_lose: 'กันหลุด', at_risk: 'เริ่มห่าง',
   needs_attention: 'ต้องดูแล', new: 'ลูกค้าใหม่', hibernating: 'หลับไหล', prospect: 'ผู้สนใจ',
 };
-const TIER_LABEL: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'วีไอพี' };
+const TIER_LABEL: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'แพลตตินัม' };
 
 const DEFAULT_VARIANTS = [
   'สวัสดีค่ะ คุณ{ชื่อ} 😊 JNAC มีโปรโมชั่นพิเศษสำหรับลูกค้าคนสำคัญเดือนนี้ค่ะ สนใจให้เอยส่งรายละเอียดไหมคะ?',

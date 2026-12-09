@@ -111,3 +111,89 @@ export function customerSafePriceResult(row, expectedSku, expectedQuantity) {
     },
   };
 }
+
+export function extractSpecialDiscountInfo(row) {
+  if (!row || typeof row !== "object") return null;
+  if (row.personalized_allowed !== true) return null;
+  const tier = String(row.tier ?? "").trim().toLowerCase();
+  const source = String(row.price_source ?? "").trim();
+  const tierPct = Number(row.tier_percent);
+  const basePrice = Number(row.base_price);
+  const finalPrice = Number(row.final_price);
+  if (source === "tier" && tier && tier !== "general" && Number.isFinite(tierPct) && tierPct > 0) {
+    return { percent: tierPct, hasSpecialPrice: true };
+  }
+  if ((source === "customer_net" || source === "flowaccount_quote")
+    && tier && tier !== "general"
+    && Number.isFinite(basePrice) && Number.isFinite(finalPrice) && finalPrice > 0 && finalPrice < basePrice) {
+    return { percent: null, hasSpecialPrice: true };
+  }
+  return null;
+}
+
+export function extractQuoteSpecialDiscount(quoteItems) {
+  if (!Array.isArray(quoteItems) || quoteItems.length === 0) return null;
+  let bestPercent = 0;
+  let hasSpecialNet = false;
+  for (const item of quoteItems) {
+    if (!item || typeof item !== "object") continue;
+    const source = String(item.price_source ?? "").trim();
+    if (!source || source === "unspecified" || source === "base") continue;
+    const snap = item.pricing_snapshot && typeof item.pricing_snapshot === "object"
+      ? item.pricing_snapshot
+      : null;
+    const tier = String(snap?.tier ?? "").trim().toLowerCase();
+    if (tier === "general") continue;
+    const tierPct = Number(item.tier_percent ?? snap?.tier_percent);
+    if (source === "tier" && Number.isFinite(tierPct) && tierPct > bestPercent) {
+      bestPercent = tierPct;
+      continue;
+    }
+    const basePrice = Number(item.base_unit_price ?? snap?.base_price);
+    const unitPrice = Number(item.unit_price ?? snap?.final_price);
+    if ((source === "customer_net" || source === "flowaccount_quote")
+      && tier
+      && Number.isFinite(basePrice) && Number.isFinite(unitPrice) && unitPrice > 0 && unitPrice < basePrice) {
+      hasSpecialNet = true;
+    }
+  }
+  if (bestPercent > 0) return { percent: bestPercent, hasSpecialPrice: true };
+  if (hasSpecialNet) return { percent: null, hasSpecialPrice: true };
+  return null;
+}
+
+export function formatSpecialDiscountNote(discount, lang = "th", context = "price") {
+  if (!discount?.hasSpecialPrice) return "";
+  const pct = Number(discount.percent);
+  const hasPct = Number.isFinite(pct) && pct > 0;
+  const pctStr = hasPct ? (Number.isInteger(pct) ? String(pct) : String(Number(pct.toFixed(2)))) : "";
+  if (context === "quote") {
+    if (lang === "en") {
+      return hasPct
+        ? `🎁 This quotation includes an additional ${pctStr}% special discount for you ✨`
+        : "🎁 This quotation includes your special customer pricing ✨";
+    }
+    return hasPct
+      ? `🎁 ใบเสนอราคานี้รวมส่วนลดพิเศษเพิ่มเติมสำหรับท่าน ${pctStr}% เรียบร้อยแล้วค่ะ ✨`
+      : "🎁 ใบเสนอราคานี้คำนวณราคาส่วนลดพิเศษสำหรับท่านเรียบร้อยแล้วค่ะ ✨";
+  }
+  if (lang === "en") {
+    return hasPct
+      ? `🎁 Special for you! This price includes an additional ${pctStr}% special discount ✨`
+      : "🎁 Special for you! This includes your special customer pricing ✨";
+  }
+  return hasPct
+    ? `🎁 พิเศษสำหรับท่าน! ราคานี้รวมส่วนลดพิเศษเพิ่มเติม ${pctStr}% แล้วนะคะ ✨`
+    : "🎁 พิเศษสำหรับท่าน! ราคานี้เป็นราคาส่วนลดพิเศษสำหรับท่านแล้วนะคะ ✨";
+}
+
+export function appendSpecialDiscountToReply(answer, discount, lang = "th", context = "price") {
+  const text = String(answer ?? "");
+  const note = formatSpecialDiscountNote(discount, lang, context);
+  if (!note || text.includes(note)) return text;
+  const quotePromptIdx = text.search(/\n(?:ให้เอยทำใบเสนอราคา|Would you like a quotation)/u);
+  if (quotePromptIdx >= 0) {
+    return `${text.slice(0, quotePromptIdx)}\n${note}${text.slice(quotePromptIdx)}`;
+  }
+  return `${text}\n${note}`;
+}
