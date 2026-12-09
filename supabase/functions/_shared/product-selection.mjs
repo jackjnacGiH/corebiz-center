@@ -81,6 +81,8 @@ export function normalizeProductSearchQuery(value) {
     // A quote request and its quantity describe the transaction, not the
     // product identity. Keep them in the original customer turn for quoting.
     .replace(/^(?:(?:ขอ|ต้องการ|อยากได้|ทำ|ทํา|ออก|ส่ง)\s*)?ใบเสนอราคา\s*(?:ค่ะ|คะ|ครับ)?\s*[:：-]?\s*/iu, "")
+    .replace(/หลังสักหลาด/giu, "สักหลาด")
+    .replace(/\bNo\.?\s*(\d{1,5}[A-Z]?)\b/giu, "#$1")
     .replace(/\s*(?:=|จำนวน|qty|quantity)\s*\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)?(?:ครับ|ค่ะ|คะ)?\s*$/iu, (assignment, offset, whole) => {
       // A named product facet is identity, even when it uses '='. Only a
       // trailing order quantity may be removed from the catalog query.
@@ -115,6 +117,7 @@ export function productIdentitySearchText(value) {
     .replace(new RegExp(DIMENSION_TUPLE_SOURCE, "giu"), " ")
     .replace(new RegExp(SCALAR_DIMENSION_SOURCE, "giu"), " ")
     .replace(/(?:เบอร์|grit)\s*[:=]?\s*#?\s*P\s*\d{1,5}[A-Z]?/gi, " ")
+    .replace(/\bNo\.?\s*\d{1,5}[A-Z]?\b/gi, " ")
     .replace(/\b\d{1,5}[A-Z]?\s*grit\b/gi, " ")
     .replace(/#\s*\d{1,5}[A-Z]?/gi, " ")
     .replace(/\bP\s*\d{1,5}[A-Z]?\b/gi, " ")
@@ -168,6 +171,7 @@ function extractGrits(value) {
   for (const match of text.matchAll(/#\s*(\d{1,5}[A-Z]?)/gi)) values.push(`#${match[1].toUpperCase()}`);
   for (const match of text.matchAll(/\bP\s*(\d{1,5}[A-Z]?)\b/gi)) values.push(`#${match[1].toUpperCase()}`);
   for (const match of text.matchAll(/(?:เบอร์|grit)\s*[:=]?\s*#?\s*(\d{1,5}[A-Z]?)/gi)) values.push(`#${match[1].toUpperCase()}`);
+  for (const match of text.matchAll(/\bNo\.?\s*(\d{1,5}[A-Z]?)\b/gi)) values.push(`#${match[1].toUpperCase()}`);
   for (const match of text.matchAll(/\b(\d{1,5}[A-Z]?)\s*grit\b/gi)) values.push(`#${match[1].toUpperCase()}`);
   return unique(values);
 }

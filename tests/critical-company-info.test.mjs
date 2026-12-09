@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, isStandaloneCustomerInfo, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, isCreditTermInquiry, isPureAckText, isStandaloneCustomerInfo, isUnswitchedThaiKeyboardText, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
 import { approver, conversationId, database, snapshot, sourceFixture } from "./helpers/critical-company-fixtures.mjs";
 
 const request = (extra = {}) => ({ query: "ขอเลขที่บัญชีชำระค่าสินค้าค่ะ", answer: "", conversationId, channel: "line", lang: "th", ...extra });
@@ -166,5 +166,30 @@ test("isStandaloneCustomerInfo matches standalone company/address/contact detail
     "สวัสดีครับ",
   ]) {
     assert.equal(isStandaloneCustomerInfo(nonStandalone), false, nonStandalone);
+  }
+});
+
+test("receipt confirmation, credit-term inquiries, acks, and unswitched Thai keyboard inputs classify safely", () => {
+  assert.equal(criticalIntent("ยอดโอนชำระคะ่"), "payment_receipt");
+  assert.equal(criticalIntent("การชำระเงินขอเป็นโอนเงินภายใน 7 วันหลังส่งสินค้าได้ไหมค่ะ"), null);
+  assert.equal(criticalIntent("เป็นโอนเงินให้ภายใน 7 วันหลังส่งสินค้านะค่ะ"), null);
+  assert.equal(criticalIntent("ขอเลขที่บัญชีชำระค่าสินค้าค่ะ"), "payment");
+
+  for (const ack of ["รับทราบค่ะ", "รับทราบครับ", "รับทราบ ขอบคุณค่ะ", "โอเคครับ", "เข้าใจแล้วค่ะ"]) {
+    assert.equal(isPureAckText(ack), true, ack);
+  }
+  for (const nonAck of ["ได้ค่ะ", "ตกลงครับ", "รับทราบค่ะ ขอราคาเพิ่ม", "สวัสดีครับ", "thank you", "ขอบคุณครับ"]) {
+    assert.equal(isPureAckText(nonAck), false, nonAck);
+  }
+
+  assert.equal(isUnswitchedThaiKeyboardText("i[d;o-vgxHo.[glovik8kwfhws,8iy["), true);
+  for (const normal of ["hello world", "SKU-2020002847", "https://example.com/a-b", "Mirka"]) {
+    assert.equal(isUnswitchedThaiKeyboardText(normal), false, normal);
+  }
+
+  assert.equal(isCreditTermInquiry("การชำระเงินขอเป็นโอนเงินภายใน 7 วันหลังส่งสินค้าได้ไหมค่ะ"), true);
+  assert.equal(isCreditTermInquiry("ขอเครดิต 30 วันได้ไหมคะ"), true);
+  for (const nonCredit of ["ขอเลขที่บัญชี", "ยอดโอนชำระคะ่", "จัดส่งภายใน 3 วันได้ไหมคะ"]) {
+    assert.equal(isCreditTermInquiry(nonCredit), false, nonCredit);
   }
 });
