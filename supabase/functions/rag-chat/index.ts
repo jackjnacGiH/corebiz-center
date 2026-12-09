@@ -152,9 +152,9 @@ const TOKEN_OPTIMIZATION_ENABLED = Deno.env.get("CHAT_TOKEN_OPTIMIZATION_ENABLED
 const QUOTE_QUANTITY_CONTINUATION_ENABLED = Deno.env.get("CHAT_QUOTE_QUANTITY_CONTINUATION_ENABLED") !== "false";
 const PARALLEL_RETRIEVAL_ENABLED = Deno.env.get("CHAT_PARALLEL_RETRIEVAL_ENABLED") !== "false";
 const MAX_TOOL_ITERATIONS = TOKEN_OPTIMIZATION_ENABLED ? 3 : 5;
-const DEFAULT_MATCH_COUNT = TOKEN_OPTIMIZATION_ENABLED ? 3 : 5;
+const DEFAULT_MATCH_COUNT = 5;
 const DEFAULT_MATCH_THRESHOLD = 0.3;
-const MAX_CONTEXT_CHUNKS = TOKEN_OPTIMIZATION_ENABLED ? 5 : 30;
+const MAX_CONTEXT_CHUNKS = TOKEN_OPTIMIZATION_ENABLED ? 6 : 30;
 const MAX_KNOWLEDGE_CONTEXT_CHARS = 6_000;
 const MAX_QUERY_CHARS = 4_000;
 const MAX_HISTORY_ITEMS = TOKEN_OPTIMIZATION_ENABLED ? 16 : 20;
@@ -388,10 +388,17 @@ const PRODUCT_HINT_RE = [/\b\d{7,}\b/, /MIRKA|mirka/, /\bCS\d+/i, /\bXA\d+/i, /#
 // โลเคชัน) by their stable prefix. Location answers are high-value factual
 // replies, so they must not depend on vector similarity alone.
 const LOCATION_RE = /โลเคช|แผนที่|ที่อยู่|ที่ตั้ง|โรงงาน|\blocation\b|\baddress\b/i;
+const SHIPPING_KB_RE = /ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|ฟรีค่าส่ง|ขนส่ง|\bflash\b|shipping\s*(?:fee|cost|rate)|delivery\s*(?:fee|cost)/i;
+const LEAD_TIME_KB_RE = /รอผลิต|สั่งผลิต|ผลิต.{0,12}กี่วัน|ส่ง(?:ของ|สินค้า)?.{0,10}กี่วัน|กี่วัน(?:ถึง|ได้|ส่ง)|ระยะเวลา(?:ผลิต|จัดส่ง|ส่ง)|lead\s*time|production\s*time|delivery\s*time/i;
 const FAQ_HINT_RE = [
   /คืนสินค้า/, /ใบกำกับ/, /ภาษี/, /ตัวแทน/, /สมัคร/, /นโยบาย/, /ส่งของ/, /บัตรเครดิต/, /จัดส่ง/,
+  /ค่าส่ง/, /ค่าจัดส่ง/, /ส่งฟรี/, /ขนส่ง/, /\bflash\b/i,
+  /รอผลิต/, /สั่งผลิต/, /ผลิต.{0,12}กี่วัน/, /กี่วัน(?:ถึง|ได้|ส่ง)/, /ระยะเวลา(?:ผลิต|จัดส่ง|ส่ง)/,
+  /ยืนราคา/, /ใช้ได้(?:จน)?ถึง/, /อายุใบเสนอราคา/,
+  /รับประกัน/, /\bcnc\b/i, /งานกลึง/, /งานกัด/, /แคตตาล็อก/, /\bcatalog\b/i,
+  /กี่โมง/, /เวลาทำการ/, /วันเสาร์/, /วันอาทิตย์/, /เก็บเงินปลายทาง/, /\bcod\b/i,
   /ที่อยู่/, /ที่ตั้ง/, /โรงงาน/, /แผนที่/, /โลเคช/, /location/i, /เบอร์โทร/, /เบอร์บัญชี/, /email/i, /ติดต่อ/, /เปิดทำ/, /วันหยุด/,
-  /\breturn\b/i, /\binvoice\b/i, /\btax\b/i, /\bagent\b/i, /\bpolicy\b/i, /\bshipping\b/i, /\bcredit\s*card\b/i, /\baddress\b/i, /\bphone\b/i, /\bopening\s*hour/i,
+  /\breturn\b/i, /\binvoice\b/i, /\btax\b/i, /\bagent\b/i, /\bpolicy\b/i, /\bshipping\b/i, /\bcredit\s*card\b/i, /\baddress\b/i, /\bphone\b/i, /\bopening\s*hour/i, /\blead\s*time\b/i, /\bwarranty\b/i,
   // Payment / bank account — must always trigger RAG to retrieve KB docs
   /เลขบัญชี/, /บัญชีธนาคาร/, /โอนเงิน/, /ชำระเงิน/, /ช่องทางชำระ/, /QR.*code/i, /qr/i, /พร้อมเพย์/, /promptpay/i, /ธนาคาร/, /สแกน.*จ่าย/,
 ];
@@ -427,6 +434,15 @@ const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|ร�
 const GROUP_TOOL_RE = /กลุ่มสินค้า|กลุ่มงาน|หมวดสินค้า|หมวดหมู่|ประเภทสินค้า|\bcategor(?:y|ies)\b|\bproduct\s*groups?\b/i;
 const SIMPLE_ACK_RE = /^(?:(?:สวัสดี|หวัดดี|ขอบคุณ|ขอบใจ|โอเค|รับทราบ|ได้)(?:มาก)?(?:ครับ|ค่ะ|คะ|จ้า)?|ครับ|ค่ะ|hello|hi|thanks?|thank\s+you|ok|okay)[\s!🙏😊🙂.]*$/iu;
 
+function isPureFaqQuery(query: string): boolean {
+  return Boolean(query)
+    && FAQ_HINT_RE.some((p) => p.test(query))
+    && !PRODUCT_TOOL_RE.test(query)
+    && !QUOTE_TOOL_RE.test(query)
+    && extractModelCodes(query).length === 0
+    && !PRODUCT_HINT_RE.some((p) => p.test(query));
+}
+
 function selectToolDefinitions(
   query: string,
   history: Array<{ role: string; content: string }>,
@@ -441,6 +457,10 @@ function selectToolDefinitions(
     || PRODUCT_TOOL_RE.test(item.content)
   ));
   if (SIMPLE_ACK_RE.test(query.trim()) && !recentActionContext) return [];
+  if (isPureFaqQuery(query)) {
+    const leadOnly = TOOL_DEFINITIONS[0].functionDeclarations.filter((tool) => tool.name === "capture_lead");
+    return leadOnly.length > 0 ? [{ functionDeclarations: leadOnly }] : [];
+  }
 
   const names = new Set<string>();
   if (isCallbackRequest(query)) names.add("capture_lead");
@@ -2074,6 +2094,7 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
 
+0. 📚 คำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
 1. ลูกค้าระบุชนิดสินค้าชัดเจนหรือชื่อรุ่น (เช่น กระดาษทรายหลังกาว, ผ้าทรายสายพาน) แม้ยังไม่รู้ขนาด/เบอร์ → เรียก find_products ก่อนเพื่อเสนอรุ่นและตัวเลือกที่มีจริง ห้ามตอบว่าไม่พบก่อนค้น — ยกเว้นเลข QT-/SO-/DN- ซึ่งเป็นเลขเอกสาร ให้ใช้ SAFETY ข้อ 5
 2. ใช้ list_product_groups หรือ list_categories เมื่อถามภาพรวมโดยไม่ระบุชนิดสินค้าเท่านั้น
 3. ถ้าพูดว่า เดี๋ยวเช็คให้ → ต้อง CALL TOOL จริงใน reply เดียวกัน
@@ -2120,6 +2141,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 • ห้ามสัญญาราคาพิเศษ/ส่วนลดเองถ้าไม่มีข้อมูลจริง`;
 
 const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
+0. 📚 For general store/policy/FAQ questions (shipping fees, free-shipping threshold, production/delivery lead time, opening hours, tax invoices, CNC service) → check and answer from [knowledge base context] FIRST. Never hand off or call capture_lead when the answer is already in [knowledge base context], and do not unnecessarily echo the customer's company name or address back.
 1. When the customer names a product type or model (for example adhesive sanding discs or sanding belts), call find_products FIRST even if size/grit are missing, and offer verified catalog choices. Never say it is unavailable before searching. (Exception: QT-/SO-/DN- document numbers — use SAFETY rule 5.)
 2. Call list_product_groups / list_categories only for an overview with no product type specified.
 3. If you say let me check → you MUST call a tool in the SAME reply.
@@ -2165,8 +2187,8 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น เป็นธรรมชาติ และใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากไม่มีคำตอบที่ยืนยันได้ ให้เรียก capture_lead เมื่อมีเครื่องมือนี้ ห้ามเดาข้อมูล"
-      : "Reply briefly and naturally using only verified context or memory. If the answer cannot be verified, call capture_lead when available. Never invent facts.")
+      ? "ตอบสั้น เป็นธรรมชาติ ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      : "Reply briefly and naturally, answering from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
 }
@@ -2613,13 +2635,18 @@ async function handleQuery(
       return;
     }
     for (let i = 0; i < events.length; i++) events[i] = redactCriticalMetadata(events[i]);
+    const allowlistIdx = events.findIndex((event) => event.type === "_internal_critical_allowlist");
+    const allowedNumbers = allowlistIdx >= 0 && Array.isArray(events[allowlistIdx].allowed_numbers)
+      ? (events[allowlistIdx].allowed_numbers as string[])
+      : [];
+    if (allowlistIdx >= 0) events.splice(allowlistIdx, 1);
     const done = events.find(event => event.type === "done");
     let answer = events.find(event => event.type === "blocked")?.answer
       ?? events.filter(event => event.type === "text").map(event => String(event.chunk ?? "")).join("");
     // This outer gate also covers deterministic early returns, not only the
     // model loop. Persist and emit exactly the same final protected response.
     if (typeof answer === "string" && answer && done?.verbatim !== true) {
-      const protectedReply = await resolveCriticalReply(admin, { query, answer, images, conversationId, channel, lang, readOnly });
+      const protectedReply = await resolveCriticalReply(admin, { query, answer, images, conversationId, channel, lang, readOnly, allowedNumbers });
       if (protectedReply.handled) {
         answer = protectedReply.answer;
         for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "text") events.splice(i, 1);
@@ -3162,8 +3189,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const requestToolCount = requestToolDefinitions.length > 0
     ? ((requestToolDefinitions[0] as { functionDeclarations?: unknown[] }).functionDeclarations?.length ?? 0)
     : 0;
+  const isFaqQuery = Boolean(query && FAQ_HINT_RE.some((p) => p.test(query)));
   const recentProductFollowup = productHistory.slice(-4).some((h) => PRODUCT_TOOL_RE.test(h.content) || shouldSkipRAG(h.content));
-  const skipKnowledgeByRoute = TOKEN_OPTIMIZATION_ENABLED && (
+  const skipKnowledgeByRoute = TOKEN_OPTIMIZATION_ENABLED && !isFaqQuery && (
     SIMPLE_ACK_RE.test(query.trim())
     || isCallbackRequest(query)
     || PRODUCT_TOOL_RE.test(ragRoutingQuery)
@@ -3172,12 +3200,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const shouldRetrieveKnowledge = Boolean(
     query
     && images.length === 0
-    && !shouldSkipRAG(ragRoutingQuery)
+    && (isFaqQuery || !shouldSkipRAG(ragRoutingQuery))
     && !skipKnowledgeByRoute
   );
 
   // History-aware RAG query contextualizer: combine active product/topic from
-  // structured_state + recent turns when the query is short or uses pronouns.
+  // structured_state + recent turns when the query is short or uses pronouns,
+  // but keep FAQ/policy queries clean so prior product names do not dilute KB hits.
   const isShortOrPronounQuery = query.length <= 60
     || /(?:อันนี้|ตัวนี้|รุ่นนี้|อันนั้น|ตัวนั้น|แล้ว|ส่งกี่วัน|ใช้เวลากี่วัน|กี่วันถึง|ขั้นต่ำ|รับประกัน|ชำระเงิน|ยังไง|เท่าไหร่)/iu.test(query);
   const stateTopic = conversationMemory?.structured_state?.products?.at(-1)?.name
@@ -3188,7 +3217,14 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     .filter((h) => h.role === "user")
     .slice(-2)
     .map((h) => h.content.slice(0, 120));
-  const ragSearchQuery = isShortOrPronounQuery
+  const cleanFaqSearchQuery = query
+    .replace(/บริษัท\s+[^\n]{1,120}\s+จำกัด[^\n]*/gu, " ")
+    .replace(/ที่อยู่\s*[:：]?[^\n]*/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim() || query;
+  const ragSearchQuery = isFaqQuery
+    ? cleanFaqSearchQuery
+    : isShortOrPronounQuery
     ? [stateTopic, ...recentUserSnippets, query].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 600)
     : query;
 
@@ -3273,7 +3309,11 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     // Short or misspelled Thai queries can fall below the vector threshold
     // (for example "ขอโลเคชั้น"). Always inject the approved public location
     // document when the intent is unambiguous.
-    if (query && LOCATION_RE.test(query)) {
+    const isSellerLocationAsk = LOCATION_RE.test(query) && (
+      !SHIPPING_KB_RE.test(query)
+      || /โลเคช|แผนที่|ที่อยู่(?:บริษัท|ร้าน|ทางร้าน|โรงงาน)|บริษัทอยู่ไหน|อยู่ที่ไหน/iu.test(query)
+    );
+    if (query && isSellerLocationAsk) {
       const locationAlreadyLoaded = expandedRows.some(
         (r) => /location|แผนที่|ที่ตั้ง|ที่อยู่/i.test(r.source_path)
       );
@@ -3294,6 +3334,66 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       }
     }
     // ── End forced location retrieval ─────────────────────────────────────
+
+    // ── Forced retrieval for shipping fees & production/delivery lead time ──
+    if (query && SHIPPING_KB_RE.test(query)) {
+      const shippingAlreadyLoaded = expandedRows.some(
+        (r) => /ค่าส่ง|ค่าจัดส่ง|ส่งฟรี/.test(r.content)
+      );
+      if (!shippingAlreadyLoaded) {
+        const { data: shippingDocs, error: shippingErr } = await admin
+          .from("knowledge_chunks")
+          .select("source_path, chunk_index, title, content")
+          .ilike("source_path", "%คำถามทั่วไป%")
+          .eq("visibility", "public")
+          .order("source_path", { ascending: true })
+          .order("chunk_index", { ascending: true })
+          .limit(3);
+        if (shippingErr) throw shippingErr;
+        if (shippingDocs && shippingDocs.length > 0) {
+          const prioritizedShipping = [...shippingDocs].sort((a, b) =>
+            Number(/ค่าส่ง|ค่าจัดส่ง|ส่งฟรี/.test(b.content)) - Number(/ค่าส่ง|ค่าจัดส่ง|ส่งฟรี/.test(a.content))
+          );
+          forcedRows = [...forcedRows, ...prioritizedShipping];
+          expandedRows = [...prioritizedShipping, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
+        }
+      }
+    }
+    if (query && LEAD_TIME_KB_RE.test(query)) {
+      const leadTimeAlreadyLoaded = expandedRows.some(
+        (r) => /วันทำการ|สั่งผลิต/.test(r.content)
+      );
+      if (!leadTimeAlreadyLoaded) {
+        const { data: leadTimeDocs, error: leadTimeErr } = await admin
+          .from("knowledge_chunks")
+          .select("source_path, chunk_index, title, content")
+          .or("source_path.ilike.%คำถามที่พบบ่อย%,source_path.ilike.%คำถามทั่วไป%")
+          .eq("visibility", "public")
+          .order("source_path", { ascending: true })
+          .order("chunk_index", { ascending: true })
+          .limit(4);
+        if (leadTimeErr) throw leadTimeErr;
+        if (leadTimeDocs && leadTimeDocs.length > 0) {
+          const prioritized = [...leadTimeDocs].sort((a, b) =>
+            Number(/วันทำการ|สั่งผลิต/.test(b.content)) - Number(/วันทำการ|สั่งผลิต/.test(a.content))
+          );
+          forcedRows = [...forcedRows, ...prioritized];
+          expandedRows = [...prioritized, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
+        }
+      }
+    }
+
+    if (query && SHIPPING_KB_RE.test(query) && !/วันส่งของ|ผลิตเสร็จหรือยัง|ส่งเมื่อไหร่|ส่งวันไหน|ตามสินค้า/u.test(query)) {
+      expandedRows = expandedRows.map((row) => {
+        if (!/(?:#สอบถามวันส่งของ|ขอเช็คสต๊อก)/u.test(row.content) || !/ค่าส่ง|ค่าจัดส่ง|ส่งฟรี/u.test(row.content)) {
+          return row;
+        }
+        const shippingSections = row.content
+          .split(/(?=^#{1,3}\s*)/m)
+          .filter((sec) => /ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|ขนส่ง|\bflash\b/iu.test(sec));
+        return shippingSections.length > 0 ? { ...row, content: shippingSections.join("\n\n") } : row;
+      });
+    }
 
     if (expandedRows.length > 0) {
       if (TOKEN_OPTIMIZATION_ENABLED) {
@@ -3359,14 +3459,23 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     history: productHistory,
     hasProductHint: shouldSkipRAG(ragRoutingQuery) || PRODUCT_TOOL_RE.test(ragRoutingQuery) || PRICE_TOOL_RE.test(query) || recentProductFollowup,
     needsQuote: QUOTE_TOOL_RE.test(ragRoutingQuery),
+    hasKnowledgeContext: Boolean(contextText),
   });
 
   // Implicit Context Caching: immutable static prefix in systemInstruction,
   // dynamic turn context blocks appended in the user turn block.
+  const pureFaqTurn = images.length === 0 && isPureFaqQuery(ragRoutingQuery);
+  const allowedToolNames = new Set<string>(
+    requestToolDefinitions.flatMap((t) =>
+      ((t as { functionDeclarations?: Array<{ name?: string }> }).functionDeclarations ?? [])
+        .map((d) => String(d.name ?? ""))
+        .filter(Boolean),
+    ),
+  );
   const staticSystemPrompt = buildStaticSystemPrompt(
     persona,
     lang,
-    false,
+    pureFaqTurn,
   );
   const dynamicContextBlocks = buildDynamicContextBlocks(
     contextText,
@@ -3387,11 +3496,27 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const ledger = createFactLedger();
   if (contextText) recordContextFacts(ledger, contextText);
   if (query) recordContextFacts(ledger, query);
+  if (typeof activeContext.identity === "string" && /^[A-Z0-9._/-]{6,32}$/i.test(activeContext.identity.trim())) {
+    ledger.allowedSkus.add(activeContext.identity.trim().toUpperCase());
+  }
+  for (const prod of conversationMemory?.structured_state?.products ?? []) {
+    if (prod?.sku) ledger.allowedSkus.add(String(prod.sku).toUpperCase());
+  }
   if (trustedCustomerContext?.history) {
     for (const h of trustedCustomerContext.history) {
       if (h.sku) ledger.allowedSkus.add(h.sku.toUpperCase());
     }
   }
+  const kbPublicPhones = new Set<string>();
+  for (const row of [...matchedRows, ...forcedRows, ...expandedRows]) {
+    const metaText = `${row.source_path ?? ""} ${row.content ?? ""}`;
+    if (/เลข(?:ที่)?บัญชี|บัญชีธนาคาร|พร้อมเพย์|prompt\s*pay|scb|kbank|ไทยพาณิชย์|กสิกร/iu.test(metaText)) continue;
+    for (const match of metaText.matchAll(/(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/gu)) {
+      const phone = match[1]?.trim();
+      if (phone) kbPublicPhones.add(phone);
+    }
+  }
+  const getCriticalAllowedNumbers = () => [...new Set([...ledger.allowedSkus, ...kbPublicPhones])];
 
   const generationStartedAt = Date.now();
   const defaultImgPrompt = lang === "en"
@@ -3506,9 +3631,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       }
       iterText = imageTurn.answer;
     }
-    if (hasCriticalClaim(iterText)) {
+    if (hasCriticalClaim(iterText, { customerQuery: query, allowedNumbers: getCriticalAllowedNumbers() })) {
       const reviewed = await resolveCriticalReply(admin, {
-        query, answer: iterText, images, conversationId, channel, lang, readOnly,
+        query, answer: iterText, images, conversationId, channel, lang, readOnly, allowedNumbers: getCriticalAllowedNumbers(),
       });
       fullAnswer = reviewed.answer;
       criticalAnswer = true;
@@ -3528,7 +3653,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         ? { ...call.args, query: contextualProductQuery }
         : call.args;
       if (["capture_lead", "request_quote"].includes(call.name)
-        && hasCriticalClaim([effectiveArgs.interest, effectiveArgs.note].filter(Boolean).join(" "))) {
+        && hasCriticalClaim([effectiveArgs.interest, effectiveArgs.note].filter(Boolean).join(" "), { customerQuery: query, allowedNumbers: getCriticalAllowedNumbers() })) {
         const reviewed = await resolveCriticalReply(admin, { query, answer: "Bank account: unverified tool note", images, conversationId, channel, lang, readOnly });
         fullAnswer = reviewed.answer;
         criticalAnswer = true;
@@ -3542,7 +3667,14 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       // Only an unresolved variant selection blocks workflow mutations. A
       // resolved lookup may legitimately be followed by a bulk lead, explicit
       // callback, draft quote, or quote-customer link in the same model turn.
-      if (call.name === "classify_inbound_image") {
+      if (!allowedToolNames.has(call.name)) {
+        result = {
+          ok: false,
+          suppressed: true,
+          reason: "tool_not_allowed_for_turn",
+          message: "ตอบจาก [knowledge base context] โดยตรง ห้ามเรียกเครื่องมือนี้",
+        };
+      } else if (call.name === "classify_inbound_image") {
         result = { ok: true, classification_only: true };
       } else if (readOnlySuppressed) {
         result = readOnlyDecision.result;
@@ -3679,9 +3811,28 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       break;
     }
     appendDistinctAnswer(iterText);
-    if (iter === MAX_TOOL_ITERATIONS - 1) {
-      const msgText = MSG[lang].maxIterations;
-      appendAnswer(msgText);
+    if (iter === MAX_TOOL_ITERATIONS - 1 && !fullAnswer.trim()) {
+      try {
+        const synthStartedAt = Date.now();
+        const synthRes = await streamGeminiWithRoute({
+          apiKey: geminiKey,
+          route: geminiRoute,
+          systemPrompt: cachePrompt.systemInstruction,
+          contents,
+          tools: [],
+          forceZeroThinking: false,
+        });
+        llm_ms += Date.now() - synthStartedAt;
+        usedModel = synthRes.model;
+        usage.prompt_tokens += synthRes.usage.prompt_tokens;
+        usage.completion_tokens += synthRes.usage.completion_tokens;
+        usage.total_tokens += synthRes.usage.total_tokens;
+        if (synthRes.fullText.trim()) {
+          appendDistinctAnswer(synthRes.fullText.trim());
+        }
+      } catch (synthErr) {
+        console.warn("max-iterations synthesis pass failed:", (synthErr as Error).message);
+      }
     }
   }
 
@@ -3868,11 +4019,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   // Last gate, after every response transformation and before streaming or
   // persistence. An unsolicited generated critical claim is never repaired
   // by matching a few fields; the entire answer is replaced safely.
+  const criticalAllowedNumbers = getCriticalAllowedNumbers();
   const finalCriticalReply = criticalAnswer ? { handled: true, answer: fullAnswer } : await resolveCriticalReply(admin, {
-    query, answer: fullAnswer, images, conversationId, channel, lang, readOnly,
+    query, answer: fullAnswer, images, conversationId, channel, lang, readOnly, allowedNumbers: criticalAllowedNumbers,
   });
   fullAnswer = finalCriticalReply.answer;
   criticalAnswer ||= finalCriticalReply.handled;
+  send({ type: "_internal_critical_allowlist", allowed_numbers: criticalAllowedNumbers });
   if (!nextGreetingSentAt && hasLeadingGreeting(fullAnswer)) {
     nextGreetingSentAt = new Date().toISOString();
   }

@@ -38,12 +38,17 @@ export function isSafeGuidance(value: string): boolean {
   if (!text) return false;
   const costOrMarginLeak = /\b(?:cost|margin|buying\s*price|buy\s*price|wholesale)\b|ราคาทุน|ต้นทุน|กำไร|ราคาซื้อเข้า|ราคาเข้า/iu;
   const concretePrice = /(?:฿|\bTHB\b)\s*\d|\d[\d,]*(?:\.\d{1,2})?\s*(?:บาท|บ\.|THB|฿)/iu;
+  const shippingFeeClause = /(?:ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|ฟรี\s*!?\s*ค่าส่ง|shipping\s*(?:fee|cost)|free\s*shipping|ยอดสั่งซื้อตั้งแต่)/iu;
+  const productPriceContext = /(?:ราคาสินค้า|ราคา\s*\d|ชิ้นละ|แผ่นละ|ม้วนละ|กล่องละ|แพ็คละ|อันละ|ต่อชิ้น|ส่วนลด|ลดเหลือ|(?<!ฝ่าย|ยอด|ทีม|พนักงาน)ขาย|\bunit\s*price\b)/iu;
+  const hasUnsafePriceLine = text.split(/\r?\n/).some((line) =>
+    concretePrice.test(line) && (!shippingFeeClause.test(line) || productPriceContext.test(line))
+  );
   const concreteStock = /(?:สต็อก|คงเหลือ|stock|inventory)\s*(?:มี|เหลือ|อยู่ที่|=|:)?\s*\d+/iu;
   const bankDigits = /(?:เลข(?:ที่)?บัญชี|บัญชีธนาคาร|prompt\s*pay|พร้อมเพย์).{0,25}\d{6,}|\b\d{3}-?\d-?\d{5}-?\d\b/iu;
   const thaiPhone = /(?:^|[^\d])(?:(?:\+|00)?66|0)(?:[\s./()-]*\d){8,9}(?:[^\d]|$)/u;
   const taxId = /(?:^|[^\d])(?:\d[\s./()_-]*){12}\d(?:[^\d]|$)/u;
   const email = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+[.][A-Z]{2,}\b/iu;
-  return ![costOrMarginLeak, concretePrice, concreteStock, bankDigits, thaiPhone, taxId, email]
+  return !hasUnsafePriceLine && ![costOrMarginLeak, concreteStock, bankDigits, thaiPhone, taxId, email]
     .some((re) => re.test(text));
 }
 
