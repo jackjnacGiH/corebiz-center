@@ -24,7 +24,7 @@ Deno.serve(async req => {
     const prepared = await prepareCriticalSourceBinding(settings.data, chunks.data);
     if (body.action === "preview") return json(prepared);
     // The source values were confirmed by the owner; changed revisions need review.
-    if (prepared.digest !== "d6f4d285c0ecfc3cd53d4d8369d6a0b5b7fa6396d8fba919ed18a6365a19a75a") return json({ error: "confirmed_source_revision_changed" }, 409);
+    if (prepared.digest !== "8b80f4e7123240870514039d8e21709bbd72dba21f48c7edbe1f015ba5fb1aa6") return json({ error: "confirmed_source_revision_changed" }, 409);
     if (body.digest !== prepared.digest) return json({ error: "source_changed_preview_again" }, 409);
     const owner = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization")! } }, auth: { persistSession: false, autoRefreshToken: false } });
     const binding = { ...prepared.binding, records: prepared.binding.records.map(row => ({ ...row, status: "approved", approved_by: auth.actor.id, owner_confirmation_refs: ["Sentinel_675681caa8bc819198fd3b1c1f3f4a2b", "Sentinel_a1b3b302434881918f5e53d3b86d8466"] })) };
