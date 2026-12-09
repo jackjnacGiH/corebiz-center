@@ -4,7 +4,7 @@
     "Sentinel_675681caa8bc819198fd3b1c1f3f4a2b",
     "Sentinel_a1b3b302434881918f5e53d3b86d8466"
   ],
-  "digest": "d6f4d285c0ecfc3cd53d4d8369d6a0b5b7fa6396d8fba919ed18a6365a19a75a",
+  "digest": "8b80f4e7123240870514039d8e21709bbd72dba21f48c7edbe1f015ba5fb1aa6",
   "binding": {
     "schema_version": 2,
     "records": [
@@ -33,7 +33,7 @@
             "source_path": "faq/2026-05/เลขบัญชี-โอนเงิน-ชำระเงิน.md",
             "chunk_index": 0,
             "content_hash": "f65bf5ad",
-            "updated_at": "2026-07-11T03:12:52.621548+00:00",
+            "updated_at": "2026-12-08T04:38:10.56144+00:00",
             "sha256": "a95dca8d47736c8391ccc7cf81090ca1cc50958f051369d124889e7f046e14f4"
           },
           {
@@ -43,7 +43,7 @@
             "source_path": "faq/2026-05/แผนที่-location.md",
             "chunk_index": 0,
             "content_hash": "68ab4638",
-            "updated_at": "2026-10-24T10:47:49.063483+00:00",
+            "updated_at": "2026-12-08T04:38:09.452087+00:00",
             "sha256": "72fdae4c54dd667f6052ea62c656936b578cbf68cafca57f9b54332c05acb861"
           },
           {
@@ -53,7 +53,7 @@
             "source_path": "faq/2026-05/แผนที่-location.md",
             "chunk_index": 1,
             "content_hash": "bdd583cc",
-            "updated_at": "2026-10-24T10:47:49.063483+00:00",
+            "updated_at": "2026-12-08T04:38:09.748899+00:00",
             "sha256": "c07f266d1f15216d25011fa189923d067129c9f4da8e9a542c9ee6b3ca45be7a"
           },
           {
@@ -63,7 +63,7 @@
             "source_path": "faq/2026-05/แผนที่-location.md",
             "chunk_index": 2,
             "content_hash": "da2900ff",
-            "updated_at": "2026-10-24T10:47:49.063483+00:00",
+            "updated_at": "2026-12-08T04:38:09.979747+00:00",
             "sha256": "8e8bbee23f487be8bdcc6f6cf334a0b9c17c0ad1392655f6c47dc025bc8482e4"
           }
         ],
