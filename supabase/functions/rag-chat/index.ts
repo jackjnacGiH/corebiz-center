@@ -55,6 +55,7 @@ import {
   IMAGE_KIND_INSTRUCTION,
   IMAGE_KIND_TOOL,
   inspectImageTurn,
+  isStandaloneCustomerInfo,
   resolveCriticalReply,
   createCriticalReview,
   redactCriticalMetadata,
@@ -2880,6 +2881,54 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     });
     scheduleSimpleRun(model, "active_context", Date.now() - telemetry.startedAt);
   };
+  const awaitingQuoteBilling = Boolean(
+    activeContext.quote_pending
+    || contextHistory.slice(-2).some((item) =>
+      item.role === "assistant" && /รบกวนแจ้งชื่อบริษัท|ที่อยู่ออกบิล|เลขผู้เสียภาษี|billing\s+address|tax\s*id/iu.test(item.content)
+    ),
+  );
+  if (query && images.length === 0 && !awaitingQuoteBilling && isStandaloneCustomerInfo(query)) {
+    const toolStartedAt = Date.now();
+    const phoneMatch = /(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/u.exec(query);
+    const contactMatch = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ)\s*[:：]?\s*([^\n,]{2,60})|(คุณ\s*[ก-๙]{2,30})/u.exec(query);
+    const args: Record<string, unknown> = {
+      interest: lang === "th" ? "ลูกค้าแจ้งข้อมูลบริษัท/ที่อยู่/ช่องทางติดต่อ" : "customer contact/company details",
+      note: query,
+      ...(phoneMatch?.[1] ? { phone: phoneMatch[1].trim() } : {}),
+      ...(contactMatch?.[1] || contactMatch?.[2] ? { name: (contactMatch[1] ?? contactMatch[2]).trim() } : {}),
+    };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = (decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result) as { saved?: boolean } | null;
+    const toolMs = Date.now() - toolStartedAt;
+    const answer = readOnly
+      ? (lang === "th"
+        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยรับข้อมูลไว้แล้ว เดี๋ยวแจ้งเจ้าหน้าที่ดำเนินการต่อให้นะคะ (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "Thank you for sharing your information 😊 I've noted your details for our team to follow up. (Read-only test; no task created.)")
+      : result?.saved === true
+      ? (lang === "th"
+        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยบันทึกข้อมูลและแจ้งเจ้าหน้าที่ให้ดำเนินการต่อเรียบร้อยแล้วนะคะ"
+        : "Thank you for sharing your information 😊 I've noted your details and forwarded them to our team to follow up shortly.")
+      : (lang === "th"
+        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยรับข้อมูลไว้แล้ว เดี๋ยวแจ้งเจ้าหน้าที่ดำเนินการต่อให้นะคะ"
+        : "Thank you for sharing your information 😊 I've noted your details for our team to follow up shortly.");
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:customer_info_intake", channel, tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:customer_info_intake", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:customer_info_intake", "customer_info_intake", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
   const currentSkus = extractExplicitProductSkus(query);
   const operationalRequest = /ใบเสนอราคา|quotation|\bquote\b|สั่งเลย|สั่งซื้อ|ยกเลิก|คืนเงิน|cancel|refund|\border\b|จัดส่ง|tracking|delivery|ชำระ|โอนเงิน|payment/iu.test(query);
   const additionalProductRequest = /เพิ่มอีก|อีกสินค้า|another\s+product|both\s+products/iu.test(query);

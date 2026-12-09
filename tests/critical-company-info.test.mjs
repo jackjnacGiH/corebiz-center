@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, isStandaloneCustomerInfo, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
 import { approver, conversationId, database, snapshot, sourceFixture } from "./helpers/critical-company-fixtures.mjs";
 
 const request = (extra = {}) => ({ query: "ขอเลขที่บัญชีชำระค่าสินค้าค่ะ", answer: "", conversationId, channel: "line", lang: "th", ...extra });
@@ -145,4 +145,26 @@ test("customer billing/shipping address and allowlisted SKUs or public KB phones
   }));
   assert.equal(passThrough.handled, false);
   assert.equal(passThrough.answer, echoedShippingAnswer);
+});
+
+test("isStandaloneCustomerInfo matches standalone company/address/contact details without breaking mixed questions or critical asks", () => {
+  for (const standalone of [
+    "บริษัท แอลซัพพลาย จำกัด (สำนักงานใหญ่)\nที่อยู่ 169 หมู่ 7 ตำบลเวียงยอง อำเภอเมือง จังหวัดลำพูน 51000",
+    "คุณสมชาย 081-234-5678\nที่อยู่จัดส่ง 88/1 ต.บางปลา อ.บางพลี จ.สมุทรปราการ 10540",
+    "เบอร์ติดต่อ 081-234-5678 คุณวิชัย",
+  ]) {
+    assert.equal(isStandaloneCustomerInfo(standalone), true, standalone);
+    assert.equal(criticalIntent(standalone), null, standalone);
+  }
+
+  for (const nonStandalone of [
+    "ม่ีค่าส่งเท่าไหร่คะ\nบริษัท แอลซัพพลาย จำกัด (สำนักงานใหญ่)\nที่อยู่ 169 หมู่ 7 ตำบลเวียงยอง อำเภอเมือง จังหวัดลำพูน 51000",
+    "ขอชื่อและที่อยู่บริษัท",
+    "ขอเลขที่บัญชี",
+    "ขอใบเสนอราคา ชื่อบริษัท: บริษัทลูกค้าทดสอบ ที่อยู่: ทดสอบ",
+    "2020002847",
+    "สวัสดีครับ",
+  ]) {
+    assert.equal(isStandaloneCustomerInfo(nonStandalone), false, nonStandalone);
+  }
 });
