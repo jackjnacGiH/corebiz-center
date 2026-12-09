@@ -470,7 +470,7 @@ export default function CRM() {
                 />
                 <StatTile
                     icon={<Users size={18} />}
-                    label="VIP"
+                    label="Platinum"
                     value={stats.vip.toString()}
                     tone="violet"
                 />

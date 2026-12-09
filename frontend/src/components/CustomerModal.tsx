@@ -352,7 +352,7 @@ function Form({ isOpen, onClose, onSave, editing }: Props) {
                                     <option value="general">General</option>
                                     <option value="silver">Silver</option>
                                     <option value="gold">Gold</option>
-                                    <option value="vip">VIP</option>
+                                    <option value="vip">Platinum</option>
                                 </select>
                             </div>
                         </div>

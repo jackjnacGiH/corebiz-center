@@ -213,7 +213,7 @@ export const translations = {
         general: 'General',
         silver: 'Silver',
         gold: 'Gold',
-        vip: 'VIP',
+        vip: 'Platinum',
       },
     },
     chat: {
@@ -568,7 +568,7 @@ export const translations = {
         general: 'ทั่วไป',
         silver: 'Silver',
         gold: 'Gold',
-        vip: 'VIP',
+        vip: 'Platinum',
       },
     },
     chat: {

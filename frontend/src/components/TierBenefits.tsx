@@ -6,7 +6,7 @@ import { tierApi, segmentCampaignApi, type TierBenefit, type TierSuggestion } fr
 const baht = (n: unknown) => '฿' + new Intl.NumberFormat('th-TH').format(Math.round(Number(n) || 0));
 
 const TIER_RANK: Record<string, number> = { general: 0, silver: 1, gold: 2, vip: 3 };
-const TIER_TH: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'วีไอพี' };
+const TIER_TH: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'แพลตตินัม' };
 
 const TIER_STYLE: Record<string, { ring: string; chip: string; icon: string }> = {
   general: { ring: 'border-neutral-200', chip: 'bg-neutral-100 text-neutral-600', icon: 'text-neutral-400' },

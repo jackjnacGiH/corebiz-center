@@ -3,6 +3,7 @@ import {
   normalizeProductSearchQuery,
   productIdentitySearchText,
 } from "./product-selection.mjs";
+import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
 
 const AMOUNT_SOURCE = String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)`;
 
@@ -372,7 +373,7 @@ function hasRequestedQuantity(query) {
   return QUANTITY_CUE_RE.test(String(query ?? ""));
 }
 
-function exactPriceReply(results, lang) {
+function exactPriceReply(results, lang, specialDiscount = null) {
   const lines = results.map((result) => {
     const product = result.product_name
       ? `${result.product_name} (${result.sku})`
@@ -382,26 +383,29 @@ function exactPriceReply(results, lang) {
       ? `${product}: THB ${formatMoney(result.unit_price)} per ${unit} for ${result.quantity} ${unit} (THB ${formatMoney(result.line_total)} total)`
       : `${product}: ${formatMoney(result.unit_price)} บาท/${unit} สำหรับ ${result.quantity} ${unit} (รวม ${formatMoney(result.line_total)} บาท)`;
   });
-  return lang === "en"
+  const base = lang === "en"
     ? `Current verified price:\n${lines.join("\n")}`
     : `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${lines.join("\n")}`;
+  const note = formatSpecialDiscountNote(specialDiscount, lang, "price");
+  return note ? `${base}\n${note}` : base;
 }
 
-function quoteReply(result, lang) {
+function quoteReply(result, lang, specialDiscount = null) {
   const created = result.quote_created === true;
   const code = cleanQuoteCode(created ? result.quote_code : result.existing_quote_code);
   const total = Number(result.estimated_total_incl_vat);
   const totalText = Number.isFinite(total) && total > 0
     ? (lang === "en" ? ` The quotation total is THB ${formatMoney(total)}.` : ` ยอดรวมตามใบเสนอราคา ${formatMoney(total)} บาทค่ะ`)
     : "";
-  if (lang === "en") {
-    return created
+  const base = lang === "en"
+    ? (created
       ? `Draft quotation ${code} has been created.${totalText} You can use this number as the reference.`
-      : `I found the existing draft quotation ${code} for the same items and quantities, so you can continue using it.`;
-  }
-  return created
-    ? `สร้างใบเสนอราคาฉบับร่างเลขที่ ${code} เรียบร้อยแล้วค่ะ${totalText} สามารถใช้เลขที่นี้อ้างอิงได้ทันทีค่ะ`
-    : `พบใบเสนอราคาฉบับร่างเลขที่ ${code} สำหรับรายการและจำนวนเดิมแล้วค่ะ จึงใช้ใบเดิมได้เลยค่ะ`;
+      : `I found the existing draft quotation ${code} for the same items and quantities, so you can continue using it.`)
+    : (created
+      ? `สร้างใบเสนอราคาฉบับร่างเลขที่ ${code} เรียบร้อยแล้วค่ะ${totalText} สามารถใช้เลขที่นี้อ้างอิงได้ทันทีค่ะ`
+      : `พบใบเสนอราคาฉบับร่างเลขที่ ${code} สำหรับรายการและจำนวนเดิมแล้วค่ะ จึงใช้ใบเดิมได้เลยค่ะ`);
+  const note = formatSpecialDiscountNote(specialDiscount, lang, "quote");
+  return note ? `${base}\n${note}` : base;
 }
 
 /**
@@ -419,6 +423,8 @@ function quoteReply(result, lang) {
  *   expectedExactProductCount?: number,
  *   requestedProductItemCount?: number,
  *   trustedQuoteResult?: unknown,
+ *   specialDiscount?: { percent: number | null, hasSpecialPrice: boolean } | null,
+ *   quoteSpecialDiscount?: { percent: number | null, hasSpecialPrice: boolean } | null,
  * }} [options]
  */
 export function guardNumericSellingPriceAnswer(options = {}) {
@@ -431,6 +437,8 @@ export function guardNumericSellingPriceAnswer(options = {}) {
     expectedExactProductCount = 0,
     requestedProductItemCount = 0,
     trustedQuoteResult = null,
+    specialDiscount = null,
+    quoteSpecialDiscount = null,
   } = options;
   const original = String(answer ?? "");
   const quoteTrusted = isTrustedQuoteResult(trustedQuoteResult);
@@ -439,7 +447,7 @@ export function guardNumericSellingPriceAnswer(options = {}) {
   // does not contain "price" or "quotation" and the model omits/mangles the
   // code in prose.
   if (quoteTrusted) {
-    return { answer: quoteReply(trustedQuoteResult, lang), guarded: true, reason: "trusted_quote_reply" };
+    return { answer: quoteReply(trustedQuoteResult, lang, quoteSpecialDiscount), guarded: true, reason: "trusted_quote_reply" };
   }
   const priceIntent = hasSellingPriceIntent(query);
 
@@ -464,7 +472,7 @@ export function guardNumericSellingPriceAnswer(options = {}) {
     (requiredResultCount === 0 || distinctSkuCount >= requiredResultCount);
 
   if (priceIntent && completeExactPriceSet) {
-    return { answer: exactPriceReply(prices, lang), guarded: true, reason: "verified_exact_price_reply" };
+    return { answer: exactPriceReply(prices, lang, specialDiscount), guarded: true, reason: "verified_exact_price_reply" };
   }
 
   // Only a successful exact product lookup means the product is resolved.
@@ -475,7 +483,7 @@ export function guardNumericSellingPriceAnswer(options = {}) {
     return { answer: original, guarded: false, reason: null };
   }
   if (completeExactPriceSet) {
-    return { answer: exactPriceReply(prices, lang), guarded: true, reason: "verified_exact_price_reply" };
+    return { answer: exactPriceReply(prices, lang, specialDiscount), guarded: true, reason: "verified_exact_price_reply" };
   }
 
   const needsVerification = attemptCount > 0 ||

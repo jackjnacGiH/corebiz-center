@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import {
+  extractQuoteSpecialDiscount,
+  extractSpecialDiscountInfo,
+  formatSpecialDiscountNote,
+} from "../supabase/functions/_shared/customer-pricing.mjs";
+import { guidedExactProductAnswer } from "../supabase/functions/_shared/guided-product-selection.mjs";
 import { selectGeminiRoute } from "../supabase/functions/_shared/gemini-router.mjs";
 import { guardNumericSellingPriceAnswer, hasSellingPriceIntent } from "../supabase/functions/_shared/price-answer-guard.mjs";
 import { productMatchFacets } from "../supabase/functions/_shared/product-selection.mjs";
@@ -117,4 +123,54 @@ test("price guard allows quotation validity duration answers while blocking unve
   assert.equal(blockedPrice.guarded, true);
   assert.match(ragChatSrc, /const PRICE_VALIDITY_KB_RE\s*=/);
   assert.match(ragChatSrc, /if \(query && PRICE_VALIDITY_KB_RE\.test\(query\)\)/);
+});
+
+test("special tier discount callout celebrates verified non-general tiers without naming tiers or alerting general customers", () => {
+  assert.equal(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "general", price_source: "base", tier_percent: 0 }), null);
+  assert.equal(extractSpecialDiscountInfo({ personalized_allowed: false, tier: "vip", price_source: "tier", tier_percent: 5 }), null);
+  assert.equal(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "vip", price_source: "base", tier_percent: 0 }), null);
+
+  assert.deepEqual(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "silver", price_source: "tier", tier_percent: 2 }), { percent: 2, hasSpecialPrice: true });
+  assert.deepEqual(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "gold", price_source: "tier", tier_percent: 3 }), { percent: 3, hasSpecialPrice: true });
+  assert.deepEqual(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "vip", price_source: "tier", tier_percent: 5 }), { percent: 5, hasSpecialPrice: true });
+  assert.deepEqual(extractSpecialDiscountInfo({ personalized_allowed: true, tier: "vip", price_source: "customer_net", base_price: 100, final_price: 88 }), { percent: null, hasSpecialPrice: true });
+
+  assert.deepEqual(extractQuoteSpecialDiscount([
+    { price_source: "tier", tier_percent: 5, pricing_snapshot: { tier: "vip", tier_percent: 5 } },
+    { price_source: "unspecified", tier_percent: null, pricing_snapshot: null },
+  ]), { percent: 5, hasSpecialPrice: true });
+  assert.equal(extractQuoteSpecialDiscount([{ price_source: "base", tier_percent: 0, pricing_snapshot: { tier: "general" } }]), null);
+
+  const product = { sku: "2020000993", name_th: 'กระดาษทรายกลมสักหลาด SA331 5" #2000', unit: "ชิ้น", min_order_qty: 100, inventory: [{ quantity: 100, reserved: 0 }] };
+  const verifiedPrice = { ok: true, exact_match: true, sku: "2020000993", product_name: product.name_th, unit: "ชิ้น", quantity: 1000, unit_price: 8.08, line_total: 8080, currency: "THB" };
+
+  const tierReply = guidedExactProductAnswer(product, 1000, verifiedPrice, "th", false, { percent: 5, hasSpecialPrice: true });
+  assert.match(tierReply, /🎁.*5%.*✨/);
+  assert.match(tierReply, /1\. ต้องการใบเสนอราคา\n2\. ไม่ต้องการ$/);
+  assert.doesNotMatch(tierReply, /Silver|Gold|VIP|Platinum|เงิน|ทอง|วีไอพี|แพลตตินัม|Tier/i);
+
+  const generalReply = guidedExactProductAnswer(product, 1000, verifiedPrice, "th", false, null);
+  assert.doesNotMatch(generalReply, /ส่วนลดพิเศษ|🎁/);
+
+  const guardedPrice = guardNumericSellingPriceAnswer({
+    query: "ขอราคา 2020000993 จำนวน 1000 ชิ้น",
+    answer: "999",
+    lang: "th",
+    exactPriceResults: [verifiedPrice],
+    exactPriceAttemptCount: 1,
+    expectedExactProductCount: 1,
+    specialDiscount: { percent: 3, hasSpecialPrice: true },
+  });
+  assert.match(guardedPrice.answer, /🎁.*3%.*✨/);
+  assert.doesNotMatch(guardedPrice.answer, /Silver|Gold|VIP|Platinum|Tier/i);
+
+  const guardedQuote = guardNumericSellingPriceAnswer({
+    query: "ทำใบเสนอราคาให้หน่อย",
+    answer: "done",
+    lang: "th",
+    trustedQuoteResult: { ok: true, saved: true, quote_created: true, quote_reused: false, quote_code: "QT-01000999", estimated_total_incl_vat: 8752.6 },
+    quoteSpecialDiscount: { percent: 5, hasSpecialPrice: true },
+  });
+  assert.match(guardedQuote.answer, /🎁.*5%.*✨/);
+  assert.equal(formatSpecialDiscountNote(null, "th", "price"), "");
 });

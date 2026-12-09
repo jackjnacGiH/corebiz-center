@@ -5,7 +5,7 @@ import type { Customer } from '../lib/database.types';
 
 const baht = (n: unknown) => '฿' + new Intl.NumberFormat('th-TH').format(Math.round(Number(n) || 0));
 
-const TIER_TH: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'วีไอพี' };
+const TIER_TH: Record<string, string> = { general: 'ทั่วไป', silver: 'เงิน', gold: 'ทอง', vip: 'แพลตตินัม' };
 const TIER_CLS: Record<string, string> = {
   general: 'bg-neutral-100 text-neutral-600',
   silver: 'bg-slate-100 text-slate-600',

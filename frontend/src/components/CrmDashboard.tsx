@@ -18,7 +18,7 @@ const TIER_META = [
   { key: 'general', label: 'ทั่วไป', color: '#a3a3a3' },
   { key: 'silver', label: 'เงิน', color: '#94a3b8' },
   { key: 'gold', label: 'ทอง', color: '#f59e0b' },
-  { key: 'vip', label: 'วีไอพี', color: '#8b5cf6' },
+  { key: 'vip', label: 'แพลตตินัม', color: '#8b5cf6' },
 ] as const;
 const SEG_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#0ea5e9', '#a855f7', '#ec4899', '#64748b'];
 
