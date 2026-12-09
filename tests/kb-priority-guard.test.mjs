@@ -76,4 +76,6 @@ test("KB-grounded turns route to gemini-3.5-flash-lite and restrict pure FAQ too
   assert.match(ragChatSrc, /buildStaticSystemPrompt\(\s*persona,\s*lang,\s*pureFaqTurn,/);
   assert.match(ragChatSrc, /if \(!allowedToolNames\.has\(call\.name\)\)/);
   assert.match(ragChatSrc, /shippingSections\.length > 0 \? \{ \.\.\.row, content: shippingSections\.join/);
+  assert.match(ragChatSrc, /!awaitingQuoteBilling && isStandaloneCustomerInfo\(query\)/);
+  assert.match(ragChatSrc, /model:\s*"guardrail:customer_info_intake"/);
 });

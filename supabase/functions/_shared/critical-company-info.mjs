@@ -9,7 +9,8 @@ const ADDRESS = /(?:ที่อยู่(?:บริษัท|จดทะเ�
 // Customer billing data belongs to the quotation workflow, not seller master.
 const CUSTOMER_BILLING = /(?:ชื่อบริษัท|company\s*name)\s*[:：].+(?:ที่อยู่|address|เลขผู้เสียภาษี|tax\s*id)|(?:บริษัท(?:ผม|เรา)|\bmy\s+company|\bour\s+company)/isu;
 const SELLER_COMPANY_HINT = /(?:ของ(?:ร้าน|ทางร้าน|คุณ|บริษัทคุณ)|เจ\s*แนค|\bjnac\b|ขอ(?:ทราบ)?(?:ชื่อ|ที่อยู่)(?:ของ)?(?:บริษัท|ทางร้าน|ร้าน))/iu;
-const CUSTOMER_BILLING_BLOCK = /(?:บริษัท\s+[^\n]{1,120}\s+จำกัด(?:\s*\([^)\n]{1,40}\))?[\s\S]{0,160}(?:ที่อยู่|ตำบล|แขวง|อำเภอ|เขต|จังหวัด|\b\d{5}\b)|(?:ที่อยู่\s*[:：]?\s*\d{1,5}(?:\/\d{1,5})?\s+[^\n]{1,140}(?:ตำบล|แขวง).{1,80}(?:อำเภอ|เขต).{0,80}\d{5}))/iu;
+const CUSTOMER_BILLING_BLOCK = /(?:(?:บริษัท\s+[^\n]{1,120}\s+จำกัด|ห้างหุ้นส่วน(?:จำกัด|สามัญ)\s+[^\n]{1,120}|(?:บจก|หจก)\.?\s*[^\n]{1,120})(?:\s*\([^)\n]{1,40}\))?[\s\S]{0,160}(?:ที่อยู่|ตำบล|ต\.|แขวง|อำเภอ|อ\.|เขต|จังหวัด|จ\.|\b\d{5}\b|เบอร์|โทร)|(?:ที่อยู่(?:\s*จัดส่ง|\s*ออกบิล)?\s*[:：]?\s*\d{1,5}(?:\/\d{1,5})?\s+[^\n]{1,140}(?:ตำบล|ต\.|แขวง).{1,80}(?:อำเภอ|อ\.|เขต).{0,80}\d{5}))/iu;
+const CUSTOMER_INFO_NON_STANDALONE_RE = /[?？]|เท่าไหร่|เท่าไร|กี่วัน|กี่บาท|กี่โมง|ไหม|มั้ย|หรือเปล่า|หรือไม่|ยังไง|อย่างไร|เมื่อไหร่|ที่ไหน|อยู่ไหน|ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|รอผลิต|สั่งผลิต|ยืนราคา|เวลาทำการ|วันหยุด|เปิดกี่โมง|ใบเสนอราคา|เสนอราคา|quotation|\bquote\b|ราคา|สต็อก|สนใจ|สอบถาม|ขอทราบ|ขอดู|ช่วยเช็ค|ช่วยเช็ก|สินค้า|รหัสสินค้า|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|ใยขัด|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|\b(?:QT|SO|DN)-\d|\b20\d{8}\b|\b(?:how\s+much|when|where|price|shipping|delivery\s+fee|lead\s+time)\b/iu;
 const BANK_OR_PAYMENT_PREFIX = /(?:เลข(?:ที่)?\s*บัญชี|บัญชี(?:ธนาคาร|รับโอน|สำหรับโอน)?|ธนาคาร|พร้อมเพย์|พรอมต์เพย์|prompt\s*pay|bank\s*(?:account|details)?|account\s*(?:number|no\.?|name)|iban|swift)\s*[:：]?\s*$/iu;
 const SENSITIVE_CUSTOMER_SEGMENT = /บัญชี|ธนาคาร|พร้อมเพย์|prompt\s*pay|สลิป|โอน|ชำระ|เจ\s*แนค|\bjnac\b|\bbank\b|\baccount\b|\bpayment\b|\breceipt\b|\bslip\b/iu;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -27,6 +28,18 @@ export function criticalIntent(query) {
   if (ADDRESS.test(text) || /โลเคช[ัิ]้?่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
   if (COMPANY.test(text)) return "company";
   return null;
+}
+
+export function isStandaloneCustomerInfo(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length < 8 || text.length > 1000) return false;
+  if (criticalIntent(text) !== null || SELLER_COMPANY_HINT.test(text)) return false;
+  if (CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  const hasCompany = /(?:บริษัท\s+[^\n]{2,120}\s+จำกัด|ห้างหุ้นส่วน(?:จำกัด|สามัญ)\s+[^\n]{2,120}|(?:บจก|หจก)\.?\s*[^\n]{2,120}|(?:ชื่อบริษัท|company\s*name)\s*[:：]\s*\S+)/iu.test(text);
+  const hasAddress = /(?:ที่อยู่(?:\s*จัดส่ง|\s*ออกบิล)?\s*[:：]?\s*\S+|(?:ตำบล|ต\.|แขวง)\s*[ก-๙]+[\s\S]{0,40}(?:อำเภอ|อ\.|เขต)\s*[ก-๙]+|(?:จังหวัด|จ\.)\s*[ก-๙]+\s*\d{5})/iu.test(text);
+  const hasPhone = /(?:^|[^\d])0\s*[2689](?:[\s.-]*\d){7,8}(?:[^\d]|$)/u.test(text);
+  const hasContactCue = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ|เบอร์(?:โทร)?|โทร(?:ศัพท์)?|ติดต่อ|contact\s*(?:name|person)|tel\.?|phone|mobile|คุณ\s*[ก-๙]{2,30})/iu.test(text);
+  return Boolean(hasCompany || hasAddress || (hasPhone && hasContactCue));
 }
 
 function stripAllowedCriticalTokens(text, options = {}) {
