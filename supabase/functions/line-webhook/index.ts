@@ -329,6 +329,8 @@ async function hasNewerCustomerMessage(
       .select("id")
       .eq("conversation_id", conversationId)
       .eq("sender_type", "customer")
+      .eq("content_type", "text")
+      .not("content", "ilike", "[sticker]%")
       .neq("external_msg_id", currentMessageId)
       .order("created_at", { ascending: false })
       .limit(1);

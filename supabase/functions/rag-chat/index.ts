@@ -55,7 +55,10 @@ import {
   IMAGE_KIND_INSTRUCTION,
   IMAGE_KIND_TOOL,
   inspectImageTurn,
+  isCreditTermInquiry,
+  isPureAckText,
   isStandaloneCustomerInfo,
+  isUnswitchedThaiKeyboardText,
   resolveCriticalReply,
   createCriticalReview,
   redactCriticalMetadata,
@@ -287,6 +290,14 @@ function resolveResponseLanguage(
   channel: string,
 ): Lang {
   if (query.trim() && detectLanguage(query) === "th") return "th";
+  if (isUnswitchedThaiKeyboardText(query)) {
+    const priorThaiOrEn = [...history].reverse().find(
+      (message) => message.role === "user" && !isImageOnlyHistoryEntry(message.content) && !isUnswitchedThaiKeyboardText(message.content)
+        && (detectLanguage(message.content) === "th" || /[A-Za-z]{2,}/.test(linguisticText(message.content))),
+    )?.content;
+    if (priorThaiOrEn) return detectLanguage(priorThaiOrEn);
+    return channel === "line" || channel === "messenger" ? "th" : "en";
+  }
   // Size/grit/model-only follow-ups do not establish an English language.
   const withoutModel = linguisticText;
   const nonModelText = withoutModel(query);
@@ -391,6 +402,7 @@ const PRODUCT_HINT_RE = [/\b\d{7,}\b/, /MIRKA|mirka/, /\bCS\d+/i, /\bXA\d+/i, /#
 const LOCATION_RE = /โลเคช|แผนที่|ที่อยู่|ที่ตั้ง|โรงงาน|\blocation\b|\baddress\b/i;
 const SHIPPING_KB_RE = /ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|ฟรีค่าส่ง|ขนส่ง|\bflash\b|shipping\s*(?:fee|cost|rate)|delivery\s*(?:fee|cost)/i;
 const LEAD_TIME_KB_RE = /รอผลิต|สั่งผลิต|ผลิต.{0,12}กี่วัน|ส่ง(?:ของ|สินค้า)?.{0,10}กี่วัน|กี่วัน(?:ถึง|ได้|ส่ง)|ระยะเวลา(?:ผลิต|จัดส่ง|ส่ง)|lead\s*time|production\s*time|delivery\s*time/i;
+const PRICE_VALIDITY_KB_RE = /ยืนราคา|ใช้ได้(?:จน)?ถึง|อายุ(?:ใบเสนอ)?ราคา|quotation\s*validity|price\s*validity/i;
 const FAQ_HINT_RE = [
   /คืนสินค้า/, /ใบกำกับ/, /ภาษี/, /ตัวแทน/, /สมัคร/, /นโยบาย/, /ส่งของ/, /บัตรเครดิต/, /จัดส่ง/,
   /ค่าส่ง/, /ค่าจัดส่ง/, /ส่งฟรี/, /ขนส่ง/, /\bflash\b/i,
@@ -945,14 +957,45 @@ async function findProducts(admin: SupabaseClient, query: string) {
       };
     } else if (modelOptions.length === 1 && selection?.missing_fields?.includes("grit")
       && catalogNames.length <= 99 && (rawMatchCount ?? directMatches.length) <= MAX_PRODUCT_MATCH_SCAN) {
-      const options = catalogNames.sort((a, b) => {
+      const stockByName = new Map<string, number>();
+      try {
+        const matchSkus = directMatches.map(({ p }) => String(p.sku ?? "")).filter(Boolean);
+        if (matchSkus.length > 0) {
+          const { data: invRows } = await admin.from("products")
+            .select("sku, inventory(quantity, reserved)")
+            .eq("status", "active")
+            .in("sku", matchSkus);
+          const stockBySku = new Map<string, number>();
+          for (const row of (invRows ?? []) as Array<Record<string, unknown>>) {
+            if (Array.isArray(row.inventory)) {
+              const avail = computeAvailableStock(row);
+              if (avail != null) stockBySku.set(String(row.sku ?? ""), avail);
+            }
+          }
+          for (const { p } of directMatches) {
+            const name = String(p.name_th || p.name_en || "").trim();
+            const avail = stockBySku.get(String(p.sku ?? ""));
+            if (name && avail != null) stockByName.set(name, Math.max(stockByName.get(name) ?? 0, avail));
+          }
+        }
+      } catch { /* fallback cleanly when inventory join is mocked/unavailable */ }
+      const hasKnownStock = stockByName.size > 0;
+      const options = [...catalogNames].sort((a, b) => {
+        if (hasKnownStock) {
+          const aIn = (stockByName.get(a) ?? 0) > 0 ? 0 : 1;
+          const bIn = (stockByName.get(b) ?? 0) > 0 ? 0 : 1;
+          if (aIn !== bIn) return aIn - bIn;
+        }
         const aGrit = Number(/#\s*(\d+)/u.exec(a)?.[1] ?? 0);
         const bGrit = Number(/#\s*(\d+)/u.exec(b)?.[1] ?? 0);
-        return aGrit - bGrit;
+        return aGrit - bGrit || a.localeCompare(b, "th", { numeric: true });
       });
-      const numberedOptions = options.map((name, i) => `${i + 1}. ${name}`).join("\n");
-      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย${options.length > 13 ? " หากไม่เห็นปุ่ม พิมพ์หมายเลขหน้ารายการได้ค่ะ" : ""}\n${numberedOptions}`;
-      const questionEn = `I found ${modelOptions[0]}. Choose a grit${options.length > 13 ? " or type its list number" : ""}:\n${numberedOptions}`;
+      const displayOptions = options.map((name) =>
+        hasKnownStock && (stockByName.get(name) ?? 0) === 0 ? `${name} · สินค้าสั่งผลิต` : name
+      );
+      const numberedOptions = displayOptions.map((name, i) => `${i + 1}. ${name}`).join("\n");
+      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากไม่พบ กดข้อ 6 แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
+      const questionEn = `I found ${modelOptions[0]}. Choose a grit (or select the last option and type your exact size/grit):\n${numberedOptions}`;
       if (questionTh.length <= 5_000 && questionEn.length <= 5_000) {
         selection = {
           ...selection,
@@ -967,7 +1010,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
       const examples = catalogNames.slice(0, 5);
       selection = {
         ...selection,
-        clarification_question_th: `ตัวอย่างสินค้าที่มีในระบบค่ะ เลือกรายการที่ตรงได้เลย หรือบอก${selection.clarification_question_th.replace(/^สินค้านี้มีหลายตัวเลือกค่ะ\s*/u, "").replace(/คะ\s*$/u, "")}เพิ่มเติมนะคะ\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
+        clarification_question_th: `ตัวอย่างสินค้าที่มีในระบบค่ะ เลือกรายการที่ตรงได้เลย หรือกดข้อ 6 แล้วพิมพ์ระบุ${selection.clarification_question_th.replace(/^สินค้านี้มีหลายตัวเลือกค่ะ\s*/u, "").replace(/คะ\s*$/u, "")}เพิ่มเติมนะคะ\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
         clarification_question_en: `Here are catalog examples. Choose one, or tell me the missing variant details:\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
       };
     }
@@ -2131,7 +2174,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 
 🤝 เก็บ LEAD / ใบเสนอราคา (สำคัญมาก — โอกาสปิดการขาย)
 • เรียก capture_lead เมื่อ: ลูกค้าขอให้พนักงานติดต่อกลับโดยตรง, ฝากเบอร์เพื่อให้ติดต่อ, สั่งซื้อจำนวนมากพร้อมระบุจำนวน, หรือเป็นเรื่องที่ใช้ tool แล้วยังตอบ/ยืนยันไม่ได้เท่านั้น การบอกว่าสนใจสินค้า การถามราคา สต็อก รูป หรือรายละเอียดทั่วไปไม่ใช่เหตุให้เรียก capture_lead
-• ก่อนออกใบเสนอราคา ต้องมีลูกค้า CRM ที่ผูกด้วยเลขผู้เสียภาษี 13 หลักเสมอ ถ้า request_quote แจ้ง customer_details_required ให้ถามชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) แล้วรอข้อมูล ห้ามบอกว่าสร้างใบเสนอราคาแล้ว
+• ก่อนออกใบเสนอราคา ต้องมีลูกค้า CRM ที่ผูกด้วยเลขผู้เสียภาษี 13 หลักเสมอ ถ้า request_quote แจ้ง customer_details_required ให้ถามด้วยน้ำเสียงสุภาพเป็นกันเอง เช่น "ยินดีเลยค่ะ เพื่อออกใบเสนอราคา รบกวนขอชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) นะคะ" ห้ามตอบว่า "ตอนนี้ยังไม่ได้ผูกข้อมูลบริษัทสำหรับออกใบเสนอราคา" และห้ามบอกว่าสร้างใบเสนอราคาแล้ว
 • เมื่อลูกค้าส่งข้อมูลออกบิลเป็นข้อความหรือรูปเอกสารที่อ่านชัด ให้เรียก link_quote_customer โดยคัดลอกข้อมูลตามจริง ห้ามเดาหรือเติมข้อมูลเอง เลขผู้เสียภาษีเป็นกุญแจเดียวที่ใช้ผูกลูกค้า
 • ถ้ารูปเป็นหนังสือรับรอง/ภ.พ.20/นามบัตรที่ส่งมาเพื่อตอบคำถามข้อมูลออกบิล ไม่ถือเป็น PO และสามารถเรียก link_quote_customer ได้ เมื่อข้อมูลบังคับครบและอ่านชัด
 • เรียก request_quote เมื่อคำขอล่าสุดขอใบเสนอราคาโดยตรง หรือเมื่อลูกค้าตอบจำนวนต่อจากคำถามสินค้ารุ่นที่ระบุชัด หลังจากลูกค้าขอใบเสนอราคาไว้ในบทสนทนาเดียวกันเท่านั้น → ใส่ SKU จริงจากผล find_products (ถ้ายังไม่รู้ SKU ให้ค้นก่อน)\n• ห้ามเรียก request_quote เมื่อเป็นคำขอบคุณ, คำถามวิธีสั่งสินค้า, หรือรูป/เอกสารที่ส่งมาอย่างเดียวเด็ดขาด — ให้ตอบตามเจตนาของลูกค้าแทน\n• หลังส่งใบเสนอราคาแล้ว ถ้าลูกค้าถามว่าจะสั่งซื้ออย่างไรหรือต้องชำระเงินก่อนหรือไม่ ให้ตอบจากข้อมูลเงื่อนไขชำระเงินที่ตรวจสอบได้ ห้ามออกใบใหม่จากคำถามนี้ หากข้อมูลไม่พอให้รับเรื่องให้ทีมขายตรวจสอบผ่าน capture_lead\n• หาก tool คืน quote_created=true เท่านั้น จึงแจ้งเลข quote_code ว่าเป็นใบที่เพิ่งสร้าง; ถ้า quote_reused=true ให้บอกว่าใช้ใบเดิมและห้ามสร้าง/อ้างว่าเกิดใบใหม่
@@ -2188,7 +2231,7 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น เป็นธรรมชาติ ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      ? "ตอบสั้น เป็นธรรมชาติ ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
       : "Reply briefly and naturally, answering from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
@@ -2827,6 +2870,18 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     return;
   }
 
+  if (query && images.length === 0 && isUnswitchedThaiKeyboardText(query)) {
+    const answer = "ขออภัยค่ะ เหมือนข้อความเมื่อครู่ยังไม่ได้เปลี่ยนภาษาแป้นพิมพ์ รบกวนพิมพ์ใหม่อีกครั้งได้เลยนะคะ 😊";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:unswitched_keyboard", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:unswitched_keyboard", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:unswitched_keyboard", "ok", firstTokenMs);
+    return;
+  }
+
   const persistedHistory = !trustedConversationId && conversationId
     ? await loadVerifiedChatHistory(admin, conversationId, telemetry.startedAt)
     : null;
@@ -2884,7 +2939,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const awaitingQuoteBilling = Boolean(
     activeContext.quote_pending
     || contextHistory.slice(-2).some((item) =>
-      item.role === "assistant" && /รบกวนแจ้งชื่อบริษัท|ที่อยู่ออกบิล|เลขผู้เสียภาษี|billing\s+address|tax\s*id/iu.test(item.content)
+      item.role === "assistant" && /รบกวน(?:แจ้ง|ขอ)ชื่อบริษัท|ที่อยู่ออกบิล|เลข(?:ประจำตัว)?ผู้เสียภาษี|ออกใบเสนอราคา|billing\s+address|tax\s*id/iu.test(item.content)
     ),
   );
   if (query && images.length === 0 && !awaitingQuoteBilling && isStandaloneCustomerInfo(query)) {
@@ -2927,6 +2982,90 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
     send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:customer_info_intake", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
     scheduleSimpleRun("guardrail:customer_info_intake", "customer_info_intake", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
+
+  const pendingMenuOrOffer = Boolean(
+    previousMenu?.role === "assistant" && (
+      PRODUCT_OPTIONS_MENU_RE.test(previousMenu.content)
+      || /(?:ใบเสนอราคา|quotation).{0,40}(?:ไหม|มั้ย|หรือเปล่า|หรือไม่|\?)/iu.test(previousMenu.content)
+    ),
+  );
+  if (query && images.length === 0 && !awaitingQuoteBilling && !pendingMenuOrOffer && isPureAckText(query)) {
+    const answer = lang === "th"
+      ? "ยินดีค่ะ 😊 หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ"
+      : "You're welcome! 😊 Feel free to message me anytime if you need anything else.";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:ack_fastpath", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:ack_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:ack_fastpath", "ok", firstTokenMs);
+    return;
+  }
+
+  if (query && images.length === 0 && /(?:📎\s*PO|นำส่งเอกสารใบสั่งซื้อ|ใบสั่งซื้อ[^\n]{0,60}\.pdf)/iu.test(query)) {
+    const toolStartedAt = Date.now();
+    const args = { interest: lang === "th" ? "เอกสารใบสั่งซื้อ (PO)" : "Purchase Order document", note: query };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result;
+    const toolMs = Date.now() - toolStartedAt;
+    const answer = readOnly
+      ? (lang === "th"
+        ? "ขอบพระคุณค่ะ 😊 เอยรับเอกสารใบสั่งซื้อเรียบร้อยแล้วนะคะ เดี๋ยวส่งต่อให้ทีมงานดำเนินการต่อและยืนยันกลับโดยเร็วค่ะ (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "Thank you 😊 I've received your purchase order and forwarded it to our team for confirmation. (Read-only test; no task created.)")
+      : (lang === "th"
+        ? "ขอบพระคุณค่ะ 😊 เอยรับเอกสารใบสั่งซื้อเรียบร้อยแล้วนะคะ เดี๋ยวส่งต่อให้ทีมงานดำเนินการต่อและยืนยันกลับโดยเร็วค่ะ"
+        : "Thank you 😊 I've received your purchase order and forwarded it to our team to confirm shortly.");
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:po_document_intake", channel, tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:po_document_intake", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:po_document_intake", "po_document_intake", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
+
+  if (query && images.length === 0 && isCreditTermInquiry(query)) {
+    const toolStartedAt = Date.now();
+    const args = { interest: lang === "th" ? "ขอเงื่อนไขเครดิต/การชำระเงิน" : "Credit / payment terms inquiry", note: query };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result;
+    const toolMs = Date.now() - toolStartedAt;
+    const answer = readOnly
+      ? (lang === "th"
+        ? "สำหรับการขอเงื่อนไขเครดิตหรือการชำระเงินตามรอบบิล เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานพิจารณาและแจ้งกลับโดยเร็วค่ะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "For credit or deferred payment terms, I've forwarded your request to Khun Cherry and our team to review and follow up shortly 😊 (Read-only test; no task created.)")
+      : (lang === "th"
+        ? "สำหรับการขอเงื่อนไขเครดิตหรือการชำระเงินตามรอบบิล เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานพิจารณาและแจ้งกลับโดยเร็วค่ะ 😊"
+        : "For credit or deferred payment terms, I've forwarded your request to Khun Cherry and our team to review and follow up shortly 😊");
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:credit_term_intake", channel, tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:credit_term_intake", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:credit_term_intake", "credit_term_intake", firstTokenMs, ["capture_lead"], toolMs, 1);
     return;
   }
   const currentSkus = extractExplicitProductSkus(query);
@@ -2996,6 +3135,169 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   if (declinedOptions || activeContext.human_requested || activeContext.conflicting.length > 0) {
     await reviewActiveItem(declinedOptions || activeContext.human_requested ? "human_request" : "product_specification");
     return;
+  }
+  if (images.length === 0 && !activeContext.conflicting.length) {
+    const queryLines = String(query ?? "").split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+    const firstNumIdx = queryLines.findIndex((line) => /^\d{1,2}[.)]\s+/u.test(line));
+    const groupedItems: string[] = [];
+    if (firstNumIdx >= 0) {
+      for (const line of queryLines.slice(firstNumIdx)) {
+        if (/^\d{1,2}[.)]\s+/u.test(line)) groupedItems.push(line.replace(/^\d{1,2}[.)]\s+/u, "").trim());
+        else if (groupedItems.length > 0) groupedItems[groupedItems.length - 1] += ` ${line}`;
+      }
+    }
+    const isSoftRollBatch = /ผ้าทรายม้วน(?:นิ่ม)?|sandpaper\s*roll/iu.test(query)
+      && groupedItems.every((item) => /\d+\s*(?:เมตร|หลา|m\b|yd\b)/iu.test(item));
+    if (groupedItems.length >= 2 && groupedItems.length <= 8 && !isSoftRollBatch
+      && groupedItems.every((item) =>
+        extractModelCodes(item).length > 0
+        || extractExplicitProductSkus(item).length > 0
+        || productMatchFacets(item).grit.length > 0
+      )) {
+      const multiStartedAt = Date.now();
+      const sharedHeader = queryLines.slice(0, firstNumIdx).join(" ")
+        .replace(/^(?:(?:รบกวน)?(?:ขอราคา|ขอใบเสนอราคา|เสนอราคา|สอบถามราคา)\s*)+/iu, "")
+        .trim();
+      const multiToolCalls: Array<{ name: string; args: Record<string, unknown>; result_summary?: string; result_meta?: ToolResultMeta }> = [];
+      const itemInputs = groupedItems.map((rawItem, idx) => {
+        const reqQty = guidedRequestedQuantity(rawItem, []);
+        const cleanedLine = normalizeProductSearchQuery(
+          rawItem
+            .replace(/\(\s*\d+\s*box\s*\/\s*\d+\s*pcs\s*\)/giu, " ")
+            .replace(/ไม่มีรู|ไม่เจาะรู|no\s*holes?/giu, " "),
+        );
+        const combinedSource = `${sharedHeader} ${cleanedLine}`.trim();
+        const models = extractModelCodes(cleanedLine);
+        const explicitSkus = extractExplicitProductSkus(rawItem);
+        const facets = productMatchFacets(combinedSource);
+        const typeMatch = /(กระดาษทรายกลม|กระดาษทรายแผ่น|กระดาษทรายน้ำ|กระดาษทราย|ผ้าทรายสายพาน|ผ้าทรายม้วน|จานทราย|ล้อทรายมีแกน|ล้อทราย|ใยขัด|สก๊อตไบรท์|สก็อตไบรท์)/u.exec(combinedSource);
+        let searchQuery = cleanedLine;
+        if (explicitSkus.length === 1) {
+          searchQuery = `SKU ${explicitSkus[0]}`;
+        } else if (models.length > 0) {
+          searchQuery = [
+            typeMatch?.[1] ?? "",
+            ...facets.backing,
+            ...models,
+            ...facets.size,
+            ...facets.grit,
+            ...facets.holes.filter((h) => h !== "ไม่มีรู"),
+          ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+        }
+        return { index: idx + 1, rawItem, reqQty, searchQuery };
+      });
+
+      const searchResults = await Promise.all(itemInputs.map((item) => findProducts(admin, item.searchQuery) as Promise<Record<string, unknown>>));
+      const resolvedItems = itemInputs.map((item, idx) => {
+        const res = searchResults[idx] ?? {};
+        const products = Array.isArray(res.products) ? res.products as Array<Record<string, unknown>> : [];
+        const matched = products.filter((p) => matchesExplicitProductVariant(item.searchQuery, p));
+        const exact = matched.length === 1 ? matched[0] : products.length === 1 ? products[0] : null;
+        multiToolCalls.push({
+          name: "find_products",
+          args: { query: item.searchQuery },
+          result_summary: JSON.stringify(res).slice(0, 200),
+          result_meta: {
+            disposition: exact ? "resolved" : productSearchDisposition(res),
+            selection_required: !exact && res.selection_required === true,
+            ...(exact?.sku ? { selected_skus: [String(exact.sku)] } : {}),
+          },
+        });
+        return { ...item, exact };
+      });
+
+      const resolvedCount = resolvedItems.filter((item) => item.exact !== null).length;
+      if (resolvedCount > 0) {
+        const prices = await Promise.all(resolvedItems.map(async (item) => {
+          if (!item.exact) return null;
+          const sku = String(item.exact.sku ?? "");
+          const moq = Math.max(1, Math.ceil(Number(item.exact.min_order_qty) || 1));
+          const priceQty = item.reqQty != null && item.reqQty >= moq ? item.reqQty : moq;
+          try {
+            const priced = await getExactPrice(admin, { sku, qty: priceQty }, conversationId);
+            const candidate = priced.response as Record<string, unknown>;
+            const validPrice = isSuccessfulExactPriceResult(candidate)
+              && String(candidate.sku).toUpperCase() === sku.toUpperCase()
+              && Number(candidate.quantity) === priceQty
+              ? candidate
+              : null;
+            if (validPrice) {
+              multiToolCalls.push({
+                name: "get_exact_price",
+                args: { sku, qty: priceQty },
+                result_summary: JSON.stringify(validPrice).slice(0, 200),
+              });
+            }
+            return { price: validPrice, priceQty, moq };
+          } catch {
+            return { price: null, priceQty, moq };
+          }
+        }));
+
+        const fmtMoney = (n: number) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const summaryLines = resolvedItems.map((item, idx) => {
+          if (!item.exact) {
+            return lang === "th"
+              ? `${item.index}. ${item.rawItem} — ยังไม่พบสเปกนี้ในระบบ เดี๋ยวให้คุณเชอร์รี่ช่วยตรวจสอบจัดหา/สั่งผลิตให้นะคะ`
+              : `${item.index}. ${item.rawItem} — Not matched in catalog yet; our team will check availability.`;
+          }
+          const name = String(item.exact.name_th || item.exact.name_en || item.exact.sku || "").trim();
+          const sku = String(item.exact.sku ?? "");
+          const unit = String(item.exact.unit ?? (lang === "th" ? "ชิ้น" : "pcs"));
+          const stock = computeAvailableStock(item.exact);
+          const pInfo = prices[idx];
+          const unitPrice = pInfo?.price ? Number(pInfo.price.unit_price) : null;
+          const lineTotal = pInfo?.price ? Number(pInfo.price.line_total) : null;
+          const moq = pInfo?.moq ?? 1;
+          const stockLabel = stock === 0
+            ? (lang === "th" ? "สินค้าสั่งผลิต (รอผลิต 3-5 วันทำการ)" : "Made to order (3-5 business days)")
+            : stock != null
+            ? (lang === "th" ? `สต็อกพร้อมส่ง ${stock} ${unit}` : `In stock: ${stock} ${unit}`)
+            : (lang === "th" ? "รอเช็กสต็อก" : "Stock pending check");
+          if (lang === "th") {
+            const qtyLabel = item.reqQty != null && item.reqQty < moq
+              ? `ขั้นต่ำ ${moq} ${unit} (ที่ขอ ${item.reqQty} ${unit})`
+              : `${pInfo?.priceQty ?? moq} ${unit}`;
+            const priceLabel = unitPrice != null && lineTotal != null
+              ? `ราคา ${fmtMoney(unitPrice)} บาท/${unit} · รวม ${qtyLabel}: ${fmtMoney(lineTotal)} บาท (ยังไม่รวม VAT 7%)`
+              : `ขั้นต่ำ ${moq} ${unit}`;
+            return `${item.index}. ${name} (SKU ${sku})\n   - ${priceLabel} · ${stockLabel}`;
+          }
+          const priceLabelEn = unitPrice != null && lineTotal != null
+            ? `THB ${fmtMoney(unitPrice)}/${unit} · Total (${pInfo?.priceQty ?? moq} ${unit}): THB ${fmtMoney(lineTotal)} (excl. 7% VAT)`
+            : `MOQ ${moq} ${unit}`;
+          return `${item.index}. ${name} (SKU ${sku}) — ${priceLabelEn} · ${stockLabel}`;
+        });
+
+        const quotePrompt = lang === "th"
+          ? "ให้เอยทำใบเสนอราคาให้เลยไหมคะ\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ"
+          : "Would you like me to prepare a quotation?\n1. Request a quotation\n2. No quotation";
+        const answer = enforceNumberedProductList([
+          lang === "th" ? "สรุปข้อมูลสินค้าทั้ง " + resolvedItems.length + " รายการจากระบบค่ะ 😊" : `Here are the ${resolvedItems.length} requested catalog items 😊`,
+          ...summaryLines,
+          "",
+          quotePrompt,
+        ].join("\n"));
+        const multiQuickReplies = buildQuickRepliesFromOptions(["1. ต้องการใบเสนอราคา", "2. ไม่ต้องการ"]);
+        const firstTokenMs = Date.now() - telemetry.startedAt;
+        send({ type: "text", chunk: answer });
+        if (conversationId && persistMessages) {
+          await saveMessage(admin, conversationId, "bot", answer, {
+            model: "catalog:multi_item_lookup", channel,
+            tool_calls: multiToolCalls.map((c) => ({ name: c.name, args: c.args })),
+            quick_replies: multiQuickReplies.length > 0 ? multiQuickReplies : undefined,
+          });
+        }
+        send({
+          type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(),
+          model: "catalog:multi_item_lookup", tool_calls: multiToolCalls,
+          request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly,
+          quick_replies: multiQuickReplies.length > 0 ? multiQuickReplies : null,
+        });
+        scheduleSimpleRun("catalog:multi_item_lookup", "ok", firstTokenMs, multiToolCalls.map((c) => c.name), Date.now() - multiStartedAt, multiToolCalls.length);
+        return;
+      }
+    }
   }
   if (activeContext.multiple) {
     finishContextReply(lang === "th" ? "ข้อความนี้มีหลายรายการค่ะ รบกวนระบุว่าสเปกและจำนวนล่าสุดเป็นของรายการใด เพื่อไม่ให้สลับสินค้าค่ะ" : "There are multiple items. Which item do the latest specifications and quantity belong to?", "guardrail:multiple_active_items");
@@ -3429,6 +3731,32 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           forcedRows = [...forcedRows, ...prioritized];
           expandedRows = [...prioritized, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
         }
+      }
+    }
+    if (query && PRICE_VALIDITY_KB_RE.test(query)) {
+      const isPureValidity = !SHIPPING_KB_RE.test(query) && !LEAD_TIME_KB_RE.test(query);
+      let validityRows = expandedRows.filter(
+        (r) => /ยืนราคา|อายุใบเสนอราคา/.test(r.content)
+      );
+      if (validityRows.length === 0) {
+        const { data: validityDocs, error: validityErr } = await admin
+          .from("knowledge_chunks")
+          .select("source_path, chunk_index, title, content")
+          .ilike("source_path", "%ยืนราคา%")
+          .eq("visibility", "public")
+          .order("source_path", { ascending: true })
+          .order("chunk_index", { ascending: true })
+          .limit(3);
+        if (validityErr) throw validityErr;
+        if (validityDocs && validityDocs.length > 0) {
+          forcedRows = [...forcedRows, ...validityDocs];
+          validityRows = validityDocs;
+        }
+      }
+      if (validityRows.length > 0) {
+        expandedRows = isPureValidity
+          ? validityRows
+          : [...validityRows, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
       }
     }
 
@@ -4014,8 +4342,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         && (requestedQuantity == null || exactReplyPrice)
         ? guardedPriceAnswer.answer : "";
       const billingQuestion = lang === "th"
-        ? "ก่อนทำใบเสนอราคา รบกวนแจ้งชื่อบริษัท ที่อยู่ออกบิล เลขผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) ค่ะ"
-        : "To prepare the quotation, please provide your company name, billing address, 13-digit tax ID, and branch (if any).";
+        ? "ยินดีเลยค่ะ 😊 เพื่อออกใบเสนอราคา รบกวนขอชื่อบริษัท ที่อยู่ออกบิล เลขประจำตัวผู้เสียภาษี 13 หลัก และสาขา (ถ้ามี) นะคะ"
+        : "I'd be happy to help with the quotation 😊 Please provide your company name, billing address, 13-digit tax ID, and branch (if any).";
       fullAnswer = [verifiedPriceText, billingQuestion].filter(Boolean).join("\n");
     }
     if (!productSelectionPending && verifiedZeroStockProduct) {
@@ -4072,7 +4400,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const finalCriticalReply = criticalAnswer ? { handled: true, answer: fullAnswer } : await resolveCriticalReply(admin, {
     query, answer: fullAnswer, images, conversationId, channel, lang, readOnly, allowedNumbers: criticalAllowedNumbers,
   });
-  fullAnswer = finalCriticalReply.answer;
+  fullAnswer = finalCriticalReply.answer.replace(/\[\[IMAGE:[a-z_]+\]\]\s*/giu, "").trim();
   criticalAnswer ||= finalCriticalReply.handled;
   send({ type: "_internal_critical_allowlist", allowed_numbers: criticalAllowedNumbers });
   if (!nextGreetingSentAt && hasLeadingGreeting(fullAnswer)) {

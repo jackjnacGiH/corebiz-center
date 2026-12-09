@@ -599,7 +599,6 @@ Deno.serve(async (req: Request) => {
           embedding_dimensions: 1536,
           embedding_version: embeddingVersion,
           embedded_at: now,
-          updated_at: now,
         })
         .eq("id", list[i].id);
       if (upErr) return fail(upErr.message, 500);

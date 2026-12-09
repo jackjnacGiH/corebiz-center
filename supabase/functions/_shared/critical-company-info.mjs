@@ -2,7 +2,8 @@
 // revision-bound source selectors may read KB; conversation memory/OCR cannot.
 import { resolveSourceBinding } from "./critical-source-binding.mjs";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const RECEIPT = /สลิป|แจ้ง(?:การ)?โอน|โอน(?:เงิน)?(?:แล้ว|เรียบร้อย)|ชำระ(?:เงิน)?แล้ว|หลักฐาน(?:การ)?(?:โอน|ชำระ)|(?:payment|transfer|bank)\s*(?:receipt|slip)|(?:paid|transferred)\s*(?:already|the\s+payment)?/iu;
+const RECEIPT = /สลิป|แจ้ง(?:การ)?โอน|โอน(?:เงิน)?(?:แล้ว|เรียบร้อย)|ชำระ(?:เงิน)?แล้ว|ยอดโอน(?:ชำระ)?|ยอดชำระ(?:เงิน)?|โอนชำระ|หลักฐาน(?:การ)?(?:โอน|ชำระ)|(?:payment|transfer|bank)\s*(?:receipt|slip)|(?:paid|transferred)\s*(?:already|the\s+payment)?/iu;
+const CREDIT_TERM_RE = /(?:เครดิต|ภายใน\s*\d+\s*วัน|หลังส่งสินค้า|วางบิล|\bcredit\s*term\b|\bnet\s*\d+\b)/iu;
 const BANK = /(?:เลข(?:ที่)?\s*บัญชี|บัญชี(?:รับ|สำหรับ)?(?:โอน|ชำระ)|บัญชีธนาคาร|ธนาคาร|พร้อมเพย์|พรอมต์เพย์|prompt\s*pay|bank\s*(?:account|details)|account\s*(?:number|no\.?|name)|IBAN|SWIFT|QR\s*(?:code|payment)|จ่าย(?:เงิน|ค่าสินค้า)|ชำระ(?:เงิน|ค่าสินค้า)|โอน(?:เงิน|ค่าสินค้า)|payment\s*(?:details|instructions)|how\s+(?:do\s+I\s+)?pay)/iu;
 const COMPANY = /(?:ชื่อ(?:นิติบุคคล|บริษัท|จดทะเบียน)(?:ของ(?:บริษัท)?(?:คุณ|ทางร้าน))?|บริษัท(?:คุณ|ทางร้าน)(?:ชื่อ|อะไร)|legal\s*(?:company\s*)?name|(?:your|seller(?:'s)?)\s+company\s*(?:name|details)|company\s+(?:registration|details)|เลข(?:ประจำตัว)?ผู้เสียภาษี(?:ของ(?:บริษัท)?(?:คุณ|ทางร้าน)))/iu;
 const ADDRESS = /(?:ที่อยู่(?:บริษัท|จดทะเบียน|สำนักงาน|โรงงาน|ทางร้าน|ร้าน)|(?:บริษัท|ทางร้าน|ร้าน)(?:อยู่ที่ไหน|ตั้งอยู่)|ขอ(?:ทราบ)?ที่อยู่|(?:your|company|registered|seller(?:'s)?)\s+(?:billing\s+)?address|where\s+(?:is|are)\s+(?:your|the)\s+(?:company|office|factory))/iu;
@@ -23,7 +24,7 @@ const CLAIM = /(?:เลข(?:ที่)?\s*บัญชี|บัญชีธ�
 export function criticalIntent(query) {
   const text = detectionText(query);
   if (RECEIPT.test(text)) return "payment_receipt";
-  if (BANK.test(text) || BANK.test(text.replace(/\s+/gu, ""))) return "payment";
+  if (!CREDIT_TERM_RE.test(text) && (BANK.test(text) || BANK.test(text.replace(/\s+/gu, "")))) return "payment";
   if (CUSTOMER_BILLING.test(text) || (!SELLER_COMPANY_HINT.test(text) && CUSTOMER_BILLING_BLOCK.test(text))) return null;
   if (ADDRESS.test(text) || /โลเคช[ัิ]้?่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
   if (COMPANY.test(text)) return "company";
@@ -40,6 +41,35 @@ export function isStandaloneCustomerInfo(query) {
   const hasPhone = /(?:^|[^\d])0\s*[2689](?:[\s.-]*\d){7,8}(?:[^\d]|$)/u.test(text);
   const hasContactCue = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ|เบอร์(?:โทร)?|โทร(?:ศัพท์)?|ติดต่อ|contact\s*(?:name|person)|tel\.?|phone|mobile|คุณ\s*[ก-๙]{2,30})/iu.test(text);
   return Boolean(hasCompany || hasAddress || (hasPhone && hasContactCue));
+}
+
+export function isPureAckText(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 48) return false;
+  return /^(?:รับทราบ|โอเค|เข้าใจแล้ว)(?:\s*(?:ค่ะ|ครับ|คะ|คับ|จ้า|นะคะ|นะครับ|ขอบคุณ(?:มาก(?:ๆ)?)?(?:ค่ะ|ครับ|คะ)?))*[\s!🙏😊🙂✨.…]*$/iu.test(text);
+}
+
+export function isUnswitchedThaiKeyboardText(query) {
+  const text = String(query ?? "").trim();
+  if (!text || text.length < 10 || text.length > 200) return false;
+  if (/[\u0e00-\u0e7f]/.test(text)) return false;
+  if (/https?:\/\/|@|\b(?:SKU|QT|SO|DN|PO)-/i.test(text)) return false;
+  if (/\s/.test(text)) return false;
+  const weirdPunct = (text.match(/[\[\];,.'\/=\\-]/g) ?? []).length;
+  const letters = (text.match(/[A-Za-z]/g) ?? []).length;
+  return letters >= 6 && weirdPunct >= 2;
+}
+
+export function isCreditTermInquiry(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 500) return false;
+  if (RECEIPT.test(text)) return false;
+  if (/เลข(?:ที่)?\s*บัญชี|บัญชีธนาคาร|พร้อมเพย์|พรอมต์เพย์|prompt\s*pay|bank\s*(?:account|details)/iu.test(text)) return false;
+  if (/^\s*1[.)]\s+/m.test(text) || /\b20\d{8}\b/.test(text)) return false;
+  const explicitCredit = /(?:เครดิต|วางบิล|\bcredit\s*term\b|\bnet\s*\d+\b)/iu.test(text);
+  const deferredPayment = /(?:ชำระ|จ่าย|โอน|payment|\bpay\b)/iu.test(text)
+    && /(?:ภายใน\s*\d+\s*วัน|หลังส่ง(?:สินค้า|ของ)|หลังรับ(?:สินค้า|ของ))/iu.test(text);
+  return explicitCredit || deferredPayment;
 }
 
 function stripAllowedCriticalTokens(text, options = {}) {

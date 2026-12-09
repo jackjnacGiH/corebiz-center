@@ -7,7 +7,7 @@ import {
 const AMOUNT_SOURCE = String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)`;
 
 const PRICE_LABEL_AMOUNT_RE = new RegExp(
-  String.raw`(?:ราคาสุทธิ|ราคาขาย|ราคาสินค้า|ราคาต่อหน่วย|ราคา|selling\s+price|product\s+price|unit\s+price|price)\s*(?:อยู่ที่|เริ่มต้น(?:ที่)?|คือ|เท่ากับ|starts?\s+at|is|=|:)?\s*(?:฿|THB\s*|\$)?${AMOUNT_SOURCE}`,
+  String.raw`(?:ราคาสุทธิ|ราคาขาย|ราคาสินค้า|ราคาต่อหน่วย|(?<!ยืน)ราคา|selling\s+price|product\s+price|unit\s+price|price)\s*(?:อยู่ที่|เริ่มต้น(?:ที่)?|คือ|เท่ากับ|starts?\s+at|is|=|:)?\s*(?:฿|THB\s*|\$)?${AMOUNT_SOURCE}(?![\d])(?![.,]\d)(?!\s*(?:วัน|เดือน|ปี|สัปดาห์|ชั่วโมง|days?|weeks?|months?|years?))`,
   "iu",
 );
 const PER_UNIT_AMOUNT_RE = new RegExp(
@@ -33,7 +33,7 @@ const BARE_PRICE_ANSWER_RE = new RegExp(
 
 const PRODUCT_PRICE_INTENT_RE = /(?:ราคาสินค้า|ราคาขาย|ราคาสุทธิ|ราคาต่อหน่วย|สินค้า.{0,40}ราคา|(?:selling|product|unit)\s+price)/iu;
 const GENERIC_PRICE_INTENT_RE = /(?:เช็ก|เช็ค|สอบถาม|ถาม|ดู|ขอ)?\s*ราคา|กี่บาท|เท่า(?:ไหร่|ไร)|ใบเสนอราคา|ส่วนลด|\bprice\b|\bhow\s+much\b|\bquote\b|\bquotation\b|\bdiscount\b/iu;
-const NON_PRODUCT_MONEY_INTENT_RE = /(?:ค่าขนส่ง|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ชำระเงิน|แจ้งโอน|โอนเงิน|เลขบัญชี|ยอดเก็บเงิน|ยอด\s*COD|\bshipping\s+(?:fee|cost|price)\b|\bdelivery\s+(?:fee|cost|price)\b|\bfreight\b|\bpayment\b|\bbank\s+transfer\b|\bCOD\b|\bfee\b)/iu;
+const NON_PRODUCT_MONEY_INTENT_RE = /(?:ค่าขนส่ง|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ชำระเงิน|แจ้งโอน|โอนเงิน|เลขบัญชี|ยอดเก็บเงิน|ยอด\s*COD|ยืนราคา|อายุ(?:ใบเสนอ)?ราคา|ใช้ได้(?:จน)?ถึง|\b(?:quotation|quote|price)\s+validity\b|\bshipping\s+(?:fee|cost|price)\b|\bdelivery\s+(?:fee|cost|price)\b|\bfreight\b|\bpayment\b|\bbank\s+transfer\b|\bCOD\b|\bfee\b)/iu;
 const NON_PRODUCT_MONEY_ANSWER_RE = /(?:ค่าขนส่ง|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ยอดชำระ|ยอดโอน|\bshipping\b|\bdelivery\b|\bfreight\b|\bpayment\b|\bbank\b|\bCOD\b|\bfee\b)/iu;
 const PRODUCT_PRICE_ANSWER_RE = /(?:ราคาสินค้า|ราคาขาย|ราคาสุทธิ|ราคาต่อหน่วย|ต่อชิ้น|ต่อแผ่น|ต่อกล่อง|(?:selling|product|unit)\s+price|per\s+(?:piece|sheet|box|set|roll|unit))/iu;
 const ITEM_UNIT_SOURCE = String.raw`(?:ตัว|ชิ้น|แผ่น|ใบ|กล่อง|ชุด|ม้วน|อัน|หน่วย|แพ็ก|ห่อ|ลัง|กระป๋อง|ขวด|เครื่อง|pack(?:s)?|piece(?:s)?|sheet(?:s)?|box(?:es)?|set(?:s)?|roll(?:s)?|unit(?:s)?|pcs?)`;

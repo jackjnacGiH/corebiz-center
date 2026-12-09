@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { selectGeminiRoute } from "../supabase/functions/_shared/gemini-router.mjs";
+import { guardNumericSellingPriceAnswer, hasSellingPriceIntent } from "../supabase/functions/_shared/price-answer-guard.mjs";
+import { productMatchFacets } from "../supabase/functions/_shared/product-selection.mjs";
 
 const ragChatSrc = readFileSync(new URL("../supabase/functions/rag-chat/index.ts", import.meta.url), "utf8");
+const lineWebhookSrc = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
 const learningAdminSrc = readFileSync(new URL("../supabase/functions/bot-learning-admin/index.ts", import.meta.url), "utf8");
 
 function loadIsSafeGuidance() {
@@ -78,4 +81,40 @@ test("KB-grounded turns route to gemini-3.5-flash-lite and restrict pure FAQ too
   assert.match(ragChatSrc, /shippingSections\.length > 0 \? \{ \.\.\.row, content: shippingSections\.join/);
   assert.match(ragChatSrc, /!awaitingQuoteBilling && isStandaloneCustomerInfo\(query\)/);
   assert.match(ragChatSrc, /model:\s*"guardrail:customer_info_intake"/);
+});
+
+test("multi-item lookup, ack/keyboard/PO guards, image tag stripping, stock-first sorting, sticker filter, and non-clobbering reembed", () => {
+  assert.deepEqual(productMatchFacets('Abrasive Paper KLINGSPOR PS33 5" No.40 / กระดาษทรายกลมหลังสักหลาด').grit, ["#40"]);
+  assert.match(ragChatSrc, /guardrail:ack_fastpath/);
+  assert.match(ragChatSrc, /guardrail:unswitched_keyboard/);
+  assert.match(ragChatSrc, /guardrail:po_document_intake/);
+  assert.match(ragChatSrc, /catalog:multi_item_lookup/);
+  assert.match(ragChatSrc, /\.replace\(\/\\\[\\\[IMAGE:\[a-z_\]\+\\\]\\\]\\s\*\/giu,\s*""\)/);
+  assert.match(ragChatSrc, /สินค้าสั่งผลิต/);
+  assert.match(lineWebhookSrc, /\.eq\("content_type", "text"\)[\s\S]{0,120}\.not\("content", "ilike", "\[sticker\]%"\)/);
+
+  const reembedBlock = learningAdminSrc.slice(learningAdminSrc.indexOf('action === "reembed_all_knowledge"'));
+  assert.doesNotMatch(reembedBlock, /updated_at:\s*now/);
+  assert.match(ragChatSrc, /guardrail:credit_term_intake/);
+});
+
+test("price guard allows quotation validity duration answers while blocking unverified selling prices", () => {
+  assert.equal(hasSellingPriceIntent("ร้านยืนราคากี่วันคะ"), false);
+  assert.equal(hasSellingPriceIntent("ราคานี้ ใช้ได้จนถึงเมื่อไหร่คะ"), false);
+
+  const validDuration = guardNumericSellingPriceAnswer({
+    query: "ร้านยืนราคากี่วันคะ",
+    answer: "ทางร้านยืนราคา 30 วัน นับจากวันที่แจ้งราคาหรือออกใบเสนอราคาค่ะ",
+    lang: "th",
+  });
+  assert.equal(validDuration.guarded, false);
+
+  const blockedPrice = guardNumericSellingPriceAnswer({
+    query: "ขอราคา SA331",
+    answer: "ราคา 30 บาท ยืนราคา 30 วัน",
+    lang: "th",
+  });
+  assert.equal(blockedPrice.guarded, true);
+  assert.match(ragChatSrc, /const PRICE_VALIDITY_KB_RE\s*=/);
+  assert.match(ragChatSrc, /if \(query && PRICE_VALIDITY_KB_RE\.test\(query\)\)/);
 });
