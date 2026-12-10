@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, isCreditTermInquiry, isPureAckText, isStandaloneCustomerInfo, isUnswitchedThaiKeyboardText, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { approvedMaster, criticalIntent, hasCriticalClaim, inspectImageTurn, isCreditTermInquiry, isMapLocationQuery, isPureAckText, isStandaloneCustomerInfo, isUnswitchedThaiKeyboardText, redactCriticalMetadata, renderApprovedMaster, resolveCriticalReply } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { prepareCriticalSourceBinding } from "../supabase/functions/_shared/prepare-critical-source-binding.mjs";
 import { approver, conversationId, database, snapshot, sourceFixture } from "./helpers/critical-company-fixtures.mjs";
 
 const request = (extra = {}) => ({ query: "ขอเลขที่บัญชีชำระค่าสินค้าค่ะ", answer: "", conversationId, channel: "line", lang: "th", ...extra });
@@ -205,4 +206,57 @@ test("public 8-digit landline and KB contact phones pass allowlist without weake
   );
   assert.equal(hasCriticalClaim("ติดต่อ 02 999 8888", { allowedNumbers }), true);
   assert.equal(hasCriticalClaim("เลขที่บัญชี 0 201 5587", { allowedNumbers }), true);
+});
+
+test("map/location intents classify safely and render verified map + directions only when asked", async () => {
+  for (const query of ["location", "ขอ location", "แผนที่โรงงาน", "แผนที่", "ขอแผนที่ โรงงานหน่อยครับ", "google map", "โรงงานอยู่ไหน", "ขอโลเคชั่น", "ขอพิกัดร้าน", "บริษัทอยู่ไหน"]) {
+    assert.equal(isMapLocationQuery(query), true, query);
+    assert.equal(criticalIntent(query), "company", query);
+  }
+  for (const query of ["ขอที่อยู่บริษัท", "ขอชื่อบริษัท", "ขอราคา SA331"]) {
+    assert.equal(isMapLocationQuery(query), false, query);
+  }
+  assert.equal(criticalIntent("my company location is Bangkok"), null);
+  assert.equal(criticalIntent("บริษัท แอลซัพพลาย จำกัด ที่อยู่ 169 หมู่ 7 ตำบลเวียงยอง อำเภอเมือง จังหวัดลำพูน 51000 ขอ location"), null);
+
+  const masterWithMap = {
+    ...snapshot().records[0],
+    verified_map_url: "https://maps.app.goo.gl/AbCdEf12345",
+    verified_directions: "ใกล้แยกบางนา กม.1",
+  };
+  assert.equal(
+    renderApprovedMaster(masterWithMap, "company", "th"),
+    `ชื่อบริษัท: ${masterWithMap.legal_name}\nที่อยู่จดทะเบียน: ${masterWithMap.registered_address}`,
+  );
+  assert.equal(
+    renderApprovedMaster(masterWithMap, "company", "th", { includeMap: true }),
+    `ชื่อบริษัท: ${masterWithMap.legal_name}\nที่อยู่จดทะเบียน: ${masterWithMap.registered_address}\nแผนที่ (Google Maps): https://maps.app.goo.gl/AbCdEf12345\nการเดินทาง: ใกล้แยกบางนา กม.1`,
+  );
+  assert.equal(
+    renderApprovedMaster(masterWithMap, "company", "en", { includeMap: true }),
+    `Legal company name: ${masterWithMap.legal_name}\nRegistered address: ${masterWithMap.registered_address}\nGoogle Maps: https://maps.app.goo.gl/AbCdEf12345`,
+  );
+  assert.equal(
+    renderApprovedMaster({ ...masterWithMap, verified_map_url: "https://evil.example/maps", verified_directions: undefined }, "company", "th", { includeMap: true }),
+    `ชื่อบริษัท: ${masterWithMap.legal_name}\nที่อยู่จดทะเบียน: ${masterWithMap.registered_address}`,
+  );
+
+  const fixture = await sourceFixture();
+  fixture.chunks[1].content = `${fixture.settings.business_name}\nhttps://maps.app.goo.gl/FactoryMap1\n* ใกล้ แยกบางนา กม.1`;
+  const prepared = await prepareCriticalSourceBinding(fixture.settings, fixture.chunks);
+  Object.assign(prepared.binding.records[0], {
+    status: "approved",
+    approved_by: approver.id,
+    approved_at: "2026-01-01T00:00:00Z",
+    valid_until: "2099-01-01T00:00:00Z",
+  });
+  const db = database({ ...fixture, master: prepared.binding });
+  const mapReply = await resolveCriticalReply(db, request({ query: "ขอแผนที่ โรงงานหน่อยครับ", lang: "th" }));
+  assert.equal(mapReply.state, "approved_master");
+  assert.match(mapReply.answer, /แผนที่ \(Google Maps\): https:\/\/maps\.app\.goo\.gl\/FactoryMap1/);
+  assert.match(mapReply.answer, /การเดินทาง: ใกล้ แยกบางนา กม\.1/);
+
+  const addressOnlyReply = await resolveCriticalReply(db, request({ query: "ขอที่อยู่บริษัท", lang: "th" }));
+  assert.equal(addressOnlyReply.state, "approved_master");
+  assert.doesNotMatch(addressOnlyReply.answer, /Google Maps|การเดินทาง/);
 });

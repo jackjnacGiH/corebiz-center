@@ -43,8 +43,29 @@ export async function resolveSourceBinding(binding, settings, chunks) {
     fields[key] = values[0];
   }
   if (fields.account_name !== fields.legal_name) return null;
-  return { schema_version: 1, records: [{ ...row, legal_name: fields.legal_name, registered_address: fields.registered_address,
-    bank_accounts: [{ bank_name: fields.bank_name, account_name: fields.account_name, account_number: fields.account_number, account_type: fields.account_type }] }] };
+  const mapUrls = new Set();
+  let verifiedDirections;
+  for (const source of row.sources) {
+    if (source.kind !== "knowledge_chunk" || source.source_path !== "faq/2026-05/แผนที่-location.md") continue;
+    const text = texts.get(source.key);
+    if (typeof text !== "string") continue;
+    for (const url of text.match(/https:\/\/(?:goo\.gl\/maps|maps\.app\.goo\.gl|maps\.google\.com|www\.google\.com\/maps)\/[A-Za-z0-9_/?=&.%+-]+/gu) ?? []) {
+      mapUrls.add(url);
+    }
+    if (!verifiedDirections) {
+      const dirMatch = text.match(/ใกล้\s+[^\n<>`*_\\]+/u);
+      const candidate = dirMatch?.[0]?.replace(/^[\s*]+/u, "").trim();
+      if (candidate && !/http/iu.test(candidate) && candidate.length <= 300) {
+        verifiedDirections = candidate;
+      }
+    }
+  }
+  const verifiedMapUrl = mapUrls.size === 1 ? [...mapUrls][0] : undefined;
+  const { verified_map_url: _u, verified_directions: _d, ...safeRow } = row;
+  return { schema_version: 1, records: [{ ...safeRow, legal_name: fields.legal_name, registered_address: fields.registered_address,
+    bank_accounts: [{ bank_name: fields.bank_name, account_name: fields.account_name, account_number: fields.account_number, account_type: fields.account_type }],
+    ...(verifiedMapUrl ? { verified_map_url: verifiedMapUrl } : {}),
+    ...(verifiedDirections ? { verified_directions: verifiedDirections } : {}) }] };
 }
 
 export { sha256 as sourceDigest };

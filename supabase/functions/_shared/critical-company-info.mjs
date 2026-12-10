@@ -21,12 +21,16 @@ const detectionText = value => String(value ?? "").normalize("NFKC")
   .replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
 const CLAIM = /(?:เลข(?:ที่)?\s*บัญชี|บัญชีธนาคาร|ชื่อบัญชี|ธนาคาร|พร้อมเพย์|prompt\s*pay|bank\s*(?:account|details)|account\s*(?:number|no\.?|name)|IBAN|SWIFT|\b\d[\d -]{7,}\d\b|บริษัท\s+[^\n]{1,180}\s+จำกัด|\b(?:co\.,?\s*ltd\.?|limited|LLC)\b|ที่อยู่\s*[:：]|(?:registered|company)\s+address\s*[:：]|(?:ตำบล|แขวง).{1,80}(?:อำเภอ|เขต)|(?:ถนน|ซอย).{1,80}\d{5}|(?:accounting|ฝ่ายบัญชี).{0,80}(?:review|verify|ตรวจ|รับเรื่อง)|สลิป|payment\s*(?:receipt|slip))/iu;
 
+export function isMapLocationQuery(query) {
+  return /แผนที่|โลเคช[ัิ]้?่?น|พิกัด|\blocation\b|\bgoogle\s*maps?\b|โรงงานอยู่ไหน|บริษัทอยู่ไหน/iu.test(detectionText(query));
+}
+
 export function criticalIntent(query) {
   const text = detectionText(query);
   if (RECEIPT.test(text)) return "payment_receipt";
   if (!CREDIT_TERM_RE.test(text) && (BANK.test(text) || BANK.test(text.replace(/\s+/gu, "")))) return "payment";
   if (CUSTOMER_BILLING.test(text) || (!SELLER_COMPANY_HINT.test(text) && CUSTOMER_BILLING_BLOCK.test(text))) return null;
-  if (ADDRESS.test(text) || /โลเคช[ัิ]้?่?น|พิกัด(?:บริษัท|ร้าน)|ขอ(?:แผนที่|พิกัด)|\b(?:your\s+location|company\s+location)\b|บริษัทอยู่ไหน/iu.test(text)) return "company";
+  if (ADDRESS.test(text) || isMapLocationQuery(text)) return "company";
   if (COMPANY.test(text)) return "company";
   return null;
 }
@@ -165,13 +169,23 @@ export function approvedMaster(snapshot, approver, now = Date.now()) {
   return row;
 }
 
-export function renderApprovedMaster(master, intent, lang = "th") {
+export function renderApprovedMaster(master, intent, lang = "th", options = {}) {
   // Values are concatenated byte-for-byte; never normalize, translate or fix
   // spacing, punctuation, separators, name suffixes or address lines.
   const company = lang === "en"
     ? `Legal company name: ${master.legal_name}\nRegistered address: ${master.registered_address}`
     : `ชื่อบริษัท: ${master.legal_name}\nที่อยู่จดทะเบียน: ${master.registered_address}`;
-  if (intent === "company") return company;
+  if (intent === "company") {
+    if (options?.includeMap !== true) return company;
+    let out = company;
+    if (typeof master.verified_map_url === "string" && /^https:\/\/(?:goo\.gl\/maps|maps\.app\.goo\.gl|maps\.google\.com|www\.google\.com\/maps)\//u.test(master.verified_map_url)) {
+      out += `\n${lang === "en" ? "Google Maps" : "แผนที่ (Google Maps)"}: ${master.verified_map_url}`;
+    }
+    if (lang !== "en" && typeof master.verified_directions === "string" && master.verified_directions.trim()) {
+      out += `\nการเดินทาง: ${master.verified_directions.trim()}`;
+    }
+    return out;
+  }
   return [company, ...master.bank_accounts.map((bank) => lang === "en"
     ? `Bank: ${bank.bank_name}\nAccount type: ${bank.account_type}\nAccount name: ${bank.account_name}\nAccount number: ${bank.account_number}`
     : `ธนาคาร: ${bank.bank_name}\nประเภทบัญชี: ${bank.account_type}\nชื่อบัญชี: ${bank.account_name}\nเลขที่บัญชี: ${bank.account_number}`)].join("\n\n");
@@ -273,7 +287,7 @@ export async function resolveCriticalReply(admin, input) {
   // Unsolicited generated facts are discarded, even if they happen to match.
   // Only an explicit customer request authorizes deterministic master output.
   const master = ["payment", "company"].includes(intent) ? await loadApprovedMaster(admin) : null;
-  if (master) return { handled: true, answer: renderApprovedMaster(master, intent, input.lang), state: "approved_master" };
+  if (master) return { handled: true, answer: renderApprovedMaster(master, intent, input.lang, { includeMap: isMapLocationQuery(input.query) }), state: "approved_master" };
   const receipt = intent === "payment_receipt" || RECEIPT.test(String(input.answer ?? ""));
   const result = await createCriticalReview(admin, { ...input, kind: receipt ? "payment_receipt" : intent === "image_review" ? "image_review" : "company_payment" });
   return { handled: true, answer: reviewReply(result.state, input.lang, receipt, intent === "image_review"), state: result.state };

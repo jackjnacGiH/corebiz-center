@@ -3639,68 +3639,71 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   let forcedRows: Array<{ source_path: string; chunk_index: number; title: string | null; content: string }> = [];
   let contextText: string | null = null;
 
+  const isPureContactOnly = Boolean(query) && CONTACT_KB_RE.test(query) && !SHIPPING_KB_RE.test(query) && !LEAD_TIME_KB_RE.test(query) && !PRICE_VALIDITY_KB_RE.test(query) && !LOCATION_RE.test(query) && isPureFaqQuery(query);
   if (shouldRetrieveKnowledge) {
-    const embedRes = await embedQueryWithFallback({
-      geminiKey,
-      openaiKey,
-      text: ragSearchQuery,
-      taskType: "RETRIEVAL_QUERY",
-      allowNull: true,
-    });
-    embed_ms = embedRes.elapsedMs;
-    if (embedRes.provider) {
-      embeddingModelUsed = embedRes.model;
-      embeddingVersionUsed = embedRes.provider === "gemini" ? "gemini-1536-v1" : "openai-1536-v1";
-    }
-    const vectorStr = embedRes.vector ? JSON.stringify(embedRes.vector) : null;
-
-    const t1 = Date.now();
-    let matches: unknown[] | null = null;
-    const { data: hybridData, error: hybridErr } = await admin.rpc("match_knowledge_hybrid", {
-      query_text: ragSearchQuery,
-      query_embedding: vectorStr,
-      match_threshold: matchThreshold,
-      match_count,
-      filter_language: lang,
-      filter_visibility: "public",
-    });
-    if (hybridErr) {
-      if ((hybridErr.code === "42883" || hybridErr.code === "PGRST202") && vectorStr) {
-        const { data: legacyData, error: legacyErr } = await admin.rpc("match_knowledge", {
-          query_embedding: vectorStr,
-          match_threshold: matchThreshold,
-          match_count,
-          filter_language: lang,
-          filter_visibility: "public",
-        });
-        if (legacyErr) throw legacyErr;
-        matches = legacyData as unknown[];
-      } else if (hybridErr.code !== "42883" && hybridErr.code !== "PGRST202") {
-        throw hybridErr;
+    if (!isPureContactOnly) {
+      const embedRes = await embedQueryWithFallback({
+        geminiKey,
+        openaiKey,
+        text: ragSearchQuery,
+        taskType: "RETRIEVAL_QUERY",
+        allowNull: true,
+      });
+      embed_ms = embedRes.elapsedMs;
+      if (embedRes.provider) {
+        embeddingModelUsed = embedRes.model;
+        embeddingVersionUsed = embedRes.provider === "gemini" ? "gemini-1536-v1" : "openai-1536-v1";
       }
-    } else {
-      matches = hybridData as unknown[];
+      const vectorStr = embedRes.vector ? JSON.stringify(embedRes.vector) : null;
+
+      const t1 = Date.now();
+      let matches: unknown[] | null = null;
+      const { data: hybridData, error: hybridErr } = await admin.rpc("match_knowledge_hybrid", {
+        query_text: ragSearchQuery,
+        query_embedding: vectorStr,
+        match_threshold: matchThreshold,
+        match_count,
+        filter_language: lang,
+        filter_visibility: "public",
+      });
+      if (hybridErr) {
+        if ((hybridErr.code === "42883" || hybridErr.code === "PGRST202") && vectorStr) {
+          const { data: legacyData, error: legacyErr } = await admin.rpc("match_knowledge", {
+            query_embedding: vectorStr,
+            match_threshold: matchThreshold,
+            match_count,
+            filter_language: lang,
+            filter_visibility: "public",
+          });
+          if (legacyErr) throw legacyErr;
+          matches = legacyData as unknown[];
+        } else if (hybridErr.code !== "42883" && hybridErr.code !== "PGRST202") {
+          throw hybridErr;
+        }
+      } else {
+        matches = hybridData as unknown[];
+      }
+      matchedRows = (matches ?? []) as typeof matchedRows;
+      const sourcePaths = [...new Set(matchedRows.map((m) => m.source_path))];
+      if (TOKEN_OPTIMIZATION_ENABLED) {
+        // Hybrid search already returns the most relevant chunks. Sending every
+        // chunk from every matched document caused the largest prompt spikes.
+        expandedRows = matchedRows.slice(0, MAX_CONTEXT_CHUNKS).map((row, index) => ({
+          source_path: row.source_path,
+          chunk_index: index,
+          title: row.title,
+          content: row.content,
+        }));
+      } else if (sourcePaths.length > 0) {
+        const { data: all, error: allErr } = await admin
+          .from("knowledge_chunks").select("source_path, chunk_index, title, content")
+          .in("source_path", sourcePaths).eq("visibility", "public")
+          .order("source_path", { ascending: true }).order("chunk_index", { ascending: true });
+        if (allErr) throw allErr;
+        expandedRows = ((all ?? []) as typeof expandedRows).slice(0, MAX_CONTEXT_CHUNKS);
+      }
+      search_ms = Date.now() - t1;
     }
-    matchedRows = (matches ?? []) as typeof matchedRows;
-    const sourcePaths = [...new Set(matchedRows.map((m) => m.source_path))];
-    if (TOKEN_OPTIMIZATION_ENABLED) {
-      // Hybrid search already returns the most relevant chunks. Sending every
-      // chunk from every matched document caused the largest prompt spikes.
-      expandedRows = matchedRows.slice(0, MAX_CONTEXT_CHUNKS).map((row, index) => ({
-        source_path: row.source_path,
-        chunk_index: index,
-        title: row.title,
-        content: row.content,
-      }));
-    } else if (sourcePaths.length > 0) {
-      const { data: all, error: allErr } = await admin
-        .from("knowledge_chunks").select("source_path, chunk_index, title, content")
-        .in("source_path", sourcePaths).eq("visibility", "public")
-        .order("source_path", { ascending: true }).order("chunk_index", { ascending: true });
-      if (allErr) throw allErr;
-      expandedRows = ((all ?? []) as typeof expandedRows).slice(0, MAX_CONTEXT_CHUNKS);
-    }
-    search_ms = Date.now() - t1;
 
     // Critical company/payment queries bypass RAG via the approved-master gate.
 
