@@ -98,6 +98,9 @@ export function routeLatestTurn(query, history = []) {
     if (isNewProductTurn(turns[index].content, previousAssistant, topicQuery)) {
       topicStart = index;
       topicQuery = turns[index].content;
+    } else if (topicStart < 0 && hasProductIdentity(turns[index].content)) {
+      topicStart = index;
+      topicQuery = turns[index].content;
     } else if (!isFollowUpTurn(turns[index].content, previousAssistant)) {
       topicStart = -1;
       topicQuery = null;

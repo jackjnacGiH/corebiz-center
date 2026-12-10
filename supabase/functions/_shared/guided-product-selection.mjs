@@ -120,15 +120,20 @@ function nextCatalogPage(query, history) {
   const pageSize = hasMore10 && !hasMore5 ? LEGACY_CATALOG_PAGE_SIZE : CATALOG_PAGE_SIZE;
   const offset = currentPage * pageSize;
   const isMoreReply = (content) => /^(?:(?:ข้อ\s*)?(?:6|11)[.)]?|แสดงเพิ่มเติม|Show more)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu.test(clean(content));
-  if (/ตัวเลือกสินค้า\s*หน้า|Catalog options page/iu.test(offer.content)) {
-    const sourceIndex = history.findLastIndex((item) => item.role === "user" && !isMoreReply(item.content));
-    const source = history[sourceIndex];
-    const lookupQuery = source
-      && (guidedCatalogQuery(source.content, history.slice(0, sourceIndex)) || normalizeProductSearchQuery(normalized(source.content)));
-    return lookupQuery ? { lookupQuery, offset, candidates: true } : null;
+  const sourceIndex = history.findLastIndex((item) => item.role === "user" && !isMoreReply(item.content));
+  const source = sourceIndex >= 0 ? history[sourceIndex] : null;
+  const sourceLookup = source
+    && (guidedCatalogQuery(source.content, history.slice(0, sourceIndex)) || normalizeProductSearchQuery(normalized(source.content)));
+  if (sourceLookup && !/^\d{1,2}[.)]?$/u.test(sourceLookup)) {
+    return { lookupQuery: sourceLookup, offset, candidates: /ตัวเลือกสินค้า\s*หน้า|Catalog options page/iu.test(offer.content) };
   }
-  const firstOption = /^1\.\s+(.+)$/mu.exec(offer.content)?.[1];
-  const catalogQuery = /^(.+?)\s*#\s*\d{1,5}[A-Z]?\s*$/iu.exec(firstOption ?? "")?.[1]?.trim();
+  const firstOption = /^1\.\s+(.+)$/mu.exec(offer.content)?.[1] ?? "";
+  const cleanedOption = firstOption
+    .replace(/\s*·\s*(?:สินค้าสั่งผลิต|made to order)\s*$/iu, "")
+    .replace(/\s*\(SKU\s+[^)]+\)\s*$/iu, "")
+    .trim();
+  const rawCatalogQuery = /^(.+?)\s*#\s*\d{1,5}[A-Z]?\s*$/iu.exec(cleanedOption)?.[1]?.trim() || cleanedOption;
+  const catalogQuery = rawCatalogQuery ? normalizeProductSearchQuery(normalized(rawCatalogQuery)) : "";
   return catalogQuery ? { lookupQuery: catalogQuery, offset } : null;
 }
 
