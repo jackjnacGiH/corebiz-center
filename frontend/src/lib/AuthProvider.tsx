@@ -131,6 +131,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileLoadingFor.current = s?.user.id ?? null;
       profileResolvedFor.current = null;
       profileUnavailableAt.current = 0;
+      if (s?.access_token) {
+        (supabase as unknown as { realtime?: { setAuth?: (token: string) => void } }).realtime?.setAuth?.(s.access_token);
+      }
       setSession(s);
       setProfile(null);
       setProfileIssue(null);
@@ -165,6 +168,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Missing/inactive/unavailable results below still revoke access.
       if (sameUser && event === 'TOKEN_REFRESHED' && profileResolvedFor.current === s.user.id) {
         activeSession.current = s;
+        if (s?.access_token) {
+          (supabase as unknown as { realtime?: { setAuth?: (token: string) => void } }).realtime?.setAuth?.(s.access_token);
+        }
         setSession(s);
         const version = ++versions.current;
         profileRequest.current?.abort();

@@ -509,6 +509,13 @@ export default function Chat() {
     const conversationNetworkCacheKeyRef = useRef<string | null>(null);
     const conversationHydrationVersionRef = useRef(0);
     const localReadMutationUntilRef = useRef(new Map<string, number>());
+    const [convChannelNonce, setConvChannelNonce] = useState(0);
+    const [msgChannelNonce, setMsgChannelNonce] = useState(0);
+    const convRealtimeStateRef = useRef<'connecting' | 'subscribed' | 'degraded'>('connecting');
+    const msgRealtimeStateRef = useRef<'connecting' | 'subscribed' | 'degraded'>('connecting');
+    const hadConvDisconnectRef = useRef(false);
+    const hadMsgDisconnectRef = useRef(false);
+    const lastLiveSyncAtRef = useRef(0);
     useEffect(() => {
         conversationFiltersRef.current = { channel, status, search: debouncedSearch };
     }, [channel, status, debouncedSearch]);
@@ -870,9 +877,13 @@ export default function Chat() {
         }
     }, []);
 
-    // Realtime updates existing rows in place. A full refresh is reserved for
-    // inserts, filtered searches, or rows not present in the current page.
+    // Realtime updates and inserts update the inbox immediately in place. Full
+    // refreshes run in the background for company enrichment, filtered search,
+    // or reconnect recovery.
     useEffect(() => {
+        let disposed = false;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        convRealtimeStateRef.current = 'connecting';
         const ch = supabase
             .channel('chat:conversations')
             .on(
@@ -898,33 +909,67 @@ export default function Chat() {
                         setConversations((current) => current.filter((conversation) => conversation.id !== oldRow.id));
                         return;
                     }
-                    if (CHAT_REALTIME_DELTA_ENABLED && payload.eventType === 'UPDATE' && row.id) {
+                    if (
+                        CHAT_REALTIME_DELTA_ENABLED
+                        && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')
+                        && row.id
+                    ) {
                         const existing = conversationsRef.current.find((conversation) => conversation.id === row.id);
-                        if (!existing) {
-                            scheduleConversationRefreshRef.current();
-                            return;
-                        }
                         const filters = conversationFiltersRef.current;
-                        const merged = { ...existing, ...row } as ChatConversation;
-                        if (
-                            (filters.channel && merged.channel !== filters.channel)
-                            || (filters.status && merged.status !== filters.status)
-                        ) {
-                            setConversations((current) => current.filter((conversation) => conversation.id !== row.id));
+                        const merged = (existing ? { ...existing, ...row } : row) as ChatConversation;
+                        const matchesFilters = (!filters.channel || merged.channel === filters.channel)
+                            && (!filters.status || merged.status === filters.status);
+                        if (!matchesFilters) {
+                            if (existing) {
+                                setConversations((current) => current.filter((conversation) => conversation.id !== row.id));
+                            }
                             return;
                         }
-                        setConversations((current) => current
-                            .map((conversation) => conversation.id === row.id ? merged : conversation)
-                            .sort(compareConversations));
-                        if (filters.search) scheduleConversationRefreshRef.current();
+                        if (!filters.search && (existing || merged.display_name)) {
+                            setConversations((current) => {
+                                const without = current.filter((conversation) => conversation.id !== row.id);
+                                return [merged, ...without].sort(compareConversations);
+                            });
+                            if (!existing) scheduleConversationRefreshRef.current();
+                            return;
+                        }
+                        scheduleConversationRefreshRef.current();
                         return;
                     }
                     scheduleConversationRefreshRef.current();
                 },
             )
-            .subscribe();
-        return () => { void supabase.removeChannel(ch); };
-    }, []);
+            .subscribe((subStatus) => {
+                if (disposed) return;
+                if (subStatus === 'SUBSCRIBED') {
+                    convRealtimeStateRef.current = 'subscribed';
+                    if (reconnectTimer) {
+                        clearTimeout(reconnectTimer);
+                        reconnectTimer = null;
+                    }
+                    if (hadConvDisconnectRef.current) {
+                        hadConvDisconnectRef.current = false;
+                        lastLiveSyncAtRef.current = Date.now();
+                        scheduleConversationRefreshRef.current();
+                    }
+                } else if (subStatus === 'CHANNEL_ERROR' || subStatus === 'TIMED_OUT' || subStatus === 'CLOSED') {
+                    convRealtimeStateRef.current = 'degraded';
+                    hadConvDisconnectRef.current = true;
+                    scheduleConversationRefreshRef.current();
+                    if (!reconnectTimer) {
+                        reconnectTimer = setTimeout(() => {
+                            reconnectTimer = null;
+                            if (!disposed) setConvChannelNonce((n) => n + 1);
+                        }, 3_000);
+                    }
+                }
+            });
+        return () => {
+            disposed = true;
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            void supabase.removeChannel(ch);
+        };
+    }, [chatCacheUserId, convChannelNonce]);
 
     const markConversationRead = useCallback(async (
         conversationId: string,
@@ -1156,9 +1201,42 @@ export default function Chat() {
         }
     }
 
+    const syncSelectedMessages = useCallback(async (conversationId: string) => {
+        if (!conversationId || selectedIdRef.current !== conversationId) return;
+        try {
+            const page = await chatInboxApi.listMessages(conversationId, { limit: MESSAGE_PAGE_SIZE });
+            if (selectedIdRef.current !== conversationId) return;
+            let addedCustomerAt: string | null = null;
+            setMessages((prev) => {
+                const seenIds = new Set(prev.map((m) => m.id));
+                const addedCustomer = page.messages.filter((m) => !seenIds.has(m.id) && m.sender_type === 'customer');
+                if (addedCustomer.length > 0) addedCustomerAt = newestCustomerMessageAt(addedCustomer);
+                const next = mergeMessages(prev, page.messages);
+                const cachedPage = updateCachedMessageRows(conversationId, () => next);
+                if (cachedPage) cacheMessagePageRef.current(conversationId, cachedPage);
+                return next;
+            });
+            if (addedCustomerAt) {
+                void markConversationReadRef.current(conversationId, addedCustomerAt, 'open').catch(() => {});
+            }
+        } catch {
+            /* background resync is best-effort; foreground errors surface normally */
+        }
+    }, []);
+    const syncSelectedMessagesRef = useRef(syncSelectedMessages);
+    useLayoutEffect(() => {
+        syncSelectedMessagesRef.current = syncSelectedMessages;
+    }, [syncSelectedMessages]);
+
     // Realtime: messages for selected conversation
     useEffect(() => {
-        if (!selectedId) return;
+        if (!selectedId) {
+            msgRealtimeStateRef.current = 'subscribed';
+            return;
+        }
+        let disposed = false;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        msgRealtimeStateRef.current = 'connecting';
         const ch = supabase
             .channel(`chat:msgs:${selectedId}`)
             .on(
@@ -1208,9 +1286,88 @@ export default function Chat() {
                     });
                 },
             )
-            .subscribe();
-        return () => { void supabase.removeChannel(ch); };
-    }, [selectedId]);
+            .subscribe((subStatus) => {
+                if (disposed) return;
+                if (subStatus === 'SUBSCRIBED') {
+                    msgRealtimeStateRef.current = 'subscribed';
+                    if (reconnectTimer) {
+                        clearTimeout(reconnectTimer);
+                        reconnectTimer = null;
+                    }
+                    if (hadMsgDisconnectRef.current) {
+                        hadMsgDisconnectRef.current = false;
+                        void syncSelectedMessagesRef.current(selectedId);
+                    }
+                } else if (subStatus === 'CHANNEL_ERROR' || subStatus === 'TIMED_OUT' || subStatus === 'CLOSED') {
+                    msgRealtimeStateRef.current = 'degraded';
+                    hadMsgDisconnectRef.current = true;
+                    void syncSelectedMessagesRef.current(selectedId);
+                    if (!reconnectTimer) {
+                        reconnectTimer = setTimeout(() => {
+                            reconnectTimer = null;
+                            if (!disposed) setMsgChannelNonce((n) => n + 1);
+                        }, 3_000);
+                    }
+                }
+            });
+        return () => {
+            disposed = true;
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            void supabase.removeChannel(ch);
+        };
+    }, [selectedId, chatCacheUserId, msgChannelNonce]);
+
+    // Instant tab-return / focus / online resync + lightweight safety-net heartbeat
+    useEffect(() => {
+        const syncLive = (force = false) => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const now = Date.now();
+            if (!force && now - lastLiveSyncAtRef.current < 1_500) return;
+            lastLiveSyncAtRef.current = now;
+            void loadConvs({ showLoading: false });
+            if (selectedIdRef.current) {
+                void syncSelectedMessagesRef.current(selectedIdRef.current);
+            }
+            if (convRealtimeStateRef.current === 'degraded') {
+                setConvChannelNonce((n) => n + 1);
+            }
+            if (selectedIdRef.current && msgRealtimeStateRef.current === 'degraded') {
+                setMsgChannelNonce((n) => n + 1);
+            }
+        };
+        const onVisibilityChange = () => {
+            if (typeof document !== 'undefined' && !document.hidden) syncLive(true);
+        };
+        const onFocus = () => { syncLive(false); };
+        const onOnline = () => {
+            if (convRealtimeStateRef.current !== 'subscribed') setConvChannelNonce((n) => n + 1);
+            if (selectedIdRef.current && msgRealtimeStateRef.current !== 'subscribed') setMsgChannelNonce((n) => n + 1);
+            syncLive(true);
+        };
+        const hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
+        const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+        if (hasDoc) document.addEventListener('visibilitychange', onVisibilityChange);
+        if (hasWin) {
+            window.addEventListener('focus', onFocus);
+            window.addEventListener('online', onOnline);
+        }
+        const timer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const realtimeDegraded = convRealtimeStateRef.current !== 'subscribed'
+                || (Boolean(selectedIdRef.current) && msgRealtimeStateRef.current !== 'subscribed');
+            if (realtimeDegraded || Date.now() - lastLiveSyncAtRef.current >= 30_000) {
+                syncLive(false);
+            }
+        }, 10_000);
+        return () => {
+            clearInterval(timer);
+            if (hasDoc) document.removeEventListener('visibilitychange', onVisibilityChange);
+            if (hasWin) {
+                window.removeEventListener('focus', onFocus);
+                window.removeEventListener('online', onOnline);
+            }
+        };
+    }, [loadConvs]);
 
     // Auto-scroll on new/initial messages, but preserve the viewport when an
     // older page is prepended above the messages the admin is reading.

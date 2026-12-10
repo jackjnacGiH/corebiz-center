@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { deferred, elements, mountComponent, settle, text } from './helpers/component-harness.mjs';
 
 const room = id => ({ id, channel: 'line', display_name: `Room ${id}`, status: 'assigned', unread_count: 0, customer_id: null, last_customer_message_at: null, last_message_at: '2026-10-01', created_at: '2026-10-01', updated_at: '2026-10-01', tags: [], auto_tags: [], metadata: {} });
@@ -156,4 +157,103 @@ test('late delivery recovery A never appears in the contact panel for B', async 
   a.resolve([{ event_key: 'event-A', state: 'delivery_unknown', reply_text: 'A-only-reply', updated_at: '2026-10-08' }]); await settle(); h.render();
   assert.doesNotMatch(text(h.tree), /A-only-reply|ยังยืนยันการส่งไม่ได้/);
   h.unmount();
+});
+
+test('new customer INSERT prepends immediately, CHANNEL_ERROR triggers refresh/reconnect, and visibilitychange resyncs inbox', async () => {
+  const subscriptions = [];
+  const realtime = {
+    channel(name) {
+      const channel = {
+        name,
+        handlers: [],
+        statusCb: null,
+        on(_kind, filter, callback) { this.handlers.push({ filter, callback }); return this; },
+        subscribe(cb) { this.statusCb = cb; subscriptions.push(this); cb?.('SUBSCRIBED'); return this; },
+      };
+      return channel;
+    },
+    removeChannel: async () => {},
+  };
+  let listCalls = 0;
+  const secondLoad = deferred();
+  const h = mountComponent('frontend/src/pages/Chat.tsx', {}, {
+    '../lib/supabase': { supabase: realtime },
+    '../lib/api': { chatProfileApi: {}, chatInboxApi: {
+      listConversations: async (_filters, onBase) => {
+        listCalls++;
+        if (listCalls === 1) {
+          const page = { conversations: [room('Old')], hasMore: false, cursor: null };
+          onBase?.(page);
+          return page;
+        }
+        await secondLoad.promise;
+        const page = { conversations: [room('NewCust'), room('Old')], hasMore: false, cursor: null };
+        onBase?.(page);
+        return page;
+      },
+      listMessages: async () => ({ messages: [], hasMore: false }),
+      markRead: async () => false,
+    } },
+  });
+  try {
+    await settle(); h.render();
+    const convSub = subscriptions.find((ch) => ch.name === 'chat:conversations');
+    assert.ok(convSub);
+
+    // 1) INSERT immediately prepends NewCust BEFORE the debounced reload resolves
+    convSub.handlers[0].callback({
+      eventType: 'INSERT',
+      new: { ...room('NewCust'), status: 'open', unread_count: 1, last_message_at: '2026-10-02' },
+      old: {},
+    });
+    h.render();
+    const roomButtons = elements(h.tree, (node) => node.type === 'button' && text(node).includes('Room '));
+    assert.match(text(roomButtons[0]), /Room NewCust/);
+
+    // 2) CHANNEL_ERROR triggers background refresh
+    secondLoad.resolve();
+    await new Promise((r) => setTimeout(r, 260));
+    const beforeDisconnectCalls = listCalls;
+    convSub.statusCb?.('CHANNEL_ERROR');
+    await new Promise((r) => setTimeout(r, 260));
+    assert.ok(listCalls > beforeDisconnectCalls, 'Expected CHANNEL_ERROR to refresh inbox');
+  } finally {
+    h.unmount();
+  }
+
+  // 3) Returning to visible tab triggers immediate inbox resync
+  const docListeners = new Map();
+  let hiddenState = true;
+  let visListCalls = 0;
+  const chatSource = readFileSync(new URL('../frontend/src/pages/Chat.tsx', import.meta.url), 'utf8');
+  const wrappedSource = `import testDoc from '__test_doc';\nconst document = testDoc;\n${chatSource}`;
+  const testDoc = {
+    get hidden() { return hiddenState; },
+    addEventListener(ev, cb) { docListeners.set(ev, cb); },
+    removeEventListener(ev) { docListeners.delete(ev); },
+  };
+  const hVis = mountComponent('frontend/src/pages/Chat.tsx', {}, {
+    __test_doc: { default: testDoc },
+    '../lib/supabase': { supabase },
+    '../lib/api': { chatProfileApi: {}, chatInboxApi: {
+      listConversations: async (_filters, onBase) => {
+        visListCalls++;
+        const page = { conversations: [room('Old')], hasMore: false, cursor: null };
+        onBase?.(page);
+        return page;
+      },
+      listMessages: async () => ({ messages: [], hasMore: false }),
+      markRead: async () => false,
+    } },
+  }, wrappedSource);
+  try {
+    await settle();
+    const initialCalls = visListCalls;
+    hiddenState = false;
+    docListeners.get('visibilitychange')?.();
+    await settle();
+    assert.ok(visListCalls > initialCalls, 'Expected visibilitychange to visible to resync inbox immediately');
+  } finally {
+    hVis.unmount();
+  }
 });
