@@ -47,3 +47,55 @@ test("preparation never grants approval and rejects name/bank ambiguity", async 
   await assert.rejects(prepareCriticalSourceBinding(fixture.settings, bank), /ambiguous/);
   assert.ok(await resolveSourceBinding(fixture.master, fixture.settings, fixture.chunks));
 });
+
+test("verified location chunk extracts single Google Maps URL and safe directions without altering digest", async () => {
+  const baseFixture = await sourceFixture();
+  const basePrepared = await prepareCriticalSourceBinding(baseFixture.settings, baseFixture.chunks);
+
+  const mapUrl = "https://maps.app.goo.gl/AbCdEf12345";
+  const directions = "ใกล้ แยกบางนา กม.1";
+  const withMap = await sourceFixture();
+  withMap.chunks[1].content = `${withMap.settings.business_name}\nแผนที่: ${mapUrl}\n* ${directions}`;
+  const mapPrepared = await prepareCriticalSourceBinding(withMap.settings, withMap.chunks);
+  Object.assign(mapPrepared.binding.records[0], {
+    status: "approved",
+    approved_by: baseFixture.master.records[0].approved_by,
+    approved_at: baseFixture.master.records[0].approved_at,
+    valid_until: baseFixture.master.records[0].valid_until,
+  });
+
+  const resolved = await resolveSourceBinding(mapPrepared.binding, withMap.settings, withMap.chunks);
+  assert.equal(resolved.records[0].verified_map_url, mapUrl);
+  assert.equal(resolved.records[0].verified_directions, directions);
+  assert.equal(resolved.records[0].legal_name, withMap.settings.business_name);
+  assert.equal(resolved.records[0].registered_address, withMap.settings.address);
+  assert.equal(basePrepared.digest.length, 64);
+
+  // Ambiguous (2 distinct) map URLs -> omitted
+  const twoUrls = await sourceFixture();
+  twoUrls.chunks[1].content = `${twoUrls.settings.business_name}\nhttps://maps.app.goo.gl/First1\nhttps://www.google.com/maps/place/Second2`;
+  const twoPrepared = await prepareCriticalSourceBinding(twoUrls.settings, twoUrls.chunks);
+  const twoResolved = await resolveSourceBinding(twoPrepared.binding, twoUrls.settings, twoUrls.chunks);
+  assert.equal(twoResolved.records[0].verified_map_url, undefined);
+
+  // Unsafe directions (contains http or > 300 chars) -> rejected
+  const httpDir = await sourceFixture();
+  httpDir.chunks[1].content = `${httpDir.settings.business_name}\nใกล้ https://evil.example/phish`;
+  const httpPrepared = await prepareCriticalSourceBinding(httpDir.settings, httpDir.chunks);
+  const httpResolved = await resolveSourceBinding(httpPrepared.binding, httpDir.settings, httpDir.chunks);
+  assert.equal(httpResolved.records[0].verified_directions, undefined);
+
+  const longDir = await sourceFixture();
+  longDir.chunks[1].content = `${longDir.settings.business_name}\nใกล้ ${"ก".repeat(300)}`;
+  const longPrepared = await prepareCriticalSourceBinding(longDir.settings, longDir.chunks);
+  const longResolved = await resolveSourceBinding(longPrepared.binding, longDir.settings, longDir.chunks);
+  assert.equal(longResolved.records[0].verified_directions, undefined);
+
+  // Map URL on payment chunk (non-location) is ignored; untrusted properties on row are stripped
+  const paymentOnly = await sourceFixture();
+  paymentOnly.chunks[0].content += `\nhttps://maps.app.goo.gl/IgnoredFromPayment`;
+  const payPrepared = await prepareCriticalSourceBinding(paymentOnly.settings, paymentOnly.chunks);
+  payPrepared.binding.records[0].verified_map_url = "https://maps.app.goo.gl/Tampered";
+  const payResolved = await resolveSourceBinding(payPrepared.binding, paymentOnly.settings, paymentOnly.chunks);
+  assert.equal(payResolved.records[0].verified_map_url, undefined);
+});

@@ -200,4 +200,9 @@ test("contact and phone inquiries never falsely match grit PRODUCT_TOOL_RE and f
   const sampleKb = "เบอร์โทรติดต่อ:\n- 0 201 5587\n- 08 0016 1700\n- 08 7869 0252";
   const extracted = [...sampleKb.matchAll(phoneExtractRe)].map((m) => m[1]?.trim());
   assert.deepEqual(extracted, ["0 201 5587", "08 0016 1700", "08 7869 0252"]);
+
+  assert.match(
+    ragChatSrc,
+    /const isPureContactOnly = Boolean\(query\) && CONTACT_KB_RE\.test\(query\) && !SHIPPING_KB_RE\.test\(query\) && !LEAD_TIME_KB_RE\.test\(query\) && !PRICE_VALIDITY_KB_RE\.test\(query\) && !LOCATION_RE\.test\(query\) && isPureFaqQuery\(query\);\s*if \(shouldRetrieveKnowledge\) \{\s*if \(!isPureContactOnly\) \{\s*const embedRes = await embedQueryWithFallback\(/,
+  );
 });
