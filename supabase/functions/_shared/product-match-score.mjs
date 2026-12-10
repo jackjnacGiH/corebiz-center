@@ -82,7 +82,7 @@ export function buildScoredProductSelection(query, candidates) {
   const selected = candidates.filter((candidate) => candidate.match?.eligible)
     .sort((a, b) => b.match.score - a.match.score || String(a.product.sku).localeCompare(String(b.product.sku)))
     .filter(({ product }) => { if (seen.has(product.sku)) return false; seen.add(product.sku); return true; })
-    .slice(0, 5);
+    .slice(0, 25);
   if (!selected.length) return null;
   const safeLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
   const list = (lang) => selected.map(({ product }, index) =>

@@ -145,6 +145,26 @@ test("LINE and Messenger preserve staff option 6 after one to five products", ()
     }
   }
   assert.equal(messengerQuickReplies("1. สินค้า SA331 #40\n6. สินค้า SA331 #60").length, 1);
+
+  for (const [moreText, moreTitle, noMatchText, noMatchTitle] of [
+    ["แสดงเพิ่มเติม", "6. แสดงเพิ่มเติม", "ไม่มีสินค้าที่ต้องการในตัวเลือก", "7. ไม่มีในตัวเลือก"],
+    ["Show more", "6. Show more", "None of these products match", "7. None of these"],
+  ]) {
+    const five = Array.from({ length: 5 }, (_, i) => `สินค้า SA331 #${40 + i * 20}`);
+    const pagedMenu = [
+      ...five.map((name, i) => `${i + 1}. ${name}`),
+      `6. ${moreText}`,
+      `7. ${noMatchText}`,
+    ].join("\n");
+    const linePaged = extract(pagedMenu).items;
+    const msgPaged = messengerQuickReplies(pagedMenu);
+    assert.deepEqual(linePaged.map((item) => item.action.text), [...five, moreText, noMatchText]);
+    assert.deepEqual(msgPaged.map((item) => item.payload), [...five, moreText, noMatchText]);
+    assert.equal(linePaged[5].action.label, moreTitle);
+    assert.equal(msgPaged[5].title, moreTitle);
+    assert.equal(linePaged[6].action.label, noMatchTitle);
+    assert.equal(msgPaged[6].title, noMatchTitle);
+  }
 });
 
 test("Messenger history retains product menu option 6 and identifies staff turns", async () => {

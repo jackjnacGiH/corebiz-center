@@ -15,9 +15,12 @@ const VARIANT_QUESTION_RE = /(?:สินค้านี้|product).*(?:ขน�
 const PRODUCT_HINT_RE = /(?:สินค้า|กระดาษทราย|ผ้าทราย|จานทราย|ล้อทราย|ใบขัด|หินเจียร|แผ่นขัด|แปรง|เทป|กาว|deerfos|mirka|paco|sia|3m|norton|vsm)/iu;
 
 export const PRODUCT_OPTIONS_MENU_RE = /^(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:ตัวเลือกสินค้า|Catalog options)(?:[ \t]+(?:หน้า|page)[ \t]*\d+\/\d+)?(?:\*\*|__)?[ \t]*\r?$/imu;
+const CATALOG_PAGE_SIZE = 5;
+const SHOW_MORE_OPTION = { th: "แสดงเพิ่มเติม", en: "Show more" };
 const NO_MATCH_OPTION = { th: "ไม่มีสินค้าที่ต้องการในตัวเลือก", en: "None of these products match" };
 const NUMBERED_CHOICE_RE = /^[ \t]*(\d+)\.[ \t]+(.+)$/u;
-const isMenuControl = (label) => /^(?:แสดงเพิ่มเติม|Show more)$/iu.test(label) || Object.values(NO_MATCH_OPTION).includes(label);
+const isShowMoreLabel = (label) => /^(?:แสดงเพิ่มเติม|Show more)$/iu.test(label);
+const isMenuControl = (label) => isShowMoreLabel(label) || Object.values(NO_MATCH_OPTION).includes(label);
 
 export function numberedChoices(text) {
   return String(text ?? "").split(/\r?\n/u).flatMap((line) => {
@@ -41,10 +44,21 @@ export function formatProductOptions(answer, lang = "th", offset = 0) {
   if (!choices.length) return answer;
   const intro = answer.split(/\r?\n/u).filter((line) => !NUMBERED_CHOICE_RE.test(line)
     && !PRODUCT_OPTIONS_MENU_RE.test(line) && !/^(?:หน้า|page)\s*\d+\/\d+\s*$/iu.test(line)).join("\n").trim();
-  const start = offset < choices.length ? offset : 0;
-  const options = choices.slice(start, start + 5).map((label, index) => `${index + 1}. ${label}`);
-  return [intro, lang === "th" ? "ตัวเลือกสินค้า" : "Catalog options", ...options,
-    `6. ${NO_MATCH_OPTION[lang === "th" ? "th" : "en"]}`].filter(Boolean).join("\n");
+  const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+  const start = safeOffset < choices.length ? safeOffset : 0;
+  const totalPages = Math.ceil(choices.length / CATALOG_PAGE_SIZE);
+  const currentPage = Math.floor(start / CATALOG_PAGE_SIZE) + 1;
+  const hasMore = start + CATALOG_PAGE_SIZE < choices.length;
+  const headingBase = lang === "th" ? "ตัวเลือกสินค้า" : "Catalog options";
+  const heading = totalPages > 1
+    ? `${headingBase} ${lang === "th" ? "หน้า" : "page"} ${currentPage}/${totalPages}`
+    : headingBase;
+  const options = choices.slice(start, start + CATALOG_PAGE_SIZE).map((label, index) => `${index + 1}. ${label}`);
+  const locale = lang === "th" ? "th" : "en";
+  const controls = hasMore
+    ? [`6. ${SHOW_MORE_OPTION[locale]}`, `7. ${NO_MATCH_OPTION[locale]}`]
+    : [`6. ${NO_MATCH_OPTION[locale]}`];
+  return [intro, heading, ...options, ...controls].filter(Boolean).join("\n");
 }
 
 /** Only the reserved action on the immediately preceding bot menu is a handoff. */
@@ -54,10 +68,15 @@ export function declinedProductOptions(query, history) {
     || !PRODUCT_OPTIONS_MENU_RE.test(offer.content)) return false;
   const choices = numberedChoices(offer.content);
   const action = choices.at(-1);
-  if (choices[0]?.number !== 1 || action?.number !== 6 || !Object.values(NO_MATCH_OPTION).includes(action.label)) return false;
+  if (choices[0]?.number !== 1 || !action || !Object.values(NO_MATCH_OPTION).includes(action.label)) return false;
+  const validActionNum = action.number === 6
+    || (action.number === 7 && choices.at(-2)?.number === 6 && isShowMoreLabel(choices.at(-2)?.label ?? ""));
+  if (!validActionNum) return false;
   const text = String(query ?? "").trim();
-  return /^(?:ข้อ\s*)?6[.)]?(?:\s*(?:ครับ|ค่ะ|คะ))?$/u.test(text)
-    || text.replace(/^6\.\s*/u, "").toLowerCase() === action.label.toLowerCase();
+  const numPattern = new RegExp(`^(?:ข้อ\\s*)?${action.number}[.)]?(?:\\s*(?:ครับ|ค่ะ|คะ))?$`, "u");
+  const labelPrefix = new RegExp(`^${action.number}\\.\\s*`, "u");
+  return numPattern.test(text)
+    || text.replace(labelPrefix, "").toLowerCase() === action.label.toLowerCase();
 }
 
 function hasStrongProductIdentity(value) {
@@ -202,7 +221,7 @@ export function pendingProductQuestion(result, lang = "th", offset = 0) {
   }
 
   const candidates = Array.isArray(row.clarification_candidates)
-    ? row.clarification_candidates.map((candidate) => candidateLabel(candidate, lang)).filter(Boolean).slice(0, 5)
+    ? row.clarification_candidates.map((candidate) => candidateLabel(candidate, lang)).filter(Boolean)
     : [];
   if (candidates.length > 0) {
     const choices = candidates.map((candidate, index) => `${index + 1}. ${candidate}`).join("\n");

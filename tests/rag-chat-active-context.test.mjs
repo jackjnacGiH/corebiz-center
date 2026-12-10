@@ -56,7 +56,7 @@ test("the handler offers matching flap discs and retains 100 sheets after select
   assert.equal(db.tasks.size, 0);
 });
 
-test("the real handler offers five products and queues option 6 with the customer's specifications", async () => {
+test("the real handler paginates >5 products with option 6 show-more and queues declined option 7 or last-page option 6", async () => {
   const db = database();
   let lookups = 0;
   const runtime = await ragRuntime(db, [], {
@@ -68,16 +68,35 @@ test("the real handler offers five products and queues option 6 with the custome
   const body = { conversation_id: conversationId, channel: "line", stream: false };
   const first = await runtime.request({ ...body, query: wheelRequest });
   const options = first.data.answer.split("\n").filter(line => /^\d+\./u.test(line));
-  assert.deepEqual(options.map(line => Number.parseInt(line, 10)), [1, 2, 3, 4, 5, 6]);
-  assert.equal(options.at(-1), `6. ${noProductOption}`);
-  assert.doesNotMatch(first.data.answer, /แสดงเพิ่มเติม|ล้อทรายสีแดง 25x25x6/);
-  for (const query of ["6", noProductOption]) {
-    const { data } = await runtime.request({ ...body, query, history: menuHistory(first.data.answer) });
+  assert.deepEqual(options.map(line => Number.parseInt(line, 10)), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(options[5], "6. แสดงเพิ่มเติม");
+  assert.equal(options.at(-1), `7. ${noProductOption}`);
+  assert.doesNotMatch(first.data.answer, /ล้อทรายสีแดง 25x25x6/);
+  assert.equal(first.data.quick_replies?.length, 7);
+  assert.equal(first.data.quick_replies?.[5]?.label, "6. แสดงเพิ่มเติม");
+  assert.equal(first.data.quick_replies?.[5]?.text, "แสดงเพิ่มเติม");
+  assert.equal(first.data.quick_replies?.[6]?.label, "7. ไม่มีในตัวเลือก");
+  assert.equal(first.data.quick_replies?.[6]?.text, noProductOption);
+
+  const page2 = await runtime.request({ ...body, query: "แสดงเพิ่มเติม", history: menuHistory(first.data.answer) });
+  assert.match(page2.data.answer, /ตัวเลือกสินค้า หน้า 2\/2/u);
+  const page2Options = page2.data.answer.split("\n").filter(line => /^\d+\./u.test(line));
+  assert.deepEqual(page2Options.map(line => Number.parseInt(line, 10)), [1, 2, 3, 4, 6]);
+  assert.match(page2Options[0], /ล้อทรายสีแดง 25x25x6/);
+  assert.equal(page2Options.at(-1), `6. ${noProductOption}`);
+  assert.doesNotMatch(page2.data.answer, /แสดงเพิ่มเติม/);
+
+  for (const [declineQuery, menuAnswer] of [
+    ["7", first.data.answer],
+    [noProductOption, first.data.answer],
+    ["6", page2.data.answer],
+  ]) {
+    const { data } = await runtime.request({ ...body, query: declineQuery, history: menuHistory(menuAnswer) });
     assert.equal(data.model, "guardrail:product_options_handoff");
     assert.match(data.answer, /ส่งเรื่องให้เจ้าหน้าที่/);
     assert.deepEqual(data.tool_calls, []);
   }
-  assert.equal(lookups, 1);
+  assert.equal(lookups, 2);
   assert.equal(runtime.trace.modelCalls, 0);
   assert.equal(db.tasks.size, 1);
   assert.equal(db.calls[0].args.p_kind, "ops.chat_followup");
@@ -99,13 +118,14 @@ test("reserved option 6 is bound to the last bot menu and a verified staff queue
   assert.equal(db.tasks.size, 0);
 });
 
-test("model-written product menus use the same limit with a Markdown heading or selection prompt", async () => {
+test("model-written product menus paginate 5 per page with a Markdown heading or selection prompt", async () => {
   for (const heading of ["**ตัวเลือกสินค้า**", "เลือกรุ่นที่สนใจค่ะ"]) {
     const choices = Array.from({ length: 7 }, (_, i) => `${i + 1}. ล้อทรายสีแดง ${20 + i}x25x6mm. #400`);
     const runtime = await ragRuntime(database(), [{ text: [heading, ...choices].join("\n") }]);
     const { data } = await runtime.request({ query: "ขอบคุณครับ", channel: "line", stream: false });
-    assert.equal(data.answer.split("\n").filter(line => /^\d+\./u.test(line)).length, 6);
-    assert.match(data.answer, new RegExp(`^6\\. ${noProductOption}$`, "mu"));
+    assert.equal(data.answer.split("\n").filter(line => /^\d+\./u.test(line)).length, 7);
+    assert.match(data.answer, /^6\. แสดงเพิ่มเติม$/mu);
+    assert.match(data.answer, new RegExp(`^7\\. ${noProductOption}$`, "mu"));
     assert.doesNotMatch(data.answer, /ล้อทรายสีแดง 25x25x6|ล้อทรายสีแดง 26x25x6/);
   }
 });

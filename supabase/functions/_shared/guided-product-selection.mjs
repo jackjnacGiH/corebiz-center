@@ -100,38 +100,48 @@ export function normalizeGuidedProductTerm(value) {
 }
 
 const normalized = normalizeGuidedProductTerm;
+const CATALOG_PAGE_SIZE = 5;
 const LEGACY_CATALOG_PAGE_SIZE = 10;
 
 function nextCatalogPage(query, history) {
   const offer = history.at(-1);
   if (offer?.role !== "assistant") return null;
   const text = clean(query);
-  const more = /^11\.\s+(?:แสดงเพิ่มเติม|Show more)\s*$/imu.exec(offer.content);
-  if (!more || !/^(?:11|แสดงเพิ่มเติม|Show more)$/iu.test(text)) return null;
+  const hasMore5 = /^6\.\s+(?:แสดงเพิ่มเติม|Show more)\s*$/imu.test(offer.content)
+    && /^(?:(?:ข้อ\s*)?6[.)]?|แสดงเพิ่มเติม|Show more)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu.test(text);
+  const hasMore10 = /^11\.\s+(?:แสดงเพิ่มเติม|Show more)\s*$/imu.test(offer.content)
+    && /^(?:(?:ข้อ\s*)?11[.)]?|แสดงเพิ่มเติม|Show more)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu.test(text);
+  if (!hasMore5 && !hasMore10) return null;
   const page = /(?:หน้า|page)\s*(\d+)\s*\/\s*(\d+)/iu.exec(offer.content);
+  if (!page) return null;
+  const currentPage = Number(page[1]);
+  const totalPages = Number(page[2]);
+  if (!Number.isFinite(currentPage) || !Number.isFinite(totalPages) || currentPage >= totalPages) return null;
+  const pageSize = hasMore10 && !hasMore5 ? LEGACY_CATALOG_PAGE_SIZE : CATALOG_PAGE_SIZE;
+  const offset = currentPage * pageSize;
+  const isMoreReply = (content) => /^(?:(?:ข้อ\s*)?(?:6|11)[.)]?|แสดงเพิ่มเติม|Show more)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu.test(clean(content));
   if (/ตัวเลือกสินค้า\s*หน้า|Catalog options page/iu.test(offer.content)) {
-    const sourceIndex = history.findLastIndex((item) => item.role === "user"
-      && !/^(?:11|แสดงเพิ่มเติม|Show more)$/iu.test(clean(item.content)));
+    const sourceIndex = history.findLastIndex((item) => item.role === "user" && !isMoreReply(item.content));
     const source = history[sourceIndex];
-    const lookupQuery = source && guidedCatalogQuery(source.content, history.slice(0, sourceIndex));
-    return page && lookupQuery ? { lookupQuery, pageIndex: Number(page[1]), candidates: true } : null;
+    const lookupQuery = source
+      && (guidedCatalogQuery(source.content, history.slice(0, sourceIndex)) || normalizeProductSearchQuery(normalized(source.content)));
+    return lookupQuery ? { lookupQuery, offset, candidates: true } : null;
   }
   const firstOption = /^1\.\s+(.+)$/mu.exec(offer.content)?.[1];
   const catalogQuery = /^(.+?)\s*#\s*\d{1,5}[A-Z]?\s*$/iu.exec(firstOption ?? "")?.[1]?.trim();
-  return page && catalogQuery
-    ? { lookupQuery: catalogQuery, pageIndex: Number(page[1]) } : null;
+  return catalogQuery ? { lookupQuery: catalogQuery, offset } : null;
 }
 
-export function pagedCatalogCandidateQuestion(result, lang, pageIndex = 0) {
+export function pagedCatalogCandidateQuestion(result, lang, offset = 0) {
   const options = result?.candidate_options;
-  if (!Array.isArray(options) || options.length === 0) return pendingProductQuestion(result, lang);
+  if (!Array.isArray(options) || options.length === 0) return pendingProductQuestion(result, lang, offset);
   const intro = lang === "th" ? result.candidate_intro_th : result.candidate_intro_en;
   const choices = options.map((name, index) => `${index + 1}. ${clean(name)}`);
-  return formatProductOptions([intro, ...choices].filter(Boolean).join("\n"), lang, pageIndex * LEGACY_CATALOG_PAGE_SIZE);
+  return formatProductOptions([intro, ...choices].filter(Boolean).join("\n"), lang, offset);
 }
 
-function pagedGritQuestion(result, lang, pageIndex = 0) {
-  return pendingProductQuestion(result, lang, pageIndex * LEGACY_CATALOG_PAGE_SIZE);
+function pagedGritQuestion(result, lang, offset = 0) {
+  return pendingProductQuestion(result, lang, offset);
 }
 const isOtherProductTurn = (value) => !FLAP_DISC_RE.test(value)
   && (OTHER_PRODUCT_RE.test(value) || PRODUCT_SWITCH_RE.test(value)
@@ -597,9 +607,10 @@ export async function guidedProductDecision(query, history, lang, lookup) {
   if (!lookupQuery) return null;
   const result = await lookup(lookupQuery);
   if (result?.selection_required) {
+    const offset = nextPage?.offset ?? 0;
     const answer = result.candidate_options
-      ? pagedCatalogCandidateQuestion(result, lang, nextPage?.pageIndex)
-      : pagedGritQuestion(result, lang, nextPage?.pageIndex);
+      ? pagedCatalogCandidateQuestion(result, lang, offset)
+      : pagedGritQuestion(result, lang, offset);
     return { answer, lookupQuery, result };
   }
 
@@ -625,7 +636,7 @@ export async function guidedProductDecision(query, history, lang, lookup) {
         ? `ยังไม่พบเบอร์ ${grit} ของสินค้าที่ระบุในรายการที่ตรวจได้ค่ะ ตัวเลือกที่มีในระบบ:`
         : `I could not find grit ${grit} for that product. Available catalog choices:`;
       return {
-        answer: `${intro}\n${pagedGritQuestion(available, lang)}`,
+        answer: `${intro}\n${pagedGritQuestion(available, lang, nextPage?.offset ?? 0)}`,
         lookupQuery: relaxedQuery,
         result: available,
       };

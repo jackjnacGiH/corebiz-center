@@ -11,6 +11,8 @@ function truncateLabel(prefix, labelBody) {
 
 function buildButtonLabel(num, optionText) {
   const prefix = `${num}. `;
+  if (optionText === "แสดงเพิ่มเติม") return truncateLabel(prefix, "แสดงเพิ่มเติม");
+  if (optionText === "Show more") return truncateLabel(prefix, "Show more");
   if (optionText === "ไม่มีสินค้าที่ต้องการในตัวเลือก") return truncateLabel(prefix, "ไม่มีในตัวเลือก");
   if (optionText === "None of these products match") return truncateLabel(prefix, "None of these");
   if (optionText === "ต้องการใบเสนอราคา") return truncateLabel(prefix, "ต้องการใบเสนอราคา");
@@ -74,9 +76,13 @@ export function extractQuickReplies(text, structuredQuickReplies = null) {
     const optionText = extractCleanProductName(rawOption) || rawOption;
     if (optionText.length < 2 || optionText.length > 120) continue;
 
-    const staffOption = parsedNum === 6 && items.length > 0 && items.length <= 5
+    const showMoreOption = parsedNum === 6 && items.length === 5
+      && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(optionText);
+    const hasPrecedingShowMore = items.length === 6 && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(items[5]?.action?.text ?? "");
+    const staffOption = ((parsedNum === 6 && items.length > 0 && items.length <= 5)
+      || (parsedNum === 7 && hasPrecedingShowMore))
       && /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(optionText);
-    const num = staffOption ? 6 : nextIndex;
+    const num = (showMoreOption || staffOption) ? parsedNum : nextIndex;
     const label = buildButtonLabel(num, optionText);
 
     if (!items.some((item) => item.action.text === optionText)) {

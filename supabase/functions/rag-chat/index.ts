@@ -998,8 +998,9 @@ async function findProducts(admin: SupabaseClient, query: string) {
       const displayOptions = options.map((name) =>
         hasKnownStock && (stockByName.get(name) ?? 0) === 0 ? `${name} · สินค้าสั่งผลิต` : name
       );
+      const noMatchNum = displayOptions.length > 5 ? 7 : 6;
       const numberedOptions = displayOptions.map((name, i) => `${i + 1}. ${name}`).join("\n");
-      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากไม่พบ กดข้อ 6 แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
+      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากไม่พบ กดข้อ ${noMatchNum} แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
       const questionEn = `I found ${modelOptions[0]}. Choose a grit (or select the last option and type your exact size/grit):\n${numberedOptions}`;
       if (questionTh.length <= 5_000 && questionEn.length <= 5_000) {
         selection = {
@@ -1012,10 +1013,11 @@ async function findProducts(admin: SupabaseClient, query: string) {
     }
     if (selection?.selection_required && !/^\s*1\.\s+/mu.test(selection.clarification_question_th ?? "")
       && catalogNames.length > 0) {
-      const examples = catalogNames.slice(0, 5);
+      const examples = catalogNames.slice(0, 25);
+      const noMatchNum = examples.length > 5 ? 7 : 6;
       selection = {
         ...selection,
-        clarification_question_th: `ตัวอย่างสินค้าที่มีในระบบค่ะ เลือกรายการที่ตรงได้เลย หรือกดข้อ 6 แล้วพิมพ์ระบุ${selection.clarification_question_th.replace(/^สินค้านี้มีหลายตัวเลือกค่ะ\s*/u, "").replace(/คะ\s*$/u, "")}เพิ่มเติมนะคะ\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
+        clarification_question_th: `ตัวอย่างสินค้าที่มีในระบบค่ะ เลือกรายการที่ตรงได้เลย หรือกดข้อ ${noMatchNum} แล้วพิมพ์ระบุ${selection.clarification_question_th.replace(/^สินค้านี้มีหลายตัวเลือกค่ะ\s*/u, "").replace(/คะ\s*$/u, "")}เพิ่มเติมนะคะ\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
         clarification_question_en: `Here are catalog examples. Choose one, or tell me the missing variant details:\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
       };
     }
@@ -2175,7 +2177,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 🚫 ห้ามเสนอสินค้าเพียงเพราะขนาด เบอร์ หรือการใช้งานใกล้เคียงกัน หากเป็นคนละชนิดสินค้า. เมื่อไม่มีตัวเลือกที่ผ่านเงื่อนไข ให้บอกว่าจะตรวจสอบจัดหา/สั่งผลิตกับคุณเชอร์รี่ แทนการเดาสินค้าทดแทน
 
 4. Tool คืน 0 ผล + ไม่มี clarification_candidates และไม่มี selection_required หลังจากถามข้อมูลที่ขาดแล้ว → ห้ามบอกว่า ไม่มี/ไม่พบ ให้บอกว่าขอให้คุณเชอร์รี่ตรวจสอบว่าสั่งผลิต/จัดหาได้ไหม แล้วแจ้งกลับ
-5. เมื่อต้องเสนอสินค้า รุ่น ขนาด หรือเบอร์ให้เลือก ให้ใช้หัวข้อ "ตัวเลือกสินค้า" และแสดงตัวเลือกจากระบบสูงสุด 5 รายการตามลำดับ เริ่มที่ "1." แล้วจบด้วย "6. ไม่มีสินค้าที่ต้องการในตัวเลือก" เสมอ แม้มีสินค้าน้อยกว่า 5 รายการ กติกานี้ใช้กับเมนูสินค้าเท่านั้น
+5. เมื่อต้องเสนอสินค้า รุ่น ขนาด หรือเบอร์ให้เลือก ให้ใช้หัวข้อ "ตัวเลือกสินค้า" และแสดงตัวเลือกจากระบบสูงสุด 5 รายการต่อหน้าตามลำดับ เริ่มที่ "1." หากมีสินค้ามากกว่า 5 รายการ ให้ใส่ "6. แสดงเพิ่มเติม" และ "7. ไม่มีสินค้าที่ต้องการในตัวเลือก" (ส่วนหน้าสุดท้ายหรือเมื่อมีไม่เกิน 5 รายการ ให้จบด้วย "6. ไม่มีสินค้าที่ต้องการในตัวเลือก") กติกานี้ใช้กับเมนูสินค้าเท่านั้น
 6. เจอสินค้าแต่ stock=0 ที่ตรวจสอบแล้ว → ระบุคำว่า "สินค้าสั่งผลิต" เสมอ ไม่ใช่ตอบแค่ หมด; stock=null คือยังไม่ได้ตรวจสต็อก ห้ามเดาว่าเป็นศูนย์
 7. query: ใส่เฉพาะตัวระบุสินค้า (ชื่อ/SKU/ขนาด)
 8. 🔒 กฎสินค้าทดแทน (ห้ามฝ่าฝืน):
@@ -2219,7 +2221,7 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 ✅ Treat a short quantity reply to the immediately preceding exact-product question as that product's quantity; do not ask for the product or quantity again. Once actual quantity and get_exact_price are available, summarize unit price, total and stock, then ask whether they want a quotation, followed by numbered "1. Request a quotation" and "2. No quotation" choices for LINE Quick Reply. Do not call request_quote until the customer agrees and all required details are present.
 🚫 NEVER offer a product merely because its size, grit, or use is similar when it is a different product type. If no safe option exists, escalate for sourcing/made-to-order instead of guessing a substitute.
 4. 0 results + no candidates and no selection_required after clarification → offer made-to-order via Khun Cherry.
-5. For selectable product, model, size or grit options, use the heading "Catalog options" and number up to five catalog choices from "1.". End with "6. None of these products match", even when there are fewer than five choices. Apply this to product menus only.
+5. For selectable product, model, size or grit options, use the heading "Catalog options" and number up to five catalog choices per page from "1.". When more than five choices exist, add "6. Show more" and "7. None of these products match"; on the final page or when five or fewer choices exist, end with "6. None of these products match". Apply this to product menus only.
 6. Verified stock=0 → explicitly say "made to order", never just out of stock. A null stock has not been verified; do not call it zero.
 7. query: pass ONLY product identifier.
 8. 🔒 SUBSTITUTION GATE (non-negotiable):
@@ -3136,7 +3138,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   const reviewActiveItem = async (kind: string) => {
     const details = JSON.stringify({ identity: activeContext.identity, facts: activeContext.facts, missing: activeContext.missing, conflicting: activeContext.conflicting, conflict_evidence: activeContext.conflict_evidence });
     const summary = declinedOptions
-      ? `ลูกค้าเลือกข้อ 6: ไม่มีสินค้าที่ต้องการในตัวเลือก\n${productHistory.filter((turn) => turn.role === "user").slice(-3).map((turn) => turn.content).join("\n")}\n${details}`
+      ? `ลูกค้าเลือก: ไม่มีสินค้าที่ต้องการในตัวเลือก\n${productHistory.filter((turn) => turn.role === "user").slice(-3).map((turn) => turn.content).join("\n")}\n${details}`
       : `${query}\n${details}`;
     const receipt = await createCriticalReview(admin, { conversationId, channel, query: summary, kind, readOnly });
     const handoffSaved = declinedOptions && (receipt.state === "queued" || receipt.state === "received");

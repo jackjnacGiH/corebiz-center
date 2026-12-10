@@ -66,6 +66,8 @@ export function enforceNumberedProductList(text) {
 
 function buildShortOptionLabel(indexPrefix, text) {
   const maxLen = 20 - indexPrefix.length;
+  if (text === "แสดงเพิ่มเติม") return `${indexPrefix}แสดงเพิ่มเติม`.slice(0, 20);
+  if (text === "Show more") return `${indexPrefix}Show more`.slice(0, 20);
   if (text === "ไม่มีสินค้าที่ต้องการในตัวเลือก") return `${indexPrefix}ไม่มีในตัวเลือก`.slice(0, 20);
   if (text === "None of these products match") return `${indexPrefix}None of these`.slice(0, 20);
   if (text === "ต้องการใบเสนอราคา") return `${indexPrefix}ขอใบเสนอราคา`.slice(0, 20);

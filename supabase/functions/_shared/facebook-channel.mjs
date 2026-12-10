@@ -118,11 +118,17 @@ export function messengerQuickReplies(text) {
     const number = Number(match[1]);
     const option = match[2].trim();
     if (!option || option.length > 1_000) continue;
-    const staffOption = number === 6 && found.length > 0 && found.length <= 5
+    const showMoreOption = number === 6 && found.length === 5
+      && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(option);
+    const hasPrecedingShowMore = found.length === 6 && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(found[5]?.payload ?? "");
+    const staffOption = ((number === 6 && found.length > 0 && found.length <= 5)
+      || (number === 7 && hasPrecedingShowMore))
       && /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(option);
-    if (number !== found.length + 1 && !staffOption) continue;
-    const title = staffOption
-      ? option === "ไม่มีสินค้าที่ต้องการในตัวเลือก" ? "6. ไม่มีในตัวเลือก" : "6. None of these"
+    if (number !== found.length + 1 && !showMoreOption && !staffOption) continue;
+    const title = showMoreOption
+      ? `6. ${option}`
+      : staffOption
+      ? option === "ไม่มีสินค้าที่ต้องการในตัวเลือก" ? `${number}. ไม่มีในตัวเลือก` : `${number}. None of these`
       : quickReplyTitle(match[1], option);
     found.push({ content_type: "text", title, payload: option });
     if (staffOption || found.length >= 13) break;

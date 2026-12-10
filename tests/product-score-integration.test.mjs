@@ -17,6 +17,8 @@ const { build } = require("esbuild");
 const sourceUrl = new URL("../supabase/functions/rag-chat/index.ts", import.meta.url);
 const catalog = JSON.parse(readFileSync(new URL("fixtures/sa331-catalog.json", import.meta.url), "utf8"));
 const noMatchChoice = "6. ไม่มีสินค้าที่ต้องการในตัวเลือก";
+const showMoreChoice = "6. แสดงเพิ่มเติม";
+const pagedNoMatchChoice = "7. ไม่มีสินค้าที่ต้องการในตัวเลือก";
 const numberedChoices = (answer) => answer.split(/\r?\n/u).filter((line) => /^\d{1,2}\. /u.test(line));
 const adhesiveCatalog = [
   ...[60, 80, 100, 120, 150, 180, 220].map((grit, index) => ({
@@ -271,7 +273,7 @@ test("duplicate catalog names include a verified SKU choice that resolves after 
   assert.match(guided.answer, /1\. .*SKU 2020000001/);
   assert.equal(guidedCatalogQuery("1", [{ role: "assistant", content: guided.answer }]), "2020000001");
 });
-test("catalog discovery offers five items and preserves a legacy show-more reply", async () => {
+test("catalog discovery paginates five items per page with show-more and preserves legacy show-more replies", async () => {
   const rows = Array.from({ length: 12 }, (_, i) => ({
     sku: `candidate-${i + 1}`, status: "active",
     name_th: `กระดาษทรายกลมหลังกาว AD${i + 10} 5" #80`,
@@ -281,6 +283,27 @@ test("catalog discovery offers five items and preserves a legacy show-more reply
   assert.equal(result.candidate_options.length, 12);
   assert.deepEqual(numberedChoices(result.clarification_question_th), [
     ...result.candidate_options.slice(0, 5).map((name, i) => `${i + 1}. ${name}`),
+    showMoreChoice,
+    pagedNoMatchChoice,
+  ]);
+  const page2 = await guidedProductDecision("แสดงเพิ่มเติม", [
+    { role: "user", content: query },
+    { role: "assistant", content: result.clarification_question_th },
+  ], "th", async () => result);
+  assert.deepEqual(numberedChoices(page2.answer), [
+    ...result.candidate_options.slice(5, 10).map((name, i) => `${i + 1}. ${name}`),
+    showMoreChoice,
+    pagedNoMatchChoice,
+  ]);
+  const page3 = await guidedProductDecision("แสดงเพิ่มเติม", [
+    { role: "user", content: query },
+    { role: "assistant", content: result.clarification_question_th },
+    { role: "user", content: "แสดงเพิ่มเติม" },
+    { role: "assistant", content: page2.answer },
+  ], "th", async () => result);
+  assert.deepEqual(numberedChoices(page3.answer), [
+    `1. ${result.candidate_options[10]}`,
+    `2. ${result.candidate_options[11]}`,
     noMatchChoice,
   ]);
   const legacyOffer = ["ตัวเลือกสินค้า หน้า 1/2",
@@ -781,14 +804,15 @@ test("numeric-only grit follow-up keeps Thai and completes the previous SA331VC 
   assert.match(recovered.answer, /1\. กระดาษทรายกลมสักหลาด SA331 5" #1500/);
   assert.doesNotMatch(recovered.answer, /Sorry|Please send/);
 });
-test("SA331 5-inch grit recovery offers selectable catalog grits and correct backing", async () => {
+test("SA331 5-inch grit recovery offers selectable catalog grits with show-more and correct backing", async () => {
   const query = 'รุ่น SA331 5" มีเบอร์อะไรบ้าง';
   const lookup = (q) => edge.findProducts(fakeAdmin(), q);
   const recovered = await recoverEmptyProductAnswer(query, [], "th", lookup);
   assert.match(recovered.answer, /หลังสักหลาด/);
   const choices = numberedChoices(recovered.answer);
-  assert.equal(choices.length, 6);
-  assert.equal(choices.at(-1), noMatchChoice);
+  assert.equal(choices.length, 7);
+  assert.equal(choices[5], showMoreChoice);
+  assert.equal(choices.at(-1), pagedNoMatchChoice);
   assert.deepEqual(choices.slice(0, 5).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [40, 60, 80, 100, 120]);
   const selected = await guidedProductDecision("5", [
     { role: "user", content: query }, { role: "assistant", content: recovered.answer },
@@ -797,32 +821,57 @@ test("SA331 5-inch grit recovery offers selectable catalog grits and correct bac
   assert.doesNotMatch(recovered.answer, /ใช้ขนาดเท่าไร/);
   assert.doesNotMatch(recovered.answer, /ยังยืนยันรุ่น SA331/);
 });
-test("SA331 5-inch grit choices are capped and old numbered replies still resolve", async () => {
+test("SA331 5-inch grit choices paginate 5 per page to the final page and old numbered replies still resolve", async () => {
   const query = 'กระดาษทรายกลมสักหลาด SA331 5"';
   const lookup = value => edge.findProducts(fakeAdmin(), value);
   const first = await guidedProductDecision(query, [], "th", lookup);
   assert.equal(first.result.count, 19);
   assert.equal(first.result.match_scan_complete, true);
   assert.deepEqual(first.result.missing_fields, ["grit"]);
+  assert.match(first.answer, /ตัวเลือกสินค้า หน้า 1\/4/u);
   const firstOptions = numberedChoices(first.answer);
-  assert.equal(firstOptions.length, 6);
-  assert.equal(firstOptions.at(-1), noMatchChoice);
+  assert.equal(firstOptions.length, 7);
+  assert.equal(firstOptions[5], showMoreChoice);
+  assert.equal(firstOptions.at(-1), pagedNoMatchChoice);
   assert.deepEqual(firstOptions.slice(0, 5).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [40, 60, 80, 100, 120]);
-  assert.doesNotMatch(first.answer, /แสดงเพิ่มเติม|หน้า 1\/2|#1500/);
 
-  const oldNames = catalog.filter((row) => row.name_th.startsWith(`${query} #`)).map((row) => row.name_th)
+  const page2Route = routeLatestTurn("แสดงเพิ่มเติม", [{ role: "user", content: query }, { role: "assistant", content: first.answer }]);
+  assert.equal(page2Route.kind, "follow_up");
+  const page2 = await guidedProductDecision("แสดงเพิ่มเติม", page2Route.history, "th", lookup);
+  assert.match(page2.answer, /ตัวเลือกสินค้า หน้า 2\/4/u);
+  const page2Options = numberedChoices(page2.answer);
+  assert.equal(page2Options.length, 7);
+  assert.equal(page2Options[5], showMoreChoice);
+  assert.equal(page2Options.at(-1), pagedNoMatchChoice);
+  assert.deepEqual(page2Options.slice(0, 5).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [150, 180, 220, 240, 280]);
+
+  const h2 = [...page2Route.history, { role: "user", content: "แสดงเพิ่มเติม" }, { role: "assistant", content: page2.answer }];
+  const page3 = await guidedProductDecision("6", routeLatestTurn("6", h2).history, "th", lookup);
+  assert.match(page3.answer, /ตัวเลือกสินค้า หน้า 3\/4/u);
+  assert.deepEqual(numberedChoices(page3.answer).slice(0, 5).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [320, 400, 500, 600, 800]);
+
+  const h3 = [...h2, { role: "user", content: "6" }, { role: "assistant", content: page3.answer }];
+  const page4 = await guidedProductDecision("แสดงเพิ่มเติม", routeLatestTurn("แสดงเพิ่มเติม", h3).history, "th", lookup);
+  assert.match(page4.answer, /ตัวเลือกสินค้า หน้า 4\/4/u);
+  const page4Options = numberedChoices(page4.answer);
+  assert.equal(page4Options.length, 5);
+  assert.equal(page4Options.at(-1), noMatchChoice);
+  assert.deepEqual(page4Options.slice(0, 4).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [1000, 1200, 1500, 2000]);
+  assert.doesNotMatch(page4.answer, /แสดงเพิ่มเติม/);
+
+  const legacyNames = catalog.filter((row) => row.name_th.startsWith(`${query} #`)).map((row) => row.name_th)
     .sort((a, b) => a.localeCompare(b, "th", { numeric: true }));
-  const legacyPage = ["หน้า 1/2", ...oldNames.slice(0, 10).map((name, i) => `${i + 1}. ${name}`),
+  const legacyPage = ["หน้า 1/2", ...legacyNames.slice(0, 10).map((name, i) => `${i + 1}. ${name}`),
     "11. แสดงเพิ่มเติม"].join("\n");
   const legacyHistory = [{ role: "user", content: query }, { role: "assistant", content: legacyPage }];
   const moreRoute = routeLatestTurn("แสดงเพิ่มเติม", legacyHistory);
   assert.equal(moreRoute.kind, "follow_up");
   const second = await guidedProductDecision("แสดงเพิ่มเติม", moreRoute.history, "th", lookup);
   const secondOptions = numberedChoices(second.answer);
-  assert.equal(secondOptions.length, 6);
-  assert.equal(secondOptions.at(-1), noMatchChoice);
+  assert.equal(secondOptions.length, 7);
+  assert.equal(secondOptions[5], showMoreChoice);
+  assert.equal(secondOptions.at(-1), pagedNoMatchChoice);
   assert.deepEqual(secondOptions.slice(0, 5).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [320, 400, 500, 600, 800]);
-  assert.doesNotMatch(second.answer, /แสดงเพิ่มเติม|หน้า 2\/2/);
 
   const typedMore = routeLatestTurn("11", legacyHistory);
   assert.equal((await guidedProductDecision("11", typedMore.history, "th", lookup)).answer, second.answer);
@@ -833,21 +882,22 @@ test("SA331 5-inch grit choices are capped and old numbered replies still resolv
   assert.equal(chosen.result.selection_required, undefined);
   assert.match(chosen.result.products[0].name_th, /#800$/u);
 
-  const oldOffer = oldNames.map((name, i) => `${i + 1}. ${name}`).join("\n");
+  const oldOffer = legacyNames.map((name, i) => `${i + 1}. ${name}`).join("\n");
   const oldRoute = routeLatestTurn("18", [{ role: "user", content: query }, { role: "assistant", content: oldOffer }]);
   assert.equal(oldRoute.kind, "follow_up");
   const oldChoice = await guidedProductDecision("18", oldRoute.history, "th", lookup);
   assert.equal(oldChoice.result.products[0].sku, "2020000992");
 });
-test("an unavailable SA331 grit offers up to five actual alternatives", async () => {
+test("an unavailable SA331 grit offers five alternatives per page with show-more", async () => {
   const query = 'กระดาษทรายกลมสักหลาด SA331 5" #999';
   const lookup = value => edge.findProducts(fakeAdmin(), value);
   const first = await guidedProductDecision(query, [], "th", lookup);
   assert.match(first.answer, /ยังไม่พบเบอร์ #999/);
   const options = numberedChoices(first.answer);
-  assert.equal(options.length, 6);
-  assert.equal(options.at(-1), noMatchChoice);
-  assert.doesNotMatch(first.answer, /แสดงเพิ่มเติม|^\d+\..*#1500$/mu);
+  assert.equal(options.length, 7);
+  assert.equal(options[5], showMoreChoice);
+  assert.equal(options.at(-1), pagedNoMatchChoice);
+  assert.doesNotMatch(first.answer, /^\d+\..*#1500$/mu);
 });
 test("adhesive disc question offers the two real model families before asking grit", async () => {
   const lookup = q => edge.findProducts(fakeAdmin(adhesiveCatalog), q);
@@ -866,7 +916,8 @@ test("adhesive disc question offers the two real model families before asking gr
   assert.deepEqual(chosen.result.missing_fields, ["grit"]);
   assert.match(chosen.answer, /1\. กระดาษทรายกลมหลังกาว PS36 5" #60/);
   assert.match(chosen.answer, /5\. กระดาษทรายกลมหลังกาว PS36 5" #150/);
-  assert.equal(numberedChoices(chosen.answer).at(-1), noMatchChoice);
+  assert.equal(numberedChoices(chosen.answer)[5], showMoreChoice);
+  assert.equal(numberedChoices(chosen.answer).at(-1), pagedNoMatchChoice);
 
   const typed = await guidedProductDecision("PS36", [
     { role: "user", content: "มีกระดาษทรายหลังกาาว จำหน่ายไหมครับ" },
@@ -926,9 +977,10 @@ test("flap-disc question offers catalog backings before model and grit", async (
   const model = await guidedProductDecision("1", modelHistory, "th", lookup);
   assert.deepEqual(model.result.missing_fields, ["grit"]);
   assert.match(model.answer, /#40/);
-  assert.equal(numberedChoices(model.answer).length, 6);
-  assert.equal(numberedChoices(model.answer).at(-1), noMatchChoice);
-  assert.doesNotMatch(model.answer, /แสดงเพิ่มเติม|#400|หลังแข็ง/);
+  assert.equal(numberedChoices(model.answer).length, 7);
+  assert.equal(numberedChoices(model.answer)[5], showMoreChoice);
+  assert.equal(numberedChoices(model.answer).at(-1), pagedNoMatchChoice);
+  assert.doesNotMatch(model.answer, /#400|หลังแข็ง/);
 
   const exact = await guidedProductDecision('จานทรายหลังอ่อน CS310X 48P 4" #80', [], "th", lookup);
   assert.equal(exact.answer, null);
@@ -1089,9 +1141,10 @@ test("Mika follow-up stays in adhesive catalog and offers actual MIRKA GOLD grit
   ], "th", lookup);
   assert.equal(result.result.selection_required, true);
   assert.match(result.answer, /MIRKA GOLD 5" #80/);
-  assert.equal(numberedChoices(result.answer).length, 6);
-  assert.equal(numberedChoices(result.answer).at(-1), noMatchChoice);
-  assert.doesNotMatch(result.answer, /แสดงเพิ่มเติม|MIRKA GOLD 5" #500|สักหลาด/);
+  assert.equal(numberedChoices(result.answer).length, 7);
+  assert.equal(numberedChoices(result.answer)[5], showMoreChoice);
+  assert.equal(numberedChoices(result.answer).at(-1), pagedNoMatchChoice);
+  assert.doesNotMatch(result.answer, /MIRKA GOLD 5" #500|สักหลาด/);
 });
 test("quantity reply keeps the confirmed SKU and quotes only a matching resolver result", async () => {
   const history = [
