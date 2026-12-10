@@ -407,6 +407,7 @@ const LOCATION_RE = /โลเคช|แผนที่|ที่อยู่|�
 const SHIPPING_KB_RE = /ค่าส่ง|ค่าจัดส่ง|ส่งฟรี|ฟรีค่าส่ง|ขนส่ง|\bflash\b|shipping\s*(?:fee|cost|rate)|delivery\s*(?:fee|cost)/i;
 const LEAD_TIME_KB_RE = /รอผลิต|สั่งผลิต|ผลิต.{0,12}กี่วัน|ส่ง(?:ของ|สินค้า)?.{0,10}กี่วัน|กี่วัน(?:ถึง|ได้|ส่ง)|ระยะเวลา(?:ผลิต|จัดส่ง|ส่ง)|lead\s*time|production\s*time|delivery\s*time/i;
 const PRICE_VALIDITY_KB_RE = /ยืนราคา|ใช้ได้(?:จน)?ถึง|อายุ(?:ใบเสนอ)?ราคา|quotation\s*validity|price\s*validity/i;
+const CONTACT_KB_RE = /เบอร์(?:โทร(?:ศัพท์)?|ติดต่อ)|โทร(?:ศัพท์)?ติดต่อ|ช่องทาง(?:ในการ)?ติดต่อ|ชื่อผู้ติดต่อ|ผู้ติดต่อ|ติดต่อ(?:ใคร|ยังไง|อย่างไร|ได้(?:ที่ไหน|ช่องทางไหน))|\bcontact\s*(?:person|name|number|phone|info|details)\b|\bphone\s*number\b/i;
 const FAQ_HINT_RE = [
   /คืนสินค้า/, /ใบกำกับ/, /ภาษี/, /ตัวแทน/, /สมัคร/, /นโยบาย/, /ส่งของ/, /บัตรเครดิต/, /จัดส่ง/,
   /ค่าส่ง/, /ค่าจัดส่ง/, /ส่งฟรี/, /ขนส่ง/, /\bflash\b/i,
@@ -414,7 +415,7 @@ const FAQ_HINT_RE = [
   /ยืนราคา/, /ใช้ได้(?:จน)?ถึง/, /อายุใบเสนอราคา/,
   /รับประกัน/, /\bcnc\b/i, /งานกลึง/, /งานกัด/, /แคตตาล็อก/, /\bcatalog\b/i,
   /กี่โมง/, /เวลาทำการ/, /วันเสาร์/, /วันอาทิตย์/, /เก็บเงินปลายทาง/, /\bcod\b/i,
-  /ที่อยู่/, /ที่ตั้ง/, /โรงงาน/, /แผนที่/, /โลเคช/, /location/i, /เบอร์โทร/, /เบอร์บัญชี/, /email/i, /ติดต่อ/, /เปิดทำ/, /วันหยุด/,
+  /ที่อยู่/, /ที่ตั้ง/, /โรงงาน/, /แผนที่/, /โลเคช/, /location/i, /เบอร์โทร/, /เบอร์ติดต่อ/, /เบอร์บัญชี/, /ผู้ติดต่อ/, /ชื่อผู้ติดต่อ/, /ช่องทาง(?:ในการ)?ติดต่อ/, /email/i, /ติดต่อ/, /เปิดทำ/, /วันหยุด/,
   /\breturn\b/i, /\binvoice\b/i, /\btax\b/i, /\bagent\b/i, /\bpolicy\b/i, /\bshipping\b/i, /\bcredit\s*card\b/i, /\baddress\b/i, /\bphone\b/i, /\bopening\s*hour/i, /\blead\s*time\b/i, /\bwarranty\b/i,
   // Payment / bank account — must always trigger RAG to retrieve KB docs
   /เลขบัญชี/, /บัญชีธนาคาร/, /โอนเงิน/, /ชำระเงิน/, /ช่องทางชำระ/, /QR.*code/i, /qr/i, /พร้อมเพย์/, /promptpay/i, /ธนาคาร/, /สแกน.*จ่าย/,
@@ -447,7 +448,7 @@ const TOOL_DEFINITIONS = [
 
 const QUOTE_TOOL_RE = /ใบเสนอราคา|เสนอราคา|quotation|\bquote\b/i;
 const PRICE_TOOL_RE = /ราคา|เท่าไหร่|เท่าไร|ส่วนลด|\bprice\b|\bdiscount\b/i;
-const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
+const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์(?!โทร|ติด|บัญชี)|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
 const GROUP_TOOL_RE = /กลุ่มสินค้า|กลุ่มงาน|หมวดสินค้า|หมวดหมู่|ประเภทสินค้า|\bcategor(?:y|ies)\b|\bproduct\s*groups?\b/i;
 const SIMPLE_ACK_RE = /^(?:(?:สวัสดี|หวัดดี|ขอบคุณ|ขอบใจ|โอเค|รับทราบ|ได้)(?:มาก)?(?:ครับ|ค่ะ|คะ|จ้า)?|ครับ|ค่ะ|hello|hi|thanks?|thank\s+you|ok|okay)[\s!🙏😊🙂.]*$/iu;
 
@@ -2255,8 +2256,8 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น เป็นธรรมชาติ ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
-      : "Reply briefly and naturally, answering from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
+      ? "ตอบสั้น เป็นธรรมชาติ ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      : "Reply briefly and naturally, answering from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
 }
@@ -3806,6 +3807,42 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           : [...validityRows, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
       }
     }
+    if (query && CONTACT_KB_RE.test(query)) {
+      const isPureContact = !SHIPPING_KB_RE.test(query) && !LEAD_TIME_KB_RE.test(query) && !PRICE_VALIDITY_KB_RE.test(query) && !LOCATION_RE.test(query);
+      const asksCnc = /\bcnc\b|งานกลึง|งานกัด/i.test(query);
+      let contactRows = expandedRows.filter(
+        (r) => /เบอร์โทรติดต่อ|ช่องทางในการติดต่อ|LineOA|ติดต่อคุณ/i.test(r.content)
+          && (!asksCnc || /cnc|คุณ\s*แจ๊ค|08\s*1144\s*2000/i.test(r.content))
+      );
+      if (contactRows.length === 0) {
+        const pathFilter = asksCnc
+          ? "source_path.ilike.%งาน-cnc%,source_path.ilike.%คำถามที่พบบ่อย%"
+          : "source_path.ilike.%คำถามที่พบบ่อย%";
+        const { data: contactDocs, error: contactErr } = await admin
+          .from("knowledge_chunks")
+          .select("source_path, chunk_index, title, content")
+          .or(pathFilter)
+          .eq("visibility", "public")
+          .order("source_path", { ascending: true })
+          .order("chunk_index", { ascending: true })
+          .limit(6);
+        if (contactErr) throw contactErr;
+        if (contactDocs && contactDocs.length > 0) {
+          const matched = contactDocs.filter((r) =>
+            /เบอร์โทรติดต่อ|ช่องทางในการติดต่อ|LineOA|ติดต่อคุณ/i.test(r.content)
+          );
+          if (matched.length > 0) {
+            forcedRows = [...forcedRows, ...matched];
+            contactRows = matched;
+          }
+        }
+      }
+      if (contactRows.length > 0) {
+        expandedRows = isPureContact
+          ? contactRows
+          : [...contactRows, ...expandedRows].slice(0, MAX_CONTEXT_CHUNKS);
+      }
+    }
 
     if (query && SHIPPING_KB_RE.test(query) && !/วันส่งของ|ผลิตเสร็จหรือยัง|ส่งเมื่อไหร่|ส่งวันไหน|ตามสินค้า/u.test(query)) {
       expandedRows = expandedRows.map((row) => {
@@ -3935,7 +3972,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   for (const row of [...matchedRows, ...forcedRows, ...expandedRows]) {
     const metaText = `${row.source_path ?? ""} ${row.content ?? ""}`;
     if (/เลข(?:ที่)?บัญชี|บัญชีธนาคาร|พร้อมเพย์|prompt\s*pay|scb|kbank|ไทยพาณิชย์|กสิกร/iu.test(metaText)) continue;
-    for (const match of metaText.matchAll(/(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/gu)) {
+    for (const match of metaText.matchAll(/(?:^|[^\d])(0[ \t]*[2689](?:[ \t.-]*\d){6,8})(?=$|[^\d])/gu)) {
       const phone = match[1]?.trim();
       if (phone) kbPublicPhones.add(phone);
     }
