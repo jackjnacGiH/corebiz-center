@@ -399,7 +399,7 @@ function stripStopWords(tokens: string[]): string[] {
   return filtered.length > 0 ? filtered : tokens;
 }
 
-const PRODUCT_HINT_RE = [/\b\d{7,}\b/, /MIRKA|mirka/, /\bCS\d+/i, /\bXA\d+/i, /#\d+/, /สต็อก/, /รูปสินค้า/];
+const PRODUCT_HINT_RE = [/\b\d{7,}\b/, /MIRKA|mirka/, /\bCS\d+/i, /\bXA\d+/i, /#\d+/, /สต็อก/, /รูปสินค้า/, /หัวเจียร|คาร์ไบด์|ดอกเจียร|แกน\s*\d|carbide\s*burr/i];
 // Match common Thai spelling variants/typos (โลเคชั่น, โลเคชั้น,
 // โลเคชัน) by their stable prefix. Location answers are high-value factual
 // replies, so they must not depend on vector similarity alone.
@@ -448,7 +448,7 @@ const TOOL_DEFINITIONS = [
 
 const QUOTE_TOOL_RE = /ใบเสนอราคา|เสนอราคา|quotation|\bquote\b/i;
 const PRICE_TOOL_RE = /ราคา|เท่าไหร่|เท่าไร|ส่วนลด|\bprice\b|\bdiscount\b/i;
-const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์(?!โทร|ติด|บัญชี)|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
+const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์(?!โทร|ติด|บัญชี)|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|หัวเจียร|ดอกเจียร|คาร์ไบด์|carbide\s*burr|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
 const GROUP_TOOL_RE = /กลุ่มสินค้า|กลุ่มงาน|หมวดสินค้า|หมวดหมู่|ประเภทสินค้า|\bcategor(?:y|ies)\b|\bproduct\s*groups?\b/i;
 const SIMPLE_ACK_RE = /^(?:(?:สวัสดี|หวัดดี|ขอบคุณ|ขอบใจ|โอเค|รับทราบ|ได้)(?:มาก)?(?:ครับ|ค่ะ|คะ|จ้า)?|ครับ|ค่ะ|hello|hi|thanks?|thank\s+you|ok|okay)[\s!🙏😊🙂.]*$/iu;
 

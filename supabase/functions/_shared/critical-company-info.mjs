@@ -191,7 +191,7 @@ export function renderApprovedMaster(master, intent, lang = "th", options = {}) 
     : `ธนาคาร: ${bank.bank_name}\nประเภทบัญชี: ${bank.account_type}\nชื่อบัญชี: ${bank.account_name}\nเลขที่บัญชี: ${bank.account_number}`)].join("\n\n");
 }
 
-export function reviewReply(state, lang = "th", receipt = false, image = false) {
+export function reviewReply(state, lang = "th", receipt = false, image = false, generalReview = false) {
   // Acknowledge a persisted receipt review without confirming the payment.
   if (receipt && lang === "th" && ["queued", "received"].includes(state)) {
     return "ขอบพระคุณค่ะ 🙏 เอยส่งเรื่องให้ฝ่ายบัญชีตรวจสอบเรียบร้อยแล้วนะคะ 😊";
@@ -200,6 +200,8 @@ export function reviewReply(state, lang = "th", receipt = false, image = false) 
     ? (lang === "en" ? "The image needs staff review. " : "รูปภาพต้องให้เจ้าหน้าที่ตรวจสอบก่อนค่ะ ")
     : receipt
     ? (lang === "en" ? "The payment evidence needs staff verification; payment is not confirmed. " : "หลักฐานการชำระเงินต้องให้เจ้าหน้าที่ตรวจสอบก่อน ยังไม่ได้ยืนยันการชำระเงินค่ะ ")
+    : generalReview
+    ? (lang === "en" ? "Let me have our team review this request for you. " : "เรื่องนี้ขอให้เจ้าหน้าที่ตรวจสอบเพิ่มเติมให้ก่อนนะคะ ")
     : (lang === "en" ? "The company/payment details need staff verification. " : "ข้อมูลบริษัทหรือการชำระเงินต้องให้เจ้าหน้าที่ตรวจสอบก่อนค่ะ ");
   const states = lang === "en" ? {
     queued: "Your review request is saved in the staff queue and is awaiting staff acceptance.",
@@ -289,8 +291,9 @@ export async function resolveCriticalReply(admin, input) {
   const master = ["payment", "company"].includes(intent) ? await loadApprovedMaster(admin) : null;
   if (master) return { handled: true, answer: renderApprovedMaster(master, intent, input.lang, { includeMap: isMapLocationQuery(input.query) }), state: "approved_master" };
   const receipt = intent === "payment_receipt" || RECEIPT.test(String(input.answer ?? ""));
+  const generalReview = !intent && !receipt;
   const result = await createCriticalReview(admin, { ...input, kind: receipt ? "payment_receipt" : intent === "image_review" ? "image_review" : "company_payment" });
-  return { handled: true, answer: reviewReply(result.state, input.lang, receipt, intent === "image_review"), state: result.state };
+  return { handled: true, answer: reviewReply(result.state, input.lang, receipt, intent === "image_review", generalReview), state: result.state };
 }
 
 export const IMAGE_KIND_TOOL = { name: "classify_inbound_image", description: "Classify the inbound image before any other tool. Payment evidence takes precedence over products or billing. No OCR fields.", parameters: { type: "object", properties: { kind: { type: "string", enum: ["product", "billing", "purchase_order", "payment_receipt", "other"] } }, required: ["kind"] } };
