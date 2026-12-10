@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-const digest = "8b80f4e7123240870514039d8e21709bbd72dba21f48c7edbe1f015ba5fb1aa6";
+const digest = "fa35997a7353e13b7c6d8369ecb7923b7aa620da367a1b2cb046161a73281f67";
 
 function runtime(options = {}) {
   let handler, writes = 0;

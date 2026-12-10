@@ -193,3 +193,16 @@ test("receipt confirmation, credit-term inquiries, acks, and unswitched Thai key
     assert.equal(isCreditTermInquiry(nonCredit), false, nonCredit);
   }
 });
+
+test("public 8-digit landline and KB contact phones pass allowlist without weakening bank/unlisted phone blocking", () => {
+  const allowedNumbers = ["0 201 5587", "08 0016 1700", "08 7869 0252"];
+  assert.equal(
+    hasCriticalClaim(
+      "สามารถติดต่อได้ที่เบอร์ 0 201 5587, 08 0016 1700, 08 7869 0252\nLineOA : @jnac\nEmail: jnac.co.th@gmail.com ค่ะ",
+      { allowedNumbers },
+    ),
+    false,
+  );
+  assert.equal(hasCriticalClaim("ติดต่อ 02 999 8888", { allowedNumbers }), true);
+  assert.equal(hasCriticalClaim("เลขที่บัญชี 0 201 5587", { allowedNumbers }), true);
+});

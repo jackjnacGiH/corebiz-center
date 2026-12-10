@@ -174,3 +174,30 @@ test("special tier discount callout celebrates verified non-general tiers withou
   assert.match(guardedQuote.answer, /🎁.*5%.*✨/);
   assert.equal(formatSpecialDiscountNote(null, "th", "price"), "");
 });
+
+test("contact and phone inquiries never falsely match grit PRODUCT_TOOL_RE and force-load public KB contact channels", () => {
+  const productReMatch = ragChatSrc.match(/const PRODUCT_TOOL_RE = (\/.*?\/i);/);
+  assert.ok(productReMatch, "Expected PRODUCT_TOOL_RE definition");
+  const productToolRe = eval(productReMatch[1]);
+
+  for (const contactQuery of [
+    "ขอเบอร์โทรศัพท์ติดต่อครับ",
+    "ขอชื่อผู้ติดต่อและเบอร์โทรครับ",
+    "ขอเบอร์ติดต่อหน่อยค่ะ",
+  ]) {
+    assert.equal(productToolRe.test(contactQuery), false, `Expected PRODUCT_TOOL_RE not to match: ${contactQuery}`);
+  }
+  for (const gritQuery of ["กระดาษทรายเบอร์ 80", "เบอร์ 2000", "SA331 เบอร์ 400"]) {
+    assert.equal(productToolRe.test(gritQuery), true, `Expected PRODUCT_TOOL_RE to match: ${gritQuery}`);
+  }
+
+  assert.match(ragChatSrc, /const CONTACT_KB_RE\s*=/);
+  assert.match(ragChatSrc, /if \(query && CONTACT_KB_RE\.test\(query\)\)/);
+
+  const phoneExtractMatch = ragChatSrc.match(/metaText\.matchAll\((\/\(\?:.*?\/gu)\)/);
+  assert.ok(phoneExtractMatch, "Expected kbPublicPhones matchAll regex");
+  const phoneExtractRe = eval(phoneExtractMatch[1]);
+  const sampleKb = "เบอร์โทรติดต่อ:\n- 0 201 5587\n- 08 0016 1700\n- 08 7869 0252";
+  const extracted = [...sampleKb.matchAll(phoneExtractRe)].map((m) => m[1]?.trim());
+  assert.deepEqual(extracted, ["0 201 5587", "08 0016 1700", "08 7869 0252"]);
+});
