@@ -20,7 +20,7 @@ const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const routingText = (value) => clean(value).replace(/^(?:ค่ะ|ครับ|คะ)[\s,]+/u, "");
 
 export function catalogChoice(query, assistantText) {
-  const text = clean(query).replace(/^(?:ขอ(?:เป็น|เอา)|เอา)\s*/iu, "");
+  const text = clean(query).replace(/^(?:ขอ(?:เป็น|เอา)|เอา|ข้อ)\s*/iu, "").replace(/\s*(?:ครับ|ค่ะ|คะ)$/u, "");
   const choices = numberedChoices(assistantText);
   if (choices.length === 0) return false;
   if (/^\d{1,2}[.)]?$/u.test(text)) return choices.some(({ number }) => number === Number.parseInt(text, 10));
