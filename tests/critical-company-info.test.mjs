@@ -260,3 +260,24 @@ test("map/location intents classify safely and render verified map + directions 
   assert.equal(addressOnlyReply.state, "approved_master");
   assert.doesNotMatch(addressOnlyReply.answer, /Google Maps|การเดินทาง/);
 });
+
+test("unsolicited critical claims on product queries use general staff review text instead of company/payment prompt", async () => {
+  const db = database();
+  const productClaim = await resolveCriticalReply(db, request({
+    query: "หัวเจียรคาร์ไบด์  แกน 6 มิล",
+    answer: "ติดต่อเลขที่บัญชี: INVENTED",
+    lang: "th",
+  }));
+  assert.equal(productClaim.handled, true);
+  assert.equal(productClaim.state, "queued");
+  assert.doesNotMatch(productClaim.answer, /INVENTED|ข้อมูลบริษัทหรือการชำระเงิน/);
+  assert.match(productClaim.answer, /เรื่องนี้ขอให้เจ้าหน้าที่ตรวจสอบเพิ่มเติมให้ก่อนนะคะ.*กำลังรอเจ้าหน้าที่รับเรื่องค่ะ/);
+
+  const explicitPayment = await resolveCriticalReply(database(), request({
+    query: "ขอเลขที่บัญชี",
+    answer: "",
+    lang: "th",
+  }));
+  assert.equal(explicitPayment.state, "queued");
+  assert.match(explicitPayment.answer, /^ข้อมูลบริษัทหรือการชำระเงินต้องให้เจ้าหน้าที่ตรวจสอบก่อนค่ะ/);
+});

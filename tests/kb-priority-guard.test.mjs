@@ -211,3 +211,13 @@ test("line-webhook sanitizeReply preserves both option 6 and option 7 no-match l
   assert.match(lineWebhookSrc, /\/\^\\s\*\[67\]\\\.\\s\+ไม่มีสินค้าที่ต้องการในตัวเลือก\\s\*\$\/u\.test\(line\)/);
   assert.doesNotMatch(ragChatSrc, /หากไม่พบ กดข้อ/);
 });
+
+test("carbide burr and shank queries classify as product lookups without pulling unrelated CNC/FAQ KB chunks", () => {
+  const hintMatch = ragChatSrc.match(/const PRODUCT_HINT_RE = \[([\s\S]*?)\];/);
+  assert.ok(hintMatch, "Expected PRODUCT_HINT_RE array");
+  const productReMatch = ragChatSrc.match(/const PRODUCT_TOOL_RE = (\/.*?\/i);/);
+  assert.ok(productReMatch, "Expected PRODUCT_TOOL_RE");
+  const productToolRe = eval(productReMatch[1]);
+  assert.match(hintMatch[1], /หัวเจียร\|คาร์ไบด์/);
+  assert.equal(productToolRe.test("หัวเจียรคาร์ไบด์  แกน 6 มิล"), true);
+});
