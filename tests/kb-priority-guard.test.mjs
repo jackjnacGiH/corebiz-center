@@ -206,3 +206,8 @@ test("contact and phone inquiries never falsely match grit PRODUCT_TOOL_RE and f
     /const isPureContactOnly = Boolean\(query\) && CONTACT_KB_RE\.test\(query\) && !SHIPPING_KB_RE\.test\(query\) && !LEAD_TIME_KB_RE\.test\(query\) && !PRICE_VALIDITY_KB_RE\.test\(query\) && !LOCATION_RE\.test\(query\) && isPureFaqQuery\(query\);\s*if \(shouldRetrieveKnowledge\) \{\s*if \(!isPureContactOnly\) \{\s*const embedRes = await embedQueryWithFallback\(/,
   );
 });
+
+test("line-webhook sanitizeReply preserves both option 6 and option 7 no-match lines", () => {
+  assert.match(lineWebhookSrc, /\/\^\\s\*\[67\]\\\.\\s\+ไม่มีสินค้าที่ต้องการในตัวเลือก\\s\*\$\/u\.test\(line\)/);
+  assert.doesNotMatch(ragChatSrc, /หากไม่พบ กดข้อ/);
+});

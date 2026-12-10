@@ -1000,7 +1000,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
       );
       const noMatchNum = displayOptions.length > 5 ? 7 : 6;
       const numberedOptions = displayOptions.map((name, i) => `${i + 1}. ${name}`).join("\n");
-      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากไม่พบ กดข้อ ${noMatchNum} แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
+      const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากต้องการเบอร์อื่น กดข้อ ${noMatchNum} แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
       const questionEn = `I found ${modelOptions[0]}. Choose a grit (or select the last option and type your exact size/grit):\n${numberedOptions}`;
       if (questionTh.length <= 5_000 && questionEn.length <= 5_000) {
         selection = {

@@ -1342,3 +1342,67 @@ test("model choice keeps an already supplied grit and quantity", async () => {
     { role: "assistant", content: "เลือกรุ่นได้ค่ะ" },
   ]), null);
 });
+
+test("catalog selection after an earlier typo anchors topicStart so Show more paginates CC41P 10\" instead of drifting to older turns", async () => {
+  const cc41pCatalog = [
+    ...[100, 220, 320, 800, 1000, 1200, 1500, 2000].map((grit, i) => ({
+      sku: String(2020006110 + i), status: "active", brand: "jnac",
+      name_th: `กระดาษทรายกลมหลังกาว CC41P 10" #${grit}`,
+      inventory: [],
+    })),
+    { sku: "2020006120", status: "active", brand: "jnac", name_th: 'กระดาษทรายกลมหลังกาว CC41P 12" #100', inventory: [] },
+    { sku: "2020003033", status: "active", brand: "Mirka", name_th: 'กระดาษทรายกลมหลังกาว MIRKA GOLD 5" #80', inventory: [] },
+    { sku: "2020003335", status: "active", brand: "Klingspor", name_th: 'กระดาษทรายกลมหลังกาว PS36 5" #80', inventory: [] },
+  ];
+  const lookup = q => edge.findProducts(fakeAdmin(cc41pCatalog), q);
+  const oldTurn1 = { role: "user", content: "มีกระดา?รายหลังกาว ไหมครับ " };
+  const oldBot1 = {
+    role: "assistant",
+    content: [
+      "มีสินค้าในระบบให้เลือกค่ะ เลือกรุ่นที่สนใจได้เลย",
+      "ตัวเลือกสินค้า",
+      '1. กระดาษทรายกลมหลังกาว CC41P 10"',
+      '2. กระดาษทรายกลมหลังกาว CC41P 12"',
+      '3. กระดาษทรายกลมหลังกาว MIRKA GOLD 5"',
+      '4. กระดาษทรายกลมหลังกาว PS36 5"',
+      "6. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+    ].join("\n"),
+  };
+  const choiceUser = { role: "user", content: 'กระดาษทรายกลมหลังกาว CC41P 10"' };
+  const page1 = await guidedProductDecision(choiceUser.content, [oldTurn1, oldBot1], "th", lookup);
+  assert.match(page1.answer, /ตัวเลือกสินค้า หน้า 1\/2/u);
+  assert.match(page1.answer, /#100 · สินค้าสั่งผลิต/u);
+  assert.doesNotMatch(page1.answer, /หากไม่พบ/u);
+
+  const historyBeforeMore = [
+    { role: "user", content: "ขอราคา ล้อทรายผสมสก๊อตไบร์ท" },
+    { role: "assistant", content: "รบกวนแจ้งเบอร์หรือขนาดของล้อทรายผสมสก๊อตไบร์ทแกน 6 มม. ค่ะ" },
+    oldTurn1,
+    oldBot1,
+    choiceUser,
+    { role: "assistant", content: page1.answer },
+  ];
+  const routedMore = routeLatestTurn("แสดงเพิ่มเติม", historyBeforeMore);
+  assert.equal(routedMore.kind, "follow_up");
+  assert.equal(routedMore.history[0].content, choiceUser.content);
+
+  const page2 = await guidedProductDecision("แสดงเพิ่มเติม", routedMore.history, "th", lookup);
+  assert.match(page2.answer, /ตัวเลือกสินค้า หน้า 2\/2/u);
+  const page2Options = numberedChoices(page2.answer);
+  assert.deepEqual(page2Options, [
+    '1. กระดาษทรายกลมหลังกาว CC41P 10" #1200 · สินค้าสั่งผลิต',
+    '2. กระดาษทรายกลมหลังกาว CC41P 10" #1500 · สินค้าสั่งผลิต',
+    '3. กระดาษทรายกลมหลังกาว CC41P 10" #2000 · สินค้าสั่งผลิต',
+    noMatchChoice,
+  ]);
+
+  const truncatedPage2 = await guidedProductDecision("แสดงเพิ่มเติม", [{ role: "assistant", content: page1.answer }], "th", lookup);
+  assert.equal(truncatedPage2.answer, page2.answer);
+
+  const selected = await guidedProductDecision("#1500", [
+    ...routedMore.history,
+    { role: "user", content: "แสดงเพิ่มเติม" },
+    { role: "assistant", content: page2.answer },
+  ], "th", lookup);
+  assert.equal(selected.result.products?.[0]?.sku, "2020006116");
+});

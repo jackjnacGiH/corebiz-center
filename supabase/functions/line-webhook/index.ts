@@ -529,7 +529,7 @@ function sanitizeReply(text: string, verbatim = false): string {
   if (!FORBIDDEN.test(text)) return text;
   // Keep the exact staff handoff choice so LINE can turn it into button 6.
   const kept = text.split(/\n/).filter((line) =>
-    /^\s*6\.\s+ไม่มีสินค้าที่ต้องการในตัวเลือก\s*$/u.test(line) || !FORBIDDEN.test(line));
+    /^\s*[67]\.\s+ไม่มีสินค้าที่ต้องการในตัวเลือก\s*$/u.test(line) || !FORBIDDEN.test(line));
   let out = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   out = out.replace(/^\s*(แต่ว่า|แต่)\s*/u, "").trim();
   if (out.length < 8) {
