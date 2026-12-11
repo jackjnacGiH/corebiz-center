@@ -121,9 +121,10 @@ export function messengerQuickReplies(text) {
     const showMoreOption = number === 6 && found.length === 5
       && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(option);
     const hasPrecedingShowMore = found.length === 6 && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(found[5]?.payload ?? "");
-    const staffOption = ((number === 6 && found.length > 0 && found.length <= 5)
-      || (number === 7 && hasPrecedingShowMore))
-      && /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(option);
+    const isNoMatchOption = /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(option);
+    const staffOption = isNoMatchOption && (hasPrecedingShowMore
+      ? number === 7
+      : (number === found.length + 1 && found.length >= 1 && found.length <= 5));
     if (number !== found.length + 1 && !showMoreOption && !staffOption) continue;
     const title = showMoreOption
       ? `6. ${option}`

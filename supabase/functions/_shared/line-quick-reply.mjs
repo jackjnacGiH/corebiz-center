@@ -9,7 +9,7 @@ function truncateLabel(prefix, labelBody) {
   return `${prefix}${labelBody.slice(0, Math.max(1, maxLen - 1))}…`;
 }
 
-function buildButtonLabel(num, optionText) {
+function buildButtonLabel(num, optionText, disambiguate = false) {
   const prefix = `${num}. `;
   if (optionText === "แสดงเพิ่มเติม") return truncateLabel(prefix, "แสดงเพิ่มเติม");
   if (optionText === "Show more") return truncateLabel(prefix, "Show more");
@@ -21,8 +21,17 @@ function buildButtonLabel(num, optionText) {
   if (optionText === "No quotation") return truncateLabel(prefix, "No quote");
 
   const model = /\b(?:[A-Z]{2,6}\d+[A-Z0-9-]*|MIRKA\s+GOLD|Eco)\b/iu.exec(optionText)?.[0] ?? "";
+  const size = /\b\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)?\s*(?:"|นิ้ว|มม|mm)\.?/iu.exec(optionText)?.[0]?.replace(/\s+/g, "") ?? "";
   const grit = /#\s*\d{1,5}[A-Z]?\b/iu.exec(optionText)?.[0]?.replace(/\s+/g, "") ?? "";
-  const backing = /หลัง(?:อ่อน|แข็ง|กาว)/u.exec(optionText)?.[0] ?? "";
+  const backing = /หลัง(?:อ่อน|แข็ง|กาว)|สักหลาด/u.exec(optionText)?.[0] ?? "";
+  if (disambiguate && model) {
+    const sizedBody = [model, size, grit].filter(Boolean).join(" ");
+    if (sizedBody && sizedBody !== [model, grit].filter(Boolean).join(" ")) {
+      return truncateLabel(prefix, sizedBody);
+    }
+    const backingBody = [model, backing, size, grit].filter(Boolean).join(" ");
+    if (backingBody) return truncateLabel(prefix, backingBody);
+  }
   const labelBody = [model, grit].filter(Boolean).join(" ") || backing || optionText;
   return truncateLabel(prefix, labelBody);
 }
@@ -56,7 +65,7 @@ export function extractQuickReplies(text, structuredQuickReplies = null) {
 
   if (!text) return undefined;
   const lines = String(text).split(/\r?\n/);
-  const items = [];
+  const parsed = [];
   let nextIndex = 1;
 
   for (const line of lines) {
@@ -76,24 +85,36 @@ export function extractQuickReplies(text, structuredQuickReplies = null) {
     const optionText = extractCleanProductName(rawOption) || rawOption;
     if (optionText.length < 2 || optionText.length > 120) continue;
 
-    const showMoreOption = parsedNum === 6 && items.length === 5
+    const showMoreOption = parsedNum === 6 && parsed.length === 5
       && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(optionText);
-    const hasPrecedingShowMore = items.length === 6 && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(items[5]?.action?.text ?? "");
-    const staffOption = ((parsedNum === 6 && items.length > 0 && items.length <= 5)
-      || (parsedNum === 7 && hasPrecedingShowMore))
-      && /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(optionText);
+    const hasPrecedingShowMore = parsed.length === 6 && /^(?:แสดงเพิ่มเติม|Show more)$/u.test(parsed[5]?.optionText ?? "");
+    const isNoMatchOption = /^(?:ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/u.test(optionText);
+    const staffOption = isNoMatchOption && (hasPrecedingShowMore
+      ? parsedNum === 7
+      : (parsedNum === parsed.length + 1 && parsed.length >= 1 && parsed.length <= 5));
     const num = (showMoreOption || staffOption) ? parsedNum : nextIndex;
-    const label = buildButtonLabel(num, optionText);
 
-    if (!items.some((item) => item.action.text === optionText)) {
-      items.push({
-        type: "action",
-        action: { type: "message", label, text: optionText },
-      });
+    if (!parsed.some((item) => item.optionText === optionText)) {
+      parsed.push({ num, optionText, isControl: showMoreOption || staffOption });
       nextIndex++;
     }
     if (staffOption) break;
   }
+
+  const labelCounts = new Map();
+  for (const entry of parsed) {
+    if (entry.isControl) continue;
+    const base = buildButtonLabel("", entry.optionText, false);
+    labelCounts.set(base, (labelCounts.get(base) ?? 0) + 1);
+  }
+  const items = parsed.map(({ num, optionText, isControl }) => {
+    const base = !isControl ? buildButtonLabel("", optionText, false) : "";
+    const label = buildButtonLabel(num, optionText, !isControl && (labelCounts.get(base) ?? 0) > 1);
+    return {
+      type: "action",
+      action: { type: "message", label, text: optionText },
+    };
+  });
 
   if (items.length >= 2 || (items.length === 1 && /^\s*1\.\s+/m.test(text))) {
     return { items: items.slice(0, 13) };

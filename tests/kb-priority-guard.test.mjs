@@ -207,8 +207,8 @@ test("contact and phone inquiries never falsely match grit PRODUCT_TOOL_RE and f
   );
 });
 
-test("line-webhook sanitizeReply preserves both option 6 and option 7 no-match lines", () => {
-  assert.match(lineWebhookSrc, /\/\^\\s\*\[67\]\\\.\\s\+ไม่มีสินค้าที่ต้องการในตัวเลือก\\s\*\$\/u\.test\(line\)/);
+test("line-webhook sanitizeReply preserves sequential option 2..7 no-match lines", () => {
+  assert.match(lineWebhookSrc, /\/\^\\s\*\[2-7\]\\\.\\s\+ไม่มีสินค้าที่ต้องการในตัวเลือก\\s\*\$\/u\.test\(line\)/);
   assert.doesNotMatch(ragChatSrc, /หากไม่พบ กดข้อ/);
 });
 

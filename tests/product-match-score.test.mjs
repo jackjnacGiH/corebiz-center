@@ -122,15 +122,17 @@ test("LINE shows a button even for one candidate; it sends the exact product nam
   assert.equal(extract("ไม่มีตัวเลือก"), undefined);
 });
 
-test("LINE and Messenger preserve staff option 6 after one to five products", () => {
+test("LINE and Messenger preserve sequential staff option after one to five products", () => {
   const extract = sharedExtractQuickReplies;
-  for (const [option, title] of [
-    ["ไม่มีสินค้าที่ต้องการในตัวเลือก", "6. ไม่มีในตัวเลือก"],
-    ["None of these products match", "6. None of these"],
+  for (const [option, titleBody] of [
+    ["ไม่มีสินค้าที่ต้องการในตัวเลือก", "ไม่มีในตัวเลือก"],
+    ["None of these products match", "None of these"],
   ]) {
     for (let count = 1; count <= 5; count++) {
+      const nextNum = count + 1;
+      const title = `${nextNum}. ${titleBody}`;
       const products = Array.from({ length: count }, (_, i) => `สินค้า SA331 #${40 + i * 20}`);
-      const answer = [...products.map((name, i) => `${i + 1}. ${name}`), `6. ${option}`].join("\n");
+      const answer = [...products.map((name, i) => `${i + 1}. ${name}`), `${nextNum}. ${option}`].join("\n");
       const line = extract(answer).items;
       const messenger = messengerQuickReplies(answer);
       assert.deepEqual(line.map(item => item.action.text), [...products, option]);
@@ -145,6 +147,16 @@ test("LINE and Messenger preserve staff option 6 after one to five products", ()
     }
   }
   assert.equal(messengerQuickReplies("1. สินค้า SA331 #40\n6. สินค้า SA331 #60").length, 1);
+
+  const disambiguated = extract([
+    'ตัวเลือกสินค้า',
+    '1. กระดาษทรายกลมสักหลาด SA331 2"',
+    '2. กระดาษทรายกลมสักหลาด SA331 3"',
+    '3. ไม่มีสินค้าที่ต้องการในตัวเลือก',
+  ].join("\n")).items;
+  assert.deepEqual(disambiguated.map((item) => item.action.label), [
+    '1. SA331 2"', '2. SA331 3"', '3. ไม่มีในตัวเลือก',
+  ]);
 
   for (const [moreText, moreTitle, noMatchText, noMatchTitle] of [
     ["แสดงเพิ่มเติม", "6. แสดงเพิ่มเติม", "ไม่มีสินค้าที่ต้องการในตัวเลือก", "7. ไม่มีในตัวเลือก"],
@@ -172,7 +184,7 @@ test("Messenger history retains product menu option 6 and identifies staff turns
   const block = source.slice(source.indexOf("async function recentHistory("), source.indexOf("async function askCoreBiz("));
   const history = new Function(stripTypeScriptTypes(block) + "\nreturn recentHistory;")();
   const intro = "รายละเอียดสินค้าที่พบ ".repeat(65);
-  const offer = `${intro}\nตัวเลือกสินค้า\n1. สินค้า SA331 #40\n6. ไม่มีสินค้าที่ต้องการในตัวเลือก`;
+  const offer = `${intro}\nตัวเลือกสินค้า\n1. สินค้า SA331 #40\n2. ไม่มีสินค้าที่ต้องการในตัวเลือก`;
   assert.ok(offer.length > 1_200 && offer.length < 4_500);
   const rows = [
     { sender_type: "customer", external_msg_id: "later", content: "ข้อความถัดไป" },

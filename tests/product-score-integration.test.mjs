@@ -140,7 +140,7 @@ test("a soft roll requested in metres offers the verified yard variant with conf
   assert.match(menu.answer, /50 เมตร.*50 หลา \(45\.72 เมตร\)/);
   assert.match(menu.answer, /1\. ผ้าทรายม้วนนิ่ม JB-5 2"x50Y\. #320\b/);
   assert.doesNotMatch(menu.answer, /#3200/);
-  assert.equal(numberedChoices(menu.answer).at(-1), noMatchChoice);
+  assert.equal(numberedChoices(menu.answer).at(-1), "2. ไม่มีสินค้าที่ต้องการในตัวเลือก");
   const history = [{ role: "user", content: query }, { role: "assistant", content: menu.answer }];
   const selected = await guidedProductDecision("1", history, "th", softRollLookup);
   assert.equal(selected.result.products[0].sku, "2020004261");
@@ -174,7 +174,7 @@ test("the chat handler offers each available roll on a numbered request and pric
   assert.match(first.answer, /เบอร์ #800.*ยังยืนยันรายการตรงสเปก/);
   assert.match(first.answer, /50 หลา \(45\.72 เมตร\)/);
   assert.deepEqual(numberedChoices(first.answer), [
-    "1. " + softRollCatalog[0].name_th, "2. " + softRollCatalog[1].name_th, noMatchChoice,
+    "1. " + softRollCatalog[0].name_th, "2. " + softRollCatalog[1].name_th, "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
   ]);
   assert.deepEqual(counts, []);
   const history = [{ role: "user", content: query }, { role: "assistant", content: first.answer }];
@@ -304,7 +304,7 @@ test("catalog discovery paginates five items per page with show-more and preserv
   assert.deepEqual(numberedChoices(page3.answer), [
     `1. ${result.candidate_options[10]}`,
     `2. ${result.candidate_options[11]}`,
-    noMatchChoice,
+    "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
   ]);
   const legacyOffer = ["ตัวเลือกสินค้า หน้า 1/2",
     ...result.candidate_options.slice(0, 10).map((name, i) => `${i + 1}. ${name}`), "11. แสดงเพิ่มเติม"].join("\n");
@@ -314,7 +314,7 @@ test("catalog discovery paginates five items per page with show-more and preserv
   assert.deepEqual(numberedChoices(next.answer), [
     `1. ${result.candidate_options[10]}`,
     `2. ${result.candidate_options[11]}`,
-    noMatchChoice,
+    "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
   ]);
   const selected = guidedCatalogQuery("2", [...history, { role: "user", content: "11" },
     { role: "assistant", content: next.answer }]);
@@ -855,7 +855,7 @@ test("SA331 5-inch grit choices paginate 5 per page to the final page and old nu
   assert.match(page4.answer, /ตัวเลือกสินค้า หน้า 4\/4/u);
   const page4Options = numberedChoices(page4.answer);
   assert.equal(page4Options.length, 5);
-  assert.equal(page4Options.at(-1), noMatchChoice);
+  assert.equal(page4Options.at(-1), "5. ไม่มีสินค้าที่ต้องการในตัวเลือก");
   assert.deepEqual(page4Options.slice(0, 4).map(line => Number(/#(\d+)$/u.exec(line)?.[1])), [1000, 1200, 1500, 2000]);
   assert.doesNotMatch(page4.answer, /แสดงเพิ่มเติม/);
 
@@ -1004,7 +1004,7 @@ test("flap-disc aliases search the right type and keep the stated quantity throu
     assert.equal(first.result.count, 8);
     assert.match(first.answer, /หลังอ่อน/);
     assert.match(first.answer, /หลังแข็ง/);
-    assert.equal(numberedChoices(first.answer).at(-1), noMatchChoice);
+    assert.equal(numberedChoices(first.answer).at(-1), "3. ไม่มีสินค้าที่ต้องการในตัวเลือก");
     const history = [{ role: "user", content: order }, { role: "assistant", content: first.answer }];
     const backing = await guidedProductDecision("1", history, "th", lookup);
     assert.match(backing.answer, /CS310X.*#80/);
@@ -1127,8 +1127,8 @@ test("unavailable #800 offers verified adhesive models instead of escalating imm
   assert.match(result.answer, /ยังไม่พบเบอร์ #800/);
   assert.match(result.answer, /MIRKA GOLD/);
   assert.match(result.answer, /PS36/);
-  assert.equal(numberedChoices(result.answer).at(-1), noMatchChoice);
-  assert.doesNotMatch(result.answer.replace(noMatchChoice, ""), /เชอร์รี่|ไม่มีสินค้า/);
+  assert.equal(numberedChoices(result.answer).at(-1), "3. ไม่มีสินค้าที่ต้องการในตัวเลือก");
+  assert.doesNotMatch(result.answer.replace("3. ไม่มีสินค้าที่ต้องการในตัวเลือก", ""), /เชอร์รี่|ไม่มีสินค้า/);
   const insisted = await guidedProductDecision('ต้องเป็นหลังกาว 5" #800 เท่านั้น', [], "th", lookup);
   assert.equal(insisted.escalate, true);
   assert.equal(insisted.answer, null);
@@ -1365,7 +1365,7 @@ test("catalog selection after an earlier typo anchors topicStart so Show more pa
       '2. กระดาษทรายกลมหลังกาว CC41P 12"',
       '3. กระดาษทรายกลมหลังกาว MIRKA GOLD 5"',
       '4. กระดาษทรายกลมหลังกาว PS36 5"',
-      "6. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+      "5. ไม่มีสินค้าที่ต้องการในตัวเลือก",
     ].join("\n"),
   };
   const choiceUser = { role: "user", content: 'กระดาษทรายกลมหลังกาว CC41P 10"' };
@@ -1384,7 +1384,8 @@ test("catalog selection after an earlier typo anchors topicStart so Show more pa
   ];
   const routedMore = routeLatestTurn("แสดงเพิ่มเติม", historyBeforeMore);
   assert.equal(routedMore.kind, "follow_up");
-  assert.equal(routedMore.history[0].content, choiceUser.content);
+  assert.ok(!routedMore.history.some(item => /ล้อทราย/.test(item.content)));
+  assert.ok(routedMore.history.some(item => item.content === choiceUser.content));
 
   const page2 = await guidedProductDecision("แสดงเพิ่มเติม", routedMore.history, "th", lookup);
   assert.match(page2.answer, /ตัวเลือกสินค้า หน้า 2\/2/u);
@@ -1393,7 +1394,7 @@ test("catalog selection after an earlier typo anchors topicStart so Show more pa
     '1. กระดาษทรายกลมหลังกาว CC41P 10" #1200 · สินค้าสั่งผลิต',
     '2. กระดาษทรายกลมหลังกาว CC41P 10" #1500 · สินค้าสั่งผลิต',
     '3. กระดาษทรายกลมหลังกาว CC41P 10" #2000 · สินค้าสั่งผลิต',
-    noMatchChoice,
+    "4. ไม่มีสินค้าที่ต้องการในตัวเลือก",
   ]);
 
   const truncatedPage2 = await guidedProductDecision("แสดงเพิ่มเติม", [{ role: "assistant", content: page1.answer }], "th", lookup);
@@ -1405,4 +1406,59 @@ test("catalog selection after an earlier typo anchors topicStart so Show more pa
     { role: "assistant", content: page2.answer },
   ], "th", lookup);
   assert.equal(selected.result.products?.[0]?.sku, "2020006116");
+});
+
+test("sandpaper typos (กระดาาทรายกลม 5\", กระดาษทราย 5\"มีรุ่นไหนบ้าง, หลังสักลาด) route to model options without SA331VC leakage", async () => {
+  const fullDiscs = [
+    ...["MIRKA GOLD 5\"", "PKE51 5\"", "PS33 5\"", "PS36 5\"", "SA331 5\""].map((m, idx) => ({
+      sku: String(2020007000 + idx), status: "active", brand: m.split(" ")[0],
+      name_th: `กระดาษทรายกลมสักหลาด ${m} #100`, inventory: [],
+    })),
+    ...["MIRKA GOLD 5\"", "PS36 5\""].map((m, idx) => ({
+      sku: String(2020007100 + idx), status: "active", brand: m.split(" ")[0],
+      name_th: `กระดาษทรายกลมหลังกาว ${m} #100`, inventory: [],
+    })),
+    ...["2\"", "3\"", "4\"", "6\"", "7\"", "8\"", "9\"", "10\"", "12\""].map((sz, idx) => ({
+      sku: String(2020007200 + idx), status: "active", brand: "DEERFOS",
+      name_th: `กระดาษทรายกลมสักหลาด SA331 ${sz} #120`, inventory: [],
+    })),
+    ...["MIRKA GOLD 6\"", "PKE51 4\""].map((m, idx) => ({
+      sku: String(2020007300 + idx), status: "active", brand: m.split(" ")[0],
+      name_th: `กระดาษทรายกลมสักหลาด ${m} #80`, inventory: [],
+    })),
+  ];
+  const lookup = (q) => edge.findProducts(fakeAdmin(fullDiscs), q);
+
+  const q1 = 'มีกระดาาทรายกลม 5" จำหน่ายไหมครับ ';
+  assert.equal(routeLatestTurn(q1, [
+    { role: "user", content: "SA331VC 5\" #1500" },
+    { role: "assistant", content: "เลือกได้เลยค่ะ" },
+  ]).kind, "new_product");
+  const res1 = await guidedProductDecision(q1, [], "th", lookup);
+  assert.deepEqual(res1.result.missing_fields, ["model"]);
+  assert.match(res1.answer, /ตัวเลือกสินค้า หน้า 1\/2/u);
+  assert.doesNotMatch(res1.answer, /SA331VC|#1500/u);
+  assert.equal(numberedChoices(res1.answer)[5], showMoreChoice);
+  assert.equal(numberedChoices(res1.answer)[6], pagedNoMatchChoice);
+
+  const res1p2 = await guidedProductDecision("แสดงเพิ่มเติม", [
+    { role: "user", content: q1 },
+    { role: "assistant", content: res1.answer },
+  ], "th", lookup);
+  assert.match(res1p2.answer, /ตัวเลือกสินค้า หน้า 2\/2/u);
+  assert.equal(numberedChoices(res1p2.answer).length, 3);
+  assert.equal(numberedChoices(res1p2.answer).at(-1), "3. ไม่มีสินค้าที่ต้องการในตัวเลือก");
+
+  const q2 = 'กระดาษทราย 5"มีรุ่นไหนบ้าง';
+  const res2 = await guidedProductDecision(q2, [], "th", lookup);
+  assert.deepEqual(res2.result.missing_fields, ["model"]);
+  assert.match(res2.answer, /ตัวเลือกสินค้า หน้า 1\/2/u);
+  assert.equal(numberedChoices(res2.answer).length, 7);
+
+  const q3 = "ขอราคา กระดาษทรายหลังสักลาด หน่อยครับ";
+  const res3 = await guidedProductDecision(q3, [], "th", lookup);
+  assert.deepEqual(res3.result.missing_fields, ["model"]);
+  assert.equal(res3.result.available_values.model.length, 16);
+  assert.match(res3.answer, /ตัวเลือกสินค้า หน้า 1\/4/u);
+  assert.doesNotMatch(res3.answer, /ตัวอย่างสินค้าที่มีในระบบ|SA331VC/);
 });

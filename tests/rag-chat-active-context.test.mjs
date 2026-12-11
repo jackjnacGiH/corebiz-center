@@ -44,7 +44,7 @@ test("the handler offers matching flap discs and retains 100 sheets after select
   assert.deepEqual(lookups, ["จานทรายหลังอ่อน 4นิ้ว #120"]);
   assert.equal(first.data.model, "catalog:guided_selection");
   assert.deepEqual(first.data.answer.split("\n").filter(line => /^\d+\./u.test(line)),
-    [...options.map((name, index) => (index + 1) + ". " + name), "6. " + noProductOption]);
+    [...options.map((name, index) => (index + 1) + ". " + name), "5. " + noProductOption]);
   const history = [{ role: "user", content: query }, { role: "assistant", content: first.data.answer }];
   for (const selection of [product.name_th, "1"]) {
     const second = await runtime.request({ ...body, query: selection, history });
@@ -81,15 +81,15 @@ test("the real handler paginates >5 products with option 6 show-more and queues 
   const page2 = await runtime.request({ ...body, query: "แสดงเพิ่มเติม", history: menuHistory(first.data.answer) });
   assert.match(page2.data.answer, /ตัวเลือกสินค้า หน้า 2\/2/u);
   const page2Options = page2.data.answer.split("\n").filter(line => /^\d+\./u.test(line));
-  assert.deepEqual(page2Options.map(line => Number.parseInt(line, 10)), [1, 2, 3, 4, 6]);
+  assert.deepEqual(page2Options.map(line => Number.parseInt(line, 10)), [1, 2, 3, 4, 5]);
   assert.match(page2Options[0], /ล้อทรายสีแดง 25x25x6/);
-  assert.equal(page2Options.at(-1), `6. ${noProductOption}`);
+  assert.equal(page2Options.at(-1), `5. ${noProductOption}`);
   assert.doesNotMatch(page2.data.answer, /แสดงเพิ่มเติม/);
 
   for (const [declineQuery, menuAnswer] of [
     ["7", first.data.answer],
     [noProductOption, first.data.answer],
-    ["6", page2.data.answer],
+    ["5", page2.data.answer],
   ]) {
     const { data } = await runtime.request({ ...body, query: declineQuery, history: menuHistory(menuAnswer) });
     assert.equal(data.model, "guardrail:product_options_handoff");
@@ -103,16 +103,17 @@ test("the real handler paginates >5 products with option 6 show-more and queues 
   assert.match(db.calls[0].args.p_summary, /25\*19\*6 #400 เม็ดทรายสีแดง/u);
 });
 
-test("reserved option 6 is bound to the last bot menu and a verified staff queue receipt", async () => {
+test("sequential option is bound to the last bot menu and a verified staff queue receipt", async () => {
   const menu = formatProductOptions("เลือกรายการค่ะ\n1. ล้อทราย #400", "th");
-  assert.equal(declinedProductOptions("6", menuHistory(menu)), true);
-  assert.equal(declinedProductOptions("2", menuHistory(menu)), false);
+  assert.match(menu, /^2\. ไม่มีสินค้าที่ต้องการในตัวเลือก$/mu);
+  assert.equal(declinedProductOptions("2", menuHistory(menu)), true);
+  assert.equal(declinedProductOptions("6", menuHistory(menu)), false);
   for (const previous of ["ต้องการกี่ชิ้นคะ", "ตัวเลือกสินค้า หน้า 1/2\n1. ล้อทราย #100\n6. ล้อทราย #400", `[เจ้าหน้าที่]\n${menu}`]) {
-    assert.equal(declinedProductOptions("6", menuHistory(previous)), false);
+    assert.equal(declinedProductOptions("2", menuHistory(previous)), false);
   }
   const db = database({ rpcError: true });
   const runtime = await ragRuntime(db);
-  const { data } = await runtime.request({ query: "6", history: menuHistory(menu), conversation_id: conversationId, channel: "messenger", stream: false });
+  const { data } = await runtime.request({ query: "2", history: menuHistory(menu), conversation_id: conversationId, channel: "messenger", stream: false });
   assert.equal(data.model, "guardrail:product_options_handoff");
   assert.match(data.answer, /ยังยืนยันการบันทึกคำขอไม่ได้|ยังยืนยันการบันทึกคำขอให้ทีมงานไม่ได้/);
   assert.equal(db.tasks.size, 0);

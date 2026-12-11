@@ -1,7 +1,7 @@
 const MODEL_CODE_RE = /\b([A-Z]{2,6})[\s._/-]*(\d{2,}[A-Z0-9-]*)\b/g;
 const NON_MODEL_CODE_PREFIXES = new Set(["GRIT", "SIZE"]);
 const THAI_SEARCH_PREFIX_RE = /^(?:(?:ผม|ฉัน|หนู|เรา|ลูกค้า)\s*)?(?:(?:สนใจ(?:ซื้อ)?|สั่ง(?:ซื้อ)?(?!ผลิต)|ต้องการ|อยาก(?:ได้|หา|ทราบ(?:ราคา)?|รู้(?:ราคา)?)|กำลังหา|เอา(?=\s|\d)|ขอเปลี่ยน(?:สินค้า)?(?:เป็น|ไป(?:หา)?)|เปลี่ยน(?:สินค้า)?(?:เป็น|ไป(?:หา)?)|ขอ(?:เป็น|เอา)|ขอ(?:ซื้อ|ราคา|รายละเอียด|สเป[กค]|spec)?|สอบถาม(?:ราคา|รายละเอียด)?|รบกวน(?:ช่วย)?(?:หา|เช็ก|เช็ค|ตรวจสอบ)?|ช่วย(?:หา|เช็ก|เช็ค|ตรวจสอบ)?|หา|เช็ก|เช็ค|ดู|สินค้า)\s*)+/iu;
-const THAI_SEARCH_SUFFIX_RE = /\s*(?:(?:มี)?(?:ไหม|มั้ย|หรือเปล่า)|หน่อย)?\s*(?:ครับ|ค่ะ|คะ|ฮะ|นะครับ|นะคะ|นะ)?\s*$/iu;
+const THAI_SEARCH_SUFFIX_RE = /\s*(?:(?:มี\s*)?(?:จำหน่าย|ขาย)\s*(?:(?:มี)?(?:ไหม|มั้ย|มั๊ย|หรือเปล่า|ป่ะ))?|(?:มี)?(?:ไหม|มั้ย|มั๊ย|หรือเปล่า|ป่ะ)|มี\s*(?:รุ่น|แบบ|เบอร์|ขนาด)\s*(?:ไหน|อะไร)(?:\s*บ้าง)?|(?:รุ่น|แบบ|เบอร์)\s*(?:ไหน|อะไร)(?:\s*บ้าง)?|หน่อย)?\s*(?:ครับ|ค่ะ|คะ|ฮะ|นะครับ|นะคะ|นะ)?\s*$/iu;
 const ENGLISH_SEARCH_PREFIX_RE = /^(?:(?:i|we)\s+)?(?:(?:am|are)\s+)?(?:interested\s+in|want|need|looking\s+for|find|show\s+me|check(?:\s+the)?(?:\s+price\s+of)?)\s+/i;
 const THAI_AVAILABILITY_PREFIX_RE = /^มี(?:สินค้า)?(?=\s|[A-Z]{2,6}[\s._/-]*\d{2,}|กระดาษทราย|ผ้าทราย|จานทราย|ม้วน|ใบ(?:ขัด|ตัด|เจียร)|ล้อ|ลูกขัด|หินเจียร|แผ่นขัด|แปรง|สายพาน|สว่านลม|เครื่องมือ)\s*/iu;
 const DIMENSION_UNIT_SOURCE = '(?:"|นิ้ว|inch(?:es)?|in\\b|มม\\.?|mm\\b)\\.?';
@@ -27,6 +27,16 @@ export function normalizeFlapDiscName(value) {
     /(?:จาน|แผ่น|ใบ|กระดาษ)\s*ทราย\s*(?:เรียง\s*)?ซ้อน|(?<![\p{L}\p{M}])ทราย\s*ซ้อน|(?<=(?:มี|สั่ง|ซื้อ|หา|ขอ|ต้องการ))ทราย\s*ซ้อน/gu,
     "จานทราย",
   );
+}
+
+/** Normalize common Thai sandpaper/backing typos and model/alias variants. */
+export function normalizeProductTypos(value) {
+  return normalizeFlapDiscName(String(value ?? ""))
+    .replace(/(?:กระดา{2,}ทราย|กระดา[ษ?]?ราย|กระดาศทราย|กระดาดทราย|กรดาษทราย)/giu, "กระดาษทราย")
+    .replace(/หลังกา+ว/giu, "หลังกาว")
+    .replace(/(?:หลัง\s*)?สัก+ลาด/giu, (match) => (/^หลัง/u.test(match) ? "หลังสักหลาด" : "สักหลาด"))
+    .replace(/\bMIKA\b/giu, "MIRKA")
+    .replace(/จาานราย/giu, "จานทราย");
 }
 
 /** Customer-authored SKU tokens only; identity still requires an exact DB hit. */
@@ -77,7 +87,7 @@ export function hasExactModelCodeMatch(query, candidate) {
 
 /** Remove buying/search intent even when Thai is typed without a space. */
 export function normalizeProductSearchQuery(value) {
-  let text = String(value ?? "").trim()
+  let text = normalizeProductTypos(value).trim()
     // A quote request and its quantity describe the transaction, not the
     // product identity. Keep them in the original customer turn for quoting.
     .replace(/^(?:(?:ขอ|ต้องการ|อยากได้|ทำ|ทํา|ออก|ส่ง)\s*)?ใบเสนอราคา\s*(?:ค่ะ|คะ|ครับ)?\s*[:：-]?\s*/iu, "")
@@ -203,7 +213,8 @@ const FIELD_DEFINITIONS = [
 ];
 
 export function productMatchFacets(value) {
-  return Object.fromEntries(FIELD_DEFINITIONS.map((field) => [field.key, field.extract(value)]));
+  const normalized = normalizeProductTypos(value);
+  return Object.fromEntries(FIELD_DEFINITIONS.map((field) => [field.key, field.extract(normalized)]));
 }
 
 /**
