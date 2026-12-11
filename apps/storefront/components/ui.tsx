@@ -362,7 +362,7 @@ export function Footer({ org }: { org: OrgInfo }) {
           <div>
             <div className="font-extrabold text-xl">{org.business_name}</div>
             <p className="mt-3 text-sm text-white/70 max-w-md leading-relaxed">
-              ผู้นำเข้าและจัดจำหน่ายสินค้าอุตสาหกรรม เครื่องมือ Tool พลาสติกวิศวกรรม และบริการงาน CNC ครบวงจร
+              ผู้นำเข้าและจัดจำหน่ายสินค้าอุตสาหกรรม งานขัด ตัด เจียร, เครื่องมือช่าง Tool, พลาสติกวิศวกรรม และบริการงาน CNC ครบวงจร
             </p>
             <SocialLinks />
           </div>
