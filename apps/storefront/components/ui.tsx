@@ -333,12 +333,32 @@ export function Nav({ org }: { org: OrgInfo }) {
   );
 }
 
+const SHOP_BASE_PATH = process.env.NEXT_PUBLIC_SHOP_BASE_PATH ?? "";
+
+export const FOOTER_DOWNLOADS = [
+  {
+    label: "Catalogs",
+    filename: "jnac_Catalog_2025.pdf",
+    href: `${SHOP_BASE_PATH}/downloads/jnac_Catalog_2025.pdf`,
+  },
+  {
+    label: "แผนที่",
+    filename: "jnac_Map.jpg",
+    href: `${SHOP_BASE_PATH}/downloads/jnac_Map.jpg`,
+  },
+  {
+    label: "Company Profile",
+    filename: "jnac_Company_Profile.pdf",
+    href: `${SHOP_BASE_PATH}/downloads/jnac_Company_Profile.pdf`,
+  },
+] as const;
+
 export function Footer({ org }: { org: OrgInfo }) {
   const underline = "font-bold mb-3 inline-block relative after:absolute after:left-0 after:-bottom-1 after:w-10 after:h-0.5 after:bg-[#1696F4]";
   return (
     <footer id="contact" className="text-white mt-16" style={{ background: NAVY }}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-[2fr_1fr_1fr] gap-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.5fr_1.4fr_1fr_0.9fr] gap-8">
           <div>
             <div className="font-extrabold text-xl">{org.business_name}</div>
             <p className="mt-3 text-sm text-white/70 max-w-md leading-relaxed">
@@ -386,6 +406,36 @@ export function Footer({ org }: { org: OrgInfo }) {
               <li><Link href="/how-to-order" className="text-white/75 hover:text-white transition">วิธีการสั่งซื้อ</Link></li>
               <li><Link href="/knowledge" className="text-white/75 hover:text-white transition">ศูนย์ความรู้ (AIO)</Link></li>
               <li><Link href="/compare" className="text-white/75 hover:text-white transition">เปรียบเทียบและเลือกสินค้า</Link></li>
+            </ul>
+          </div>
+          <div>
+            <h3 className={underline}>Download</h3>
+            <ul className="space-y-2 text-sm">
+              {FOOTER_DOWNLOADS.map((item) => (
+                <li key={item.filename}>
+                  <a
+                    href={item.href}
+                    download={item.filename}
+                    className="group inline-flex items-center gap-2 text-white/75 hover:text-white transition"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-3.5 w-3.5 flex-shrink-0 text-[#1696F4] group-hover:text-white transition"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" y1="15" x2="12" y2="3" />
+                    </svg>
+                    <span>{item.label}</span>
+                  </a>
+                </li>
+              ))}
             </ul>
           </div>
         </div>
