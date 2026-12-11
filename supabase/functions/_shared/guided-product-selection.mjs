@@ -1,4 +1,4 @@
-import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeFlapDiscName, normalizeProductSearchQuery, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
+import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeProductSearchQuery, normalizeProductTypos, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
 import { formatProductOptions, numberedChoices, pendingProductQuestion, PRODUCT_OPTIONS_MENU_RE } from "./product-turn-context.mjs";
 import { computeAvailableStock } from "./fact-ledger.mjs";
 import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
@@ -82,13 +82,10 @@ export function sameProductReference(question, card) {
 }
 
 export function normalizeGuidedProductTerm(value) {
-  const text = normalizeFlapDiscName(clean(value))
+  const text = normalizeProductTypos(clean(value))
     .replace(/ม้วน\s*นิ่ม\s*ผ้าทราย/gu, "ผ้าทรายม้วนนิ่ม")
     .replace(/ม้วน\s*ใย\s*สังเคราะห์/gu, "ม้วนใยขัดสังเคราะห์")
-    .replace(/สก๊อตไบรท์/gu, "สก๊อตไบร์ท")
-    .replace(/หลังกา+ว/gu, "หลังกาว")
-    .replace(/\bMIKA\b/giu, "MIRKA")
-    .replace(/จาานราย/gu, "จานทราย");
+    .replace(/สก๊อตไบรท์/gu, "สก๊อตไบร์ท");
   if (COMPETING_PRODUCT_FORM_RE.test(text)) return text;
   return text
     .replace(/ใย(?:ขัดสังเคราะห์|ขัด|สังเคราะห์)\s*สก๊อตไบร์ท\s*(?:แบบ\s*)?ม้วน/gu,

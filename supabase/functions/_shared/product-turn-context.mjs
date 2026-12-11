@@ -53,24 +53,31 @@ export function formatProductOptions(answer, lang = "th", offset = 0) {
   const heading = totalPages > 1
     ? `${headingBase} ${lang === "th" ? "หน้า" : "page"} ${currentPage}/${totalPages}`
     : headingBase;
-  const options = choices.slice(start, start + CATALOG_PAGE_SIZE).map((label, index) => `${index + 1}. ${label}`);
+  const pageChoices = choices.slice(start, start + CATALOG_PAGE_SIZE);
+  const options = pageChoices.map((label, index) => `${index + 1}. ${label}`);
   const locale = lang === "th" ? "th" : "en";
   const controls = hasMore
     ? [`6. ${SHOW_MORE_OPTION[locale]}`, `7. ${NO_MATCH_OPTION[locale]}`]
-    : [`6. ${NO_MATCH_OPTION[locale]}`];
+    : [`${pageChoices.length + 1}. ${NO_MATCH_OPTION[locale]}`];
   return [intro, heading, ...options, ...controls].filter(Boolean).join("\n");
 }
 
-/** Only the reserved action on the immediately preceding bot menu is a handoff. */
+/** Only the sequential action on the immediately preceding bot menu is a handoff. */
 export function declinedProductOptions(query, history) {
   const offer = history.at(-1);
   if (offer?.role !== "assistant" || /^\[เจ้าหน้าที่\]/u.test(offer.content)
     || !PRODUCT_OPTIONS_MENU_RE.test(offer.content)) return false;
   const choices = numberedChoices(offer.content);
   const action = choices.at(-1);
-  if (choices[0]?.number !== 1 || !action || !Object.values(NO_MATCH_OPTION).includes(action.label)) return false;
-  const validActionNum = action.number === 6
-    || (action.number === 7 && choices.at(-2)?.number === 6 && isShowMoreLabel(choices.at(-2)?.label ?? ""));
+  if (choices.length < 2 || choices[0]?.number !== 1 || !action || !Object.values(NO_MATCH_OPTION).includes(action.label)) return false;
+  const preceding = choices.at(-2);
+  const hasShowMore = Boolean(preceding && isShowMoreLabel(preceding.label));
+  const productCount = choices.length - (hasShowMore ? 2 : 1);
+  const sequentialProducts = productCount >= 1 && productCount <= CATALOG_PAGE_SIZE
+    && choices.slice(0, productCount).every((item, index) => item.number === index + 1);
+  const validActionNum = sequentialProducts && (hasShowMore
+    ? preceding.number === 6 && action.number === 7
+    : action.number === productCount + 1);
   if (!validActionNum) return false;
   const text = String(query ?? "").trim();
   const numPattern = new RegExp(`^(?:ข้อ\\s*)?${action.number}[.)]?(?:\\s*(?:ครับ|ค่ะ|คะ))?$`, "u");

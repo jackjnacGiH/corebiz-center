@@ -422,3 +422,11 @@ test("new memory path leaves exact-price and quote guards intact", () => {
   assert.match(ragSource, /result = dispatched\.response/);
   assert.doesNotMatch(helperSource, /resolve_bot_quote_prices|create_or_reuse_bot_quote/);
 });
+
+test("stale product/SKU continuity memory is stripped on non-follow-up turns", () => {
+  assert.match(ragSource, /function buildDynamicContextBlocks\([\s\S]*includeProductContinuity = true/);
+  assert.match(ragSource, /latestTurn\.kind === "follow_up"/);
+  assert.match(ragSource, /const promptMemory:[\s\S]*summary: ""/);
+  const lineWebhookSource = readFileSync(new URL("../supabase/functions/line-webhook/index.ts", import.meta.url), "utf8");
+  assert.match(lineWebhookSource, /\[2-7\]\\\.\\s\+ไม่มีสินค้าที่ต้องการในตัวเลือก/);
+});

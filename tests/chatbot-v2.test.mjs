@@ -277,7 +277,7 @@ describe("5. _shared/product-turn-context.mjs & conversation-memory.mjs", () => 
     assert.match(q, /^1\. #60/m);
     assert.match(q, /^2\. #80/m);
     assert.match(q, /^3\. #120/m);
-    assert.match(q, /^6\. ไม่มีสินค้าที่ต้องการในตัวเลือก/m);
+    assert.match(q, /^4\. ไม่มีสินค้าที่ต้องการในตัวเลือก/m);
   });
 });
 

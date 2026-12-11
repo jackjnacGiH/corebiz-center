@@ -70,6 +70,7 @@ import {
   hasExactModelCodeMatch,
   matchesExplicitProductVariant,
   normalizeProductSearchQuery,
+  normalizeProductTypos,
   prioritizeProductToolCalls,
   productMatchFacets,
   productIdentitySearchText,
@@ -421,6 +422,7 @@ const FAQ_HINT_RE = [
   /เลขบัญชี/, /บัญชีธนาคาร/, /โอนเงิน/, /ชำระเงิน/, /ช่องทางชำระ/, /QR.*code/i, /qr/i, /พร้อมเพย์/, /promptpay/i, /ธนาคาร/, /สแกน.*จ่าย/,
 ];
 function shouldSkipRAG(query: string): boolean {
+  query = normalizeProductTypos(query);
   const hasFaq = FAQ_HINT_RE.some((p) => p.test(query));
   if (hasFaq) return false;
   // Catalog model codes are broader than the older CS/XA shortcuts. Treat
@@ -950,7 +952,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
         clarification_question_th: `พบรายการที่สเปกใกล้เคียงค่ะ แต่ข้อมูลสินค้าในระบบไม่ได้ระบุสี${requestedColor} กรุณายืนยันว่ารายการนี้ตรงกับที่ต้องการไหมคะ\n${options.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
         clarification_question_en: `I found this specification, but the catalog does not confirm the requested color. Please confirm the item:\n${options.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
       };
-    } else if (extractModelCodes(q).length === 0 && modelOptions.length > 1 && modelOptions.length <= 13
+    } else if (extractModelCodes(q).length === 0 && modelOptions.length > 1 && modelOptions.length <= 30
       && (rawMatchCount ?? directMatches.length) <= MAX_PRODUCT_MATCH_SCAN) {
       const options = modelOptions;
       selection = {
@@ -998,7 +1000,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
       const displayOptions = options.map((name) =>
         hasKnownStock && (stockByName.get(name) ?? 0) === 0 ? `${name} · สินค้าสั่งผลิต` : name
       );
-      const noMatchNum = displayOptions.length > 5 ? 7 : 6;
+      const noMatchNum = displayOptions.length > 5 ? 7 : displayOptions.length + 1;
       const numberedOptions = displayOptions.map((name, i) => `${i + 1}. ${name}`).join("\n");
       const questionTh = `พบ ${modelOptions[0]} ค่ะ เลือกเบอร์ที่ต้องการได้เลย (หากต้องการเบอร์อื่น กดข้อ ${noMatchNum} แล้วพิมพ์ระบุขนาดหรือเบอร์ที่ต้องการได้เลยค่ะ)\n${numberedOptions}`;
       const questionEn = `I found ${modelOptions[0]}. Choose a grit (or select the last option and type your exact size/grit):\n${numberedOptions}`;
@@ -1014,7 +1016,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
     if (selection?.selection_required && !/^\s*1\.\s+/mu.test(selection.clarification_question_th ?? "")
       && catalogNames.length > 0) {
       const examples = catalogNames.slice(0, 25);
-      const noMatchNum = examples.length > 5 ? 7 : 6;
+      const noMatchNum = examples.length > 5 ? 7 : examples.length + 1;
       selection = {
         ...selection,
         clarification_question_th: `ตัวอย่างสินค้าที่มีในระบบค่ะ เลือกรายการที่ตรงได้เลย หรือกดข้อ ${noMatchNum} แล้วพิมพ์ระบุ${selection.clarification_question_th.replace(/^สินค้านี้มีหลายตัวเลือกค่ะ\s*/u, "").replace(/คะ\s*$/u, "")}เพิ่มเติมนะคะ\n${examples.map((name, i) => `${i + 1}. ${name}`).join("\n")}`,
@@ -2177,7 +2179,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 🚫 ห้ามเสนอสินค้าเพียงเพราะขนาด เบอร์ หรือการใช้งานใกล้เคียงกัน หากเป็นคนละชนิดสินค้า. เมื่อไม่มีตัวเลือกที่ผ่านเงื่อนไข ให้บอกว่าจะตรวจสอบจัดหา/สั่งผลิตกับคุณเชอร์รี่ แทนการเดาสินค้าทดแทน
 
 4. Tool คืน 0 ผล + ไม่มี clarification_candidates และไม่มี selection_required หลังจากถามข้อมูลที่ขาดแล้ว → ห้ามบอกว่า ไม่มี/ไม่พบ ให้บอกว่าขอให้คุณเชอร์รี่ตรวจสอบว่าสั่งผลิต/จัดหาได้ไหม แล้วแจ้งกลับ
-5. เมื่อต้องเสนอสินค้า รุ่น ขนาด หรือเบอร์ให้เลือก ให้ใช้หัวข้อ "ตัวเลือกสินค้า" และแสดงตัวเลือกจากระบบสูงสุด 5 รายการต่อหน้าตามลำดับ เริ่มที่ "1." หากมีสินค้ามากกว่า 5 รายการ ให้ใส่ "6. แสดงเพิ่มเติม" และ "7. ไม่มีสินค้าที่ต้องการในตัวเลือก" (ส่วนหน้าสุดท้ายหรือเมื่อมีไม่เกิน 5 รายการ ให้จบด้วย "6. ไม่มีสินค้าที่ต้องการในตัวเลือก") กติกานี้ใช้กับเมนูสินค้าเท่านั้น
+5. เมื่อต้องเสนอสินค้า รุ่น ขนาด หรือเบอร์ให้เลือก ให้ใช้หัวข้อ "ตัวเลือกสินค้า" และแสดงตัวเลือกจากระบบสูงสุด 5 รายการต่อหน้าตามลำดับ เริ่มที่ "1." หากมีสินค้ามากกว่า 5 รายการ ให้ใส่ "6. แสดงเพิ่มเติม" และ "7. ไม่มีสินค้าที่ต้องการในตัวเลือก" (ส่วนหน้าสุดท้ายหรือเมื่อมีไม่เกิน 5 รายการ ให้ต่อท้ายด้วยลำดับถัดไปเป็น "ไม่มีสินค้าที่ต้องการในตัวเลือก") กติกานี้ใช้กับเมนูสินค้าเท่านั้น
 6. เจอสินค้าแต่ stock=0 ที่ตรวจสอบแล้ว → ระบุคำว่า "สินค้าสั่งผลิต" เสมอ ไม่ใช่ตอบแค่ หมด; stock=null คือยังไม่ได้ตรวจสต็อก ห้ามเดาว่าเป็นศูนย์
 7. query: ใส่เฉพาะตัวระบุสินค้า (ชื่อ/SKU/ขนาด)
 8. 🔒 กฎสินค้าทดแทน (ห้ามฝ่าฝืน):
@@ -2221,7 +2223,7 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 ✅ Treat a short quantity reply to the immediately preceding exact-product question as that product's quantity; do not ask for the product or quantity again. Once actual quantity and get_exact_price are available, summarize unit price, total and stock, then ask whether they want a quotation, followed by numbered "1. Request a quotation" and "2. No quotation" choices for LINE Quick Reply. Do not call request_quote until the customer agrees and all required details are present.
 🚫 NEVER offer a product merely because its size, grit, or use is similar when it is a different product type. If no safe option exists, escalate for sourcing/made-to-order instead of guessing a substitute.
 4. 0 results + no candidates and no selection_required after clarification → offer made-to-order via Khun Cherry.
-5. For selectable product, model, size or grit options, use the heading "Catalog options" and number up to five catalog choices per page from "1.". When more than five choices exist, add "6. Show more" and "7. None of these products match"; on the final page or when five or fewer choices exist, end with "6. None of these products match". Apply this to product menus only.
+5. For selectable product, model, size or grit options, use the heading "Catalog options" and number up to five catalog choices per page from "1.". When more than five choices exist, add "6. Show more" and "7. None of these products match"; on the final page or when five or fewer choices exist, end with the next sequential number as "None of these products match". Apply this to product menus only.
 6. Verified stock=0 → explicitly say "made to order", never just out of stock. A null stock has not been verified; do not call it zero.
 7. query: pass ONLY product identifier.
 8. 🔒 SUBSTITUTION GATE (non-negotiable):
@@ -2272,9 +2274,26 @@ function buildDynamicContextBlocks(
   structuredMemoryEnabled: boolean,
   activeContextText: string,
   imageInstruction: string,
+  includeProductContinuity = true,
 ): string[] {
   const blocks: string[] = [];
-  const learning = learningPromptContext(memory, guidance, customerContext, structuredMemoryEnabled);
+  // Only carry prior product/SKU memory into follow-up turns; independent or new
+  // product turns must not inherit stale SKUs or grits from unrelated topics.
+  const promptMemory: ConversationMemory | null = !memory || includeProductContinuity
+    ? memory
+    : {
+        summary: "",
+        topics: memory.topics.filter((topic) => !["product", "quote", "follow_up"].includes(topic)),
+        structured_state: {
+          ...(normalizeConversationState(null) as ConversationState),
+          greeting_sent_at: memory.structured_state.greeting_sent_at,
+          preferences: memory.structured_state.preferences,
+          unresolved_streak: memory.structured_state.unresolved_streak,
+        },
+        locked: memory.locked,
+        staff_note: memory.staff_note,
+      };
+  const learning = learningPromptContext(promptMemory, guidance, customerContext, structuredMemoryEnabled);
   if (learning) blocks.push(`[guarded learning context]\n${learning}`);
   if (activeContextText) blocks.push(activeContextText);
   if (contextText) blocks.push(`[knowledge base context]\n${contextText}`);
@@ -3610,10 +3629,12 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   // but keep FAQ/policy queries clean so prior product names do not dilute KB hits.
   const isShortOrPronounQuery = query.length <= 60
     || /(?:อันนี้|ตัวนี้|รุ่นนี้|อันนั้น|ตัวนั้น|แล้ว|ส่งกี่วัน|ใช้เวลากี่วัน|กี่วันถึง|ขั้นต่ำ|รับประกัน|ชำระเงิน|ยังไง|เท่าไหร่)/iu.test(query);
-  const stateTopic = conversationMemory?.structured_state?.products?.at(-1)?.name
-    || conversationMemory?.structured_state?.active_intent
-    || conversationMemory?.topics?.[0]
-    || "";
+  const stateTopic = latestTurn.kind === "follow_up"
+    ? (conversationMemory?.structured_state?.products?.at(-1)?.name
+      || conversationMemory?.structured_state?.active_intent
+      || conversationMemory?.topics?.[0]
+      || "")
+    : "";
   const recentUserSnippets = productHistory
     .filter((h) => h.role === "user")
     .slice(-2)
@@ -3950,8 +3971,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     images.length > 0 ? trustedCustomerContext
       : trustedCustomerContext && { ...trustedCustomerContext, history: [] },
     learningSettings.structured_memory_enabled,
-    [activeItemPrompt(activeContext), overviewGroupBlock].filter(Boolean).join("\n\n"),
+    activeItemPrompt(activeContext) ? [activeItemPrompt(activeContext), overviewGroupBlock].filter(Boolean).join("\n\n") : overviewGroupBlock,
     images.length > 0 ? IMAGE_KIND_INSTRUCTION : "",
+    latestTurn.kind === "follow_up",
   );
   const cachePrompt = buildCacheFriendlyPrompt({
     staticSystemPrompt,
@@ -3965,8 +3987,10 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   if (typeof activeContext.identity === "string" && /^[A-Z0-9._/-]{6,32}$/i.test(activeContext.identity.trim())) {
     ledger.allowedSkus.add(activeContext.identity.trim().toUpperCase());
   }
-  for (const prod of conversationMemory?.structured_state?.products ?? []) {
-    if (prod?.sku) ledger.allowedSkus.add(String(prod.sku).toUpperCase());
+  if (latestTurn.kind === "follow_up") {
+    for (const prod of conversationMemory?.structured_state?.products ?? []) {
+      if (prod?.sku) ledger.allowedSkus.add(String(prod.sku).toUpperCase());
+    }
   }
   if (trustedCustomerContext?.history) {
     for (const h of trustedCustomerContext.history) {
