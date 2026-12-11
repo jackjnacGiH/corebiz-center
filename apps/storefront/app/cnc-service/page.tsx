@@ -311,11 +311,13 @@ export default async function CncServicePage() {
           <ul className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm text-neutral-800">
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
               <div className="font-semibold" style={{ color: NAVY }}>โทรศัพท์</div>
-              <div className="mt-1">02-101-5587, 08-0016-1700</div>
+              <div className="mt-1">
+                <a href="tel:0811442000" className="hover:underline">081-144-2000</a> (ติดต่อคุณแจ็คโดยตรง)
+              </div>
             </li>
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
-              <div className="font-semibold" style={{ color: NAVY }}>LINE Official</div>
-              <div className="mt-1">Line ID: @jnac</div>
+              <div className="font-semibold" style={{ color: NAVY }}>LINE (ติดต่อคุณแจ็คโดยตรง)</div>
+              <div className="mt-1">Line ID: 081-144-2000</div>
             </li>
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
               <div className="font-semibold" style={{ color: NAVY }}>อีเมลส่งแบบ</div>
