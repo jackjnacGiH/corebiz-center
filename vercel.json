@@ -27,5 +27,25 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/center/widget",
+      "has": [
+        {
+          "type": "header",
+          "key": "sec-fetch-dest",
+          "value": "document"
+        }
+      ],
+      "missing": [
+        { "type": "query", "key": "pos" },
+        { "type": "query", "key": "open" },
+        { "type": "query", "key": "offset" },
+        { "type": "query", "key": "label" }
+      ],
+      "destination": "/cnc-service",
+      "permanent": false
+    }
   ]
 }

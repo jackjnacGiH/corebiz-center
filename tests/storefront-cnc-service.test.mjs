@@ -10,6 +10,8 @@ const mobileNavTsx = readFileSync(
 );
 const homePageTsx = readFileSync(new URL('../apps/storefront/app/page.tsx', import.meta.url), 'utf8');
 const sitemapTs = readFileSync(new URL('../apps/storefront/app/sitemap.ts', import.meta.url), 'utf8');
+const vercelJson = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+const customerChatTsx = readFileSync(new URL('../frontend/src/pages/CustomerChat.tsx', import.meta.url), 'utf8');
 
 function sectionBetween(source, startMarker, endMarker) {
   const start = source.indexOf(startMarker);
@@ -53,4 +55,46 @@ test('CNC service contact section uses 081-144-2000 directly for Jack and preser
   assert.match(cncPageTsx, /ติดต่อคุณแจ็คโดยตรง/);
   assert.match(cncPageTsx, /info@jnac\.co\.th, jnac\.co\.th@gmail\.com/);
   assert.doesNotMatch(cncPageTsx, /02-101-5587|08-0016-1700|Line ID:\s*@jnac/);
+});
+
+test('vercel.json redirects top-level bare /center/widget navigations to /cnc-service', () => {
+  const rule = vercelJson.redirects?.find((r) => r.source === '/center/widget');
+  assert.ok(rule, 'Expected /center/widget redirect rule in vercel.json');
+  assert.equal(rule.destination, '/cnc-service');
+  assert.equal(rule.permanent, false);
+  assert.deepEqual(rule.has, [{ type: 'header', key: 'sec-fetch-dest', value: 'document' }]);
+  assert.deepEqual(
+    rule.missing.map((m) => m.key).sort(),
+    ['label', 'offset', 'open', 'pos'],
+  );
+});
+
+test('CustomerChat.tsx falls back to redirecting bare top-level /center/widget to /cnc-service while preserving iframe embeds', () => {
+  assert.match(customerChatTsx, /export function shouldRedirectStandaloneWidgetToCnc/);
+  assert.match(customerChatTsx, /window\.location\.replace\('\/cnc-service'\)/);
+
+  const fnStart = customerChatTsx.indexOf('export function shouldRedirectStandaloneWidgetToCnc');
+  const fnEnd = customerChatTsx.indexOf('export default function CustomerChat', fnStart);
+  assert.notEqual(fnStart, -1);
+  assert.notEqual(fnEnd, -1);
+  const fnBody = customerChatTsx
+    .slice(fnStart, fnEnd)
+    .replace('export function shouldRedirectStandaloneWidgetToCnc(', 'function shouldRedirectStandaloneWidgetToCnc(')
+    .replace(/:\s*Pick<Window,[^>]+>\s*\|\s*undefined/, '')
+    .replace(/\):\s*boolean\s*\{/, ') {');
+
+  const evaluate = new Function(`${fnBody}; return shouldRedirectStandaloneWidgetToCnc;`)();
+
+  const sameWin = { location: { search: '' } };
+  sameWin.self = sameWin;
+  sameWin.top = sameWin;
+  assert.equal(evaluate(sameWin), true);
+
+  const withQuery = { location: { search: '?pos=br&offset=16' } };
+  withQuery.self = withQuery;
+  withQuery.top = withQuery;
+  assert.equal(evaluate(withQuery), false);
+
+  const inIframe = { self: {}, top: {}, location: { search: '' } };
+  assert.equal(evaluate(inIframe), false);
 });
