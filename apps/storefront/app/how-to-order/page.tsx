@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getOrg, ld, faqLd, SHOP, breadcrumbLd } from "@/lib/seo";
+import { getOrg, ld, faqLd, howToLd, SHOP, breadcrumbLd } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
 
@@ -37,6 +37,17 @@ export default async function HowToOrder() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(faqLd(FAQS))} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={ld(
+          howToLd({
+            name: "วิธีการสั่งซื้อและขอใบเสนอราคาออนไลน์กับ JNAC",
+            description: "วิธีสั่งซื้อสินค้ากับ JNAC ผ่าน jnac.online ใน 6 ขั้นตอน ตั้งแต่เลือกสินค้าจนถึงรอทีมงานติดต่อกลับ",
+            url: `${SHOP}/how-to-order`,
+            steps: STEPS,
+          }),
+        )}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={ld(breadcrumbLd([{ name: "หน้าแรก", url: SHOP }, { name: "วิธีการสั่งซื้อ", url: `${SHOP}/how-to-order` }]))}

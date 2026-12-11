@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useCart } from "./CartProvider";
+import { useCartActions } from "./CartProvider";
 
 /** Small "+" add-to-cart button overlaid on a product card. It's a sibling of
  *  the card's <Link> (not nested), so clicking it adds to the cart without
@@ -14,7 +14,7 @@ export default function CardAddButton(props: {
   image: string | null;
   moq: number;
 }) {
-  const { add } = useCart();
+  const { add } = useCartActions();
   const [added, setAdded] = useState(false);
 
   return (

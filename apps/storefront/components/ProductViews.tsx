@@ -201,16 +201,16 @@ function ListView({ products }: { products: SProduct[] }) {
 
 function TableView({ products }: { products: SProduct[] }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
-      <table className="min-w-full text-sm">
+    <div className="w-full max-w-full overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+      <table className="w-full text-sm">
         <thead className="bg-neutral-50 text-neutral-500 text-xs">
           <tr>
-            <th className="text-left font-semibold px-3 py-2.5 w-14">รูป</th>
-            <th className="text-left font-semibold px-3 py-2.5">สินค้า / SKU</th>
-            <th className="text-left font-semibold px-3 py-2.5 whitespace-nowrap">สถานะ</th>
-            <th className="text-right font-semibold px-3 py-2.5 whitespace-nowrap">พร้อมขาย</th>
-            <th className="text-right font-semibold px-3 py-2.5 whitespace-nowrap">ราคา</th>
-            <th className="px-3 py-2.5" />
+            <th className="hidden sm:table-cell text-left font-semibold px-3 py-2.5 w-14">รูป</th>
+            <th className="text-left font-semibold px-2 sm:px-3 py-2.5">สินค้า / SKU</th>
+            <th className="text-left font-semibold px-2 sm:px-3 py-2.5 whitespace-nowrap">สถานะ</th>
+            <th className="hidden md:table-cell text-right font-semibold px-3 py-2.5 whitespace-nowrap">พร้อมขาย</th>
+            <th className="text-right font-semibold px-2 sm:px-3 py-2.5 whitespace-nowrap">ราคา</th>
+            <th className="px-2 sm:px-3 py-2.5" />
           </tr>
         </thead>
         <tbody className="divide-y divide-neutral-100">
@@ -218,7 +218,7 @@ function TableView({ products }: { products: SProduct[] }) {
             const img = img1(p);
             return (
               <tr key={p.id} className="hover:bg-neutral-50">
-                <td className="px-3 py-2">
+                <td className="hidden sm:table-cell px-3 py-2">
                   <Link href={href(p)} className="block w-10 h-10 rounded bg-neutral-50 grid place-items-center overflow-hidden">
                     {img ? (
                       <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index < 5} sizes="40px" className="w-full h-full object-contain" />
@@ -227,22 +227,29 @@ function TableView({ products }: { products: SProduct[] }) {
                     )}
                   </Link>
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-2 sm:px-3 py-2 min-w-0">
                   <Link href={href(p)} className="block">
                     <div className="text-[11px] text-neutral-400 font-mono">{p.sku}</div>
-                    <div className="text-neutral-800 leading-snug line-clamp-2 max-w-md">{p.name_th}</div>
+                    <div className="text-xs sm:text-sm text-neutral-800 leading-snug line-clamp-2 max-w-md">{p.name_th}</div>
                   </Link>
                 </td>
-                <td className="px-3 py-2 align-middle"><Stock inStock={p.in_stock} /></td>
-                <td className="px-3 py-2 text-right align-middle whitespace-nowrap">
+                <td className="px-2 sm:px-3 py-2 align-middle">
+                  <Stock inStock={p.in_stock} />
+                  {p.in_stock && p.stock_qty > 0 && (
+                    <div className="md:hidden mt-1 text-[10px] text-neutral-500 whitespace-nowrap">
+                      {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
+                    </div>
+                  )}
+                </td>
+                <td className="hidden md:table-cell px-3 py-2 text-right align-middle whitespace-nowrap">
                   {p.in_stock && p.stock_qty > 0 ? (
                     <span className="text-neutral-700">{p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}</span>
                   ) : (
                     <span className="text-neutral-300">—</span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-right align-middle"><PriceTag p={p} className="justify-end" /></td>
-                <td className="px-3 py-2 text-right align-middle"><AddBtn p={p} variant="mini" /></td>
+                <td className="px-2 sm:px-3 py-2 text-right align-middle"><PriceTag p={p} className="justify-end" /></td>
+                <td className="px-2 sm:px-3 py-2 text-right align-middle"><AddBtn p={p} variant="mini" /></td>
               </tr>
             );
           })}

@@ -9,8 +9,9 @@ const nextConfig: NextConfig = {
   basePath,
   env: { NEXT_PUBLIC_SHOP_BASE_PATH: basePath },
   experimental: {
-    // Bound build-time catalog reads to two workers with two pages each.
-    cpus: 2,
+    // Keep build-time catalog reads to one worker so parallel static pages do not
+    // contend on Supabase's view query timeout during prerendering.
+    cpus: 1,
     staticGenerationMaxConcurrency: 2,
   },
   images: {
@@ -43,6 +44,8 @@ const nextConfig: NextConfig = {
       // SEO continuity: the shop used to live under /shop.
       { source: "/shop", destination: "/", permanent: true },
       { source: "/shop/:path*", destination: "/:path*", permanent: true },
+      // Canonicalize legacy/alternate CNC route onto /cnc-service.
+      { source: "/services/cnc", destination: "/cnc-service", permanent: true },
       // The admin app (incl. embedded chat widget + customer links) moved to /center.
       { source: "/widget", destination: "/center/widget", permanent: false, basePath: false },
       { source: "/survey/:path*", destination: "/center/survey/:path*", permanent: false, basePath: false },

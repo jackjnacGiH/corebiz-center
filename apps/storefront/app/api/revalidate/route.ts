@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidateTag } from "next/cache";
 
 export const dynamic = "force-dynamic";
 
@@ -15,18 +15,13 @@ function handle(req: NextRequest) {
   if (secret !== SECRET) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  // Revalidate the whole /shop subtree so product / group / category / home
-  // pages pick up the latest data from คลังสินค้า on the next request.
-  revalidatePath("/", "layout");
-  revalidateTag("storefront-public-catalog", { expire: 0 });
-  revalidateTag("storefront-org", { expire: 0 });
+  // Mark public catalog and org caches stale using Next's built-in "max" SWR
+  // profile so visitors receive cached data while Vercel refreshes in background.
+  revalidateTag("storefront-public-catalog", "max");
+  revalidateTag("storefront-org", "max");
   return NextResponse.json({ ok: true, revalidated: true });
 }
 
 export async function POST(req: NextRequest) {
-  return handle(req);
-}
-
-export async function GET(req: NextRequest) {
   return handle(req);
 }

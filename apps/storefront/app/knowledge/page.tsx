@@ -90,24 +90,22 @@ export default async function Knowledge() {
 
         <section className="mt-8" aria-labelledby="expert-articles">
           <h2 id="expert-articles" className="text-xl font-bold" style={{ color: NAVY }}>
-            บทความเชิงลึกจาก jnac.co.th
+            คู่มือเชิงลึกจาก JNAC
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-neutral-600">
-            อ่านหลักการเลือกใช้และความปลอดภัยจากเว็บไซต์บริษัท แล้วกลับมาเลือกสินค้าและขอใบเสนอราคาที่ jnac.online
+            อ่านหลักการเลือกใช้งาน ความปลอดภัย และวิธีไล่เบอร์วัสดุขัดบน jnac.online แล้วดูกลุ่มสินค้าหรือขอใบเสนอราคาได้ทันที
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {ABRASIVES_TOPIC_GUIDES.map((guide) => (
-              <a
+              <Link
                 key={guide.href}
                 href={guide.href}
-                target="_blank"
-                rel="noopener noreferrer"
                 className="rounded-xl border border-neutral-200 bg-white p-5 transition hover:border-[#1696F4] hover:shadow-sm"
               >
                 <h3 className="font-semibold" style={{ color: NAVY }}>{guide.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-neutral-600">{guide.description}</p>
                 <span className="mt-3 inline-flex text-sm font-semibold text-[#0879BD]">{guide.cta} →</span>
-              </a>
+              </Link>
             ))}
           </div>
         </section>

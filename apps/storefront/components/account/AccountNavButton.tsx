@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { supabaseBrowser } from "@/lib/supabase-browser";
+import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-browser-session";
 
 /**
  * Header auth button: "เข้าสู่ระบบ" (→ /center/login) when logged out,
@@ -13,17 +13,33 @@ export default function AccountNavButton() {
   const [loggedIn, setLoggedIn] = useState(false);
 
   useEffect(() => {
-    const sb = supabaseBrowser();
     let mounted = true;
-    sb.auth.getSession().then(({ data }) => {
-      if (mounted) setLoggedIn(!!data.session);
-    });
-    const { data: sub } = sb.auth.onAuthStateChange((_e, session) => {
-      if (mounted) setLoggedIn(!!session);
-    });
+    let unsubscribe: (() => void) | undefined;
+    const initAuth = () => {
+      if (unsubscribe || !hasStoredSupabaseSession()) return;
+      void import("@/lib/supabase-browser").then(({ supabaseBrowser }) => {
+        if (!mounted || unsubscribe) return;
+        const sb = supabaseBrowser();
+        void sb.auth.getSession().then(({ data }) => {
+          if (mounted) setLoggedIn(!!data.session);
+        });
+        const { data: sub } = sb.auth.onAuthStateChange((_e, session) => {
+          if (mounted) setLoggedIn(!!session);
+        });
+        unsubscribe = () => sub.subscription.unsubscribe();
+      });
+    };
+    initAuth();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === SUPABASE_AUTH_STORAGE_KEY) initAuth();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", initAuth);
     return () => {
       mounted = false;
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", initAuth);
     };
   }, []);
 

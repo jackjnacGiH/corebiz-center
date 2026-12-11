@@ -50,9 +50,10 @@ test('repairs preserve source arrays, remove duplicate display URLs and leave si
 function categoryFixture() {
   const products = Array.from({ length: 67 }, (_, index) => ({ id: `${index}`, sku: `SKU${index}`, name_th: `สินค้า ${String(index).padStart(3, '0')}`, images: [], category_slug: 'abrasives', group_id: null, price: 10, in_stock: true }));
   const notFound = () => { throw new Error('NOT_FOUND'); };
-  const page = load('apps/storefront/app/c/[slug]/page.tsx', {
+  const permanentRedirect = (url) => { throw new Error(`REDIRECT:${url}`); };
+  const sharedImports = {
     'next/link': { default: ({ children, href, ...props }) => React.createElement('a', { href, ...props }, children) },
-    'next/navigation': { notFound },
+    'next/navigation': { notFound, permanentRedirect },
     '@/lib/products': {
       getCategories: async () => [{ slug: 'abrasives', name_th: 'ขัด ตัด เจียร' }],
       getProductsByCategory: async () => products,
@@ -65,28 +66,43 @@ function categoryFixture() {
     '@/components/CollectionArticle': { default: () => null },
     '@/components/SearchBox': { default: () => null },
     '@/components/ui': { ProductCard: ({ p }) => React.createElement('span', { 'data-sku': p.sku }, p.name_th), GroupCard: () => null, Breadcrumb: () => null },
-  });
-  return page;
+  };
+  const view = load('apps/storefront/components/CategoryCatalogView.tsx', sharedImports);
+  const pageOne = load('apps/storefront/app/c/[slug]/page.tsx', { ...sharedImports, '@/components/CategoryCatalogView': view });
+  const pageN = load('apps/storefront/app/c/[slug]/page/[page]/page.tsx', { ...sharedImports, '@/components/CategoryCatalogView': view });
+  return { pageOne, pageN };
 }
 
-test('category is request-rendered and page two retains correct cards, metadata and canonical', async () => {
-  const page = categoryFixture();
-  assert.equal(page.dynamic, 'auto');
-  assert.equal(page.generateStaticParams, undefined);
-  const args = { params: Promise.resolve({ slug: 'abrasives' }), searchParams: Promise.resolve({ page: '2' }) };
-  const html = renderToStaticMarkup(await page.default(args));
-  assert.equal((html.match(/data-sku=/g) ?? []).length, 30);
-  assert.ok(html.includes('data-sku="SKU30"'));
-  assert.ok(html.includes('data-sku="SKU59"'));
-  assert.ok(!html.includes('data-sku="SKU0"'));
-  assert.ok(html.includes('href="/c/abrasives?page=3"'));
-  const meta = await page.generateMetadata(args);
-  assert.equal(meta.alternates.canonical, '/c/abrasives?page=2');
-  assert.ok(meta.title.includes('หน้า 2'));
+test('category routes use ISR revalidate=300, static page 1 without searchParams, and paginated /page/2 canonical', async () => {
+  const { pageOne, pageN } = categoryFixture();
+  assert.equal(pageOne.revalidate, 300);
+  assert.equal(pageN.revalidate, 300);
+  assert.ok(!read('apps/storefront/app/c/[slug]/page.tsx').includes('searchParams'));
+  assert.deepEqual(JSON.parse(JSON.stringify(await pageOne.generateStaticParams())), [{ slug: 'abrasives' }]);
+
+  const html1 = renderToStaticMarkup(await pageOne.default({ params: Promise.resolve({ slug: 'abrasives' }) }));
+  assert.equal((html1.match(/data-sku=/g) ?? []).length, 30);
+  assert.ok(html1.includes('data-sku="SKU0"'));
+  assert.ok(html1.includes('href="/c/abrasives/page/2"'));
+  const meta1 = await pageOne.generateMetadata({ params: Promise.resolve({ slug: 'abrasives' }) });
+  assert.equal(meta1.alternates.canonical, '/c/abrasives');
+
+  const args2 = { params: Promise.resolve({ slug: 'abrasives', page: '2' }) };
+  const html2 = renderToStaticMarkup(await pageN.default(args2));
+  assert.equal((html2.match(/data-sku=/g) ?? []).length, 30);
+  assert.ok(html2.includes('data-sku="SKU30"'));
+  assert.ok(html2.includes('data-sku="SKU59"'));
+  assert.ok(!html2.includes('data-sku="SKU0"'));
+  assert.ok(html2.includes('href="/c/abrasives/page/3"'));
+  const meta2 = await pageN.generateMetadata(args2);
+  assert.equal(meta2.alternates.canonical, '/c/abrasives/page/2');
+  assert.ok(meta2.title.includes('หน้า 2'));
 });
 
-test('invalid categories and out-of-range pages remain real not-found responses', async () => {
-  const page = categoryFixture();
-  await assert.rejects(page.default({ params: Promise.resolve({ slug: 'unknown' }), searchParams: Promise.resolve({}) }), /NOT_FOUND/);
-  await assert.rejects(page.default({ params: Promise.resolve({ slug: 'abrasives' }), searchParams: Promise.resolve({ page: '999' }) }), /NOT_FOUND/);
+test('invalid categories, /page/1 redirect, and out-of-range pages return clean responses', async () => {
+  const { pageOne, pageN } = categoryFixture();
+  await assert.rejects(async () => renderToStaticMarkup(await pageOne.default({ params: Promise.resolve({ slug: 'unknown' }) })), /NOT_FOUND/);
+  await assert.rejects(pageN.default({ params: Promise.resolve({ slug: 'abrasives', page: '1' }) }), /REDIRECT:\/c\/abrasives/);
+  await assert.rejects(async () => renderToStaticMarkup(await pageN.default({ params: Promise.resolve({ slug: 'abrasives', page: '999' }) })), /NOT_FOUND/);
+  await assert.rejects(pageN.default({ params: Promise.resolve({ slug: 'abrasives', page: 'abc' }) }), /NOT_FOUND/);
 });

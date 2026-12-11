@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { keywordsFromProducts, collectionArticle } from "@/lib/products";
 import { getCatalogGroupById as getGroupById, getCatalogProductsByGroup as getProductsByGroup } from "@/lib/catalogPages";
 import { getPrerenderGroupParams } from "@/lib/buildCatalog";
-import { compactSeoTitle, getOrg, ld, itemListLd, breadcrumbLd, SHOP, groupUrl } from "@/lib/seo";
+import { compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, SHOP, groupUrl } from "@/lib/seo";
 import CollectionArticle from "@/components/CollectionArticle";
 import { Breadcrumb } from "@/components/ui";
 import ProductViews from "@/components/ProductViews";
@@ -47,6 +48,7 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
 
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={ld(productGroupLd(group, products, org))} />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(itemListLd(products))} />
       <script
         type="application/ld+json"
@@ -87,15 +89,13 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
                   {crossSiteGuide.description}
                 </p>
               </div>
-              <a
+              <Link
                 href={crossSiteGuide.href}
-                target="_blank"
-                rel="noopener"
                 className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0C3C63] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#082F4D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0879BD]"
               >
                 {crossSiteGuide.cta}
-                <span aria-hidden="true">↗</span>
-              </a>
+                <span aria-hidden="true">→</span>
+              </Link>
             </div>
           </section>
         )}

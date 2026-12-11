@@ -295,8 +295,8 @@ export function SocialLinks() {
 export function Nav({ org }: { org: OrgInfo }) {
   return (
     <header className="sticky top-0 z-50 shadow-lg" style={{ background: NAVY }}>
-      <div className="relative max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex h-16 items-center gap-2 sm:gap-3">
-        <Link href="/" className="flex min-w-0 flex-1 items-center gap-2" aria-label="JNAC หน้าแรก">
+      <div className="relative max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex h-16 items-center justify-between gap-3">
+        <Link href="/" className="flex min-w-0 flex-1 items-center gap-2 xl:flex-initial xl:shrink-0" aria-label="JNAC หน้าแรก">
           {org.logo_url ? (
             <Image
               src={org.logo_url}
@@ -310,17 +310,17 @@ export function Nav({ org }: { org: OrgInfo }) {
           ) : (
             <span className="w-9 h-9 grid place-items-center font-bold flex-shrink-0 text-white">J</span>
           )}
-          <span className="hidden min-w-0 whitespace-normal text-sm font-bold leading-tight tracking-tight text-white md:block xl:text-base">
+          <span className="hidden min-w-0 truncate whitespace-nowrap text-sm font-bold tracking-tight text-white md:block xl:text-base">
             J NAC (THAILAND) CO.,LTD.
           </span>
         </Link>
-        <nav className="hidden items-center gap-3 text-xs font-semibold xl:flex 2xl:gap-4 2xl:text-sm" aria-label="เมนูหลัก">
+        <nav className="hidden items-center gap-4 text-xs font-semibold xl:mx-auto xl:flex xl:text-sm 2xl:gap-5" aria-label="เมนูหลัก">
           <Link href="/" className="whitespace-nowrap text-white/85 hover:text-white transition">หน้าแรก</Link>
           <Link href="/products" className="whitespace-nowrap text-white/85 hover:text-white transition">สินค้าทั้งหมด</Link>
-          <Link href="/compare" className="whitespace-nowrap text-white/85 hover:text-white transition">เปรียบเทียบสินค้า</Link>
+          <Link href="/compare" className="whitespace-nowrap text-white/85 hover:text-white transition">เปรียบเทียบ</Link>
           <Link href="/how-to-order" className="whitespace-nowrap text-white/85 hover:text-white transition">วิธีสั่งซื้อ</Link>
           <Link href="/knowledge" className="whitespace-nowrap text-white/85 hover:text-white transition">ศูนย์ความรู้</Link>
-          <a href="#contact" className="whitespace-nowrap text-white/85 hover:text-white transition">ติดต่อเรา</a>
+          <Link href="/contact" className="whitespace-nowrap text-white/85 hover:text-white transition">ติดต่อเรา</Link>
         </nav>
         <div className="flex flex-shrink-0 items-center gap-2 sm:gap-3">
           <MobileNavigation />
@@ -369,7 +369,7 @@ export function Footer({ org }: { org: OrgInfo }) {
           <div>
             <h3 className={underline}>ติดต่อเรา</h3>
             <ul className="space-y-2 text-sm text-white/75">
-              <li>📞 โทร: 02-101-5587, 08-0016-1700</li>
+              <li>📞 โทร: 02-101-5587, 08-0016-1700, 08-1144-2000</li>
               <li>📱 Line ID: @jnac</li>
               <li>📧 อีเมล: info@jnac.co.th, jnac.co.th@gmail.com</li>
               {org.address && <li>🏢 {org.address}</li>}
@@ -403,10 +403,13 @@ export function Footer({ org }: { org: OrgInfo }) {
             <h3 className={underline}>เมนูด่วน</h3>
             <ul className="space-y-2 text-sm">
               <li><Link href="/products" className="text-white/75 hover:text-white transition">สินค้าทั้งหมด</Link></li>
+              <li><Link href="/brands" className="text-white/75 hover:text-white transition">แบรนด์และโซลูชัน</Link></li>
               <li><Link href="/cnc-service" className="text-white/75 hover:text-white transition">บริการงาน CNC ครบวงจร</Link></li>
               <li><Link href="/how-to-order" className="text-white/75 hover:text-white transition">วิธีการสั่งซื้อ</Link></li>
               <li><Link href="/knowledge" className="text-white/75 hover:text-white transition">ศูนย์ความรู้ (AIO)</Link></li>
               <li><Link href="/compare" className="text-white/75 hover:text-white transition">เปรียบเทียบและเลือกสินค้า</Link></li>
+              <li><Link href="/about" className="text-white/75 hover:text-white transition">เกี่ยวกับ JNAC</Link></li>
+              <li><Link href="/contact" className="text-white/75 hover:text-white transition">ติดต่อเรา</Link></li>
             </ul>
           </div>
           <div>

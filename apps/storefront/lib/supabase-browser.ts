@@ -134,13 +134,20 @@ export async function getPortalProfile(force = false): Promise<PortalProfile | n
   if (!profilePromise || force) {
     const generation = ++profileGeneration;
     const pending = (async () => {
-      const { error: linkError } = await sb.rpc("link_my_customer_by_email");
-      if (linkError) throw new Error("profile_link_unavailable");
       const { data, error } = await sb.rpc("my_customer_profile");
       if (error) throw new Error("profile_unavailable");
       // A request started by user A must never render after a switch to B.
       if (generation !== profileGeneration || profileIdentity !== identity) return null;
-      const row = Array.isArray(data) ? data[0] : data;
+      let row = Array.isArray(data) ? data[0] : data;
+      if (!row) {
+        const { error: linkError } = await sb.rpc("link_my_customer_by_email");
+        if (linkError) throw new Error("profile_link_unavailable");
+        if (generation !== profileGeneration || profileIdentity !== identity) return null;
+        const { data: linkedData, error: linkedError } = await sb.rpc("my_customer_profile");
+        if (linkedError) throw new Error("profile_unavailable");
+        if (generation !== profileGeneration || profileIdentity !== identity) return null;
+        row = Array.isArray(linkedData) ? linkedData[0] : linkedData;
+      }
       return (row as PortalProfile | undefined) ?? null;
     })();
     profilePromise = pending;
