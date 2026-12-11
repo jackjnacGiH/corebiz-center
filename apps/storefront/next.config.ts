@@ -9,9 +9,10 @@ const nextConfig: NextConfig = {
   basePath,
   env: { NEXT_PUBLIC_SHOP_BASE_PATH: basePath },
   experimental: {
-    // Bound build-time catalog reads to two workers with two pages each.
-    cpus: 2,
-    staticGenerationMaxConcurrency: 2,
+    // Keep build-time static generation sequential so parallel routes do not
+    // contend on Supabase's view query timeout during CI prerendering.
+    cpus: 1,
+    staticGenerationMaxConcurrency: 1,
   },
   images: {
     qualities: [55, 65, 75],
@@ -24,16 +25,27 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{
-      source: "/catalog-images/:path*",
-      headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
-    }];
+    return [
+      {
+        source: "/catalog-images/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/downloads/:path*",
+        headers: [
+          { key: "Content-Disposition", value: "attachment" },
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
+    ];
   },
   async redirects() {
     return [
       // SEO continuity: the shop used to live under /shop.
       { source: "/shop", destination: "/", permanent: true },
       { source: "/shop/:path*", destination: "/:path*", permanent: true },
+      // Canonicalize legacy/alternate CNC route onto /cnc-service.
+      { source: "/services/cnc", destination: "/cnc-service", permanent: true },
       // The admin app (incl. embedded chat widget + customer links) moved to /center.
       { source: "/widget", destination: "/center/widget", permanent: false, basePath: false },
       { source: "/survey/:path*", destination: "/center/survey/:path*", permanent: false, basePath: false },

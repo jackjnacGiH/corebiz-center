@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import CatalogImage from "@/components/CatalogImage";
 import { catalogImageVariant } from "@/lib/catalogImages";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { getCatalogProductBySku as getProductBySku } from "@/lib/catalogPages";
 import { getPrerenderProductParams } from "@/lib/buildCatalog";
 import {
+  normalizeSku,
   imagesOf,
   productSummary,
   detailBullets,
@@ -76,8 +77,13 @@ export default async function ProductPage({
   params: Promise<{ sku: string }>;
 }) {
   const { sku } = await params;
+  const decodedSku = decodeURIComponent(sku);
   const [p, org] = await Promise.all([getProductBySku(decodeURIComponent(sku)), getOrg()]);
   if (!p) notFound();
+  const cleanSku = normalizeSku(p.sku);
+  if (cleanSku && decodedSku !== cleanSku) {
+    permanentRedirect(`/p/${encodeURIComponent(cleanSku)}`);
+  }
 
   const imgs = imagesOf(p);
   const summary = productSummary(p, org.business_name);
@@ -128,7 +134,7 @@ export default async function ProductPage({
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={ld(productLd(p, org))} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={ld(productLd(p, org, specs))} />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(faqLd(faqs))} />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(breadcrumbLd(crumbLdItems))} />
       <script
@@ -344,14 +350,12 @@ export default async function ProductPage({
             <p className="mt-3 max-w-3xl leading-relaxed text-neutral-700">
               {crossSiteGuide.description}
             </p>
-            <a
+            <Link
               href={crossSiteGuide.href}
-              target="_blank"
-              rel="noopener"
               className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[#0C3C63] px-5 py-3 font-semibold text-white transition hover:bg-[#082F4D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0879BD]"
             >
-              {crossSiteGuide.cta} ↗
-            </a>
+              {crossSiteGuide.cta} →
+            </Link>
           </section>
         )}
 

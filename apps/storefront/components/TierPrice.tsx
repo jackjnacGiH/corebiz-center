@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getPortalProfile, supabaseBrowser, type PortalProfile } from "@/lib/supabase-browser";
+import type { PortalProfile } from "@/lib/supabase-browser";
+import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-browser-session";
 
 /**
  * Member price hint on product pages. For a logged-in customer linked to a
@@ -13,15 +14,46 @@ export default function TierPrice({ price }: { price: number }) {
   const [p, setP] = useState<PortalProfile | null>(null);
   const [identityVersion, setIdentityVersion] = useState(0);
   useEffect(() => {
-    const { data } = supabaseBrowser().auth.onAuthStateChange(event => {
-      if (["SIGNED_IN","SIGNED_OUT","USER_UPDATED"].includes(event)) { setP(null); setIdentityVersion(version => version + 1); }
-    });
-    return () => data.subscription.unsubscribe();
+    let mounted = true;
+    let unsubscribe: (() => void) | undefined;
+    const initAuth = () => {
+      if (unsubscribe || !hasStoredSupabaseSession()) return;
+      void import("@/lib/supabase-browser").then(({ supabaseBrowser }) => {
+        if (!mounted || unsubscribe) return;
+        const { data } = supabaseBrowser().auth.onAuthStateChange((event) => {
+          if (!mounted) return;
+          if (["SIGNED_IN", "SIGNED_OUT", "USER_UPDATED"].includes(event)) {
+            setP(null);
+            setIdentityVersion((version) => version + 1);
+          }
+        });
+        unsubscribe = () => data.subscription.unsubscribe();
+        setIdentityVersion((version) => version + 1);
+      });
+    };
+    initAuth();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === SUPABASE_AUTH_STORAGE_KEY) initAuth();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", initAuth);
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", initAuth);
+    };
   }, []);
 
   useEffect(() => {
+    if (!hasStoredSupabaseSession()) return;
     let mounted = true;
-    getPortalProfile().then((prof) => { if (mounted) setP(prof); }, () => { if (mounted) setP(null); });
+    void import("@/lib/supabase-browser")
+      .then(({ getPortalProfile }) => getPortalProfile())
+      .then(
+        (prof) => { if (mounted) setP(prof); },
+        () => { if (mounted) setP(null); },
+      );
     return () => { mounted = false; };
   }, [identityVersion]);
 

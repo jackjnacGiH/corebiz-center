@@ -1,6 +1,6 @@
 import { supabase } from "./supabase";
 import { effectivePrice } from "./format";
-import { normalizeSku, type SProduct } from "./products";
+import { normalizeSku, type SGroup, type SProduct } from "./products";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 
@@ -8,6 +8,44 @@ export const SITE = "https://www.jnac.online";
 // Storefront now lives at the site root (was /shop). Kept as a named export so
 // all the URL builders below stay one-line.
 export const SHOP = SITE;
+
+export const OFFICIAL_TAX_ID = "0115561012346";
+export const OFFICIAL_EMAIL = "info@jnac.co.th";
+export const OFFICIAL_ALT_EMAIL = "jnac.co.th@gmail.com";
+export const OFFICIAL_PHONES_DISPLAY = ["02-101-5587", "08-0016-1700", "08-1144-2000"] as const;
+export const OFFICIAL_PHONES_E164 = ["+66-2-101-5587", "+66-80-016-1700", "+66-81-144-2000"] as const;
+export const OFFICIAL_ADDRESS =
+  "เลขที่ 84 หมู่ 2 ซ.สุนทรวิภาค ถ.บางพลี - ตำหรุ ต.แพรกษาใหม่ อ.เมือง จ.สมุทรปราการ 10280";
+
+export const COMPANY_ALTERNATE_NAMES = [
+  "JNAC",
+  "J NAC",
+  "J NAC (Thailand) Co., Ltd.",
+  "J NAC (THAILAND) CO.,LTD.",
+  "บจก. เจ แนค (ประเทศไทย)",
+] as const;
+
+export const SAME_AS_URLS = [
+  "https://www.jnac.co.th",
+  "https://line.me/R/ti/p/@jnac",
+  "https://www.facebook.com/jnacthailand",
+  "https://www.tiktok.com/@jnac",
+  "https://www.youtube.com/@jnac",
+  "https://www.instagram.com/jnac",
+  "https://x.com/jnac",
+  "https://goo.gl/maps/yBSsrexnAi42",
+] as const;
+
+export const KNOWS_ABOUT = [
+  "วัสดุงานขัดอุตสาหกรรม",
+  "จานทรายซ้อน Flap Disc",
+  "กระดาษทรายกลมและแผ่น MIRKA และ KLINGSPOR",
+  "กระดาษทรายกลมหลังไฟเบอร์ Fiber Disc",
+  "ใยขัดสังเคราะห์สก๊อตไบร์ทและขนแกะขัดเงา",
+  "เครื่องมือช่างและโรงงาน (Tools)",
+  "พลาสติกวิศวกรรม (Engineering Plastics)",
+  "บริการงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ CNC ครบวงจร",
+] as const;
 
 /** Keep page titles concise enough to fit the global " | JNAC" suffix. */
 export function compactSeoTitle(value: string, maxLength = 55): string {
@@ -28,10 +66,10 @@ export interface OrgInfo {
 
 const FALLBACK_ORG: OrgInfo = {
   business_name: "บริษัท เจ แนค (ประเทศไทย) จำกัด",
-  address: null,
-  tax_id: null,
-  phone: null,
-  email: null,
+  address: OFFICIAL_ADDRESS,
+  tax_id: OFFICIAL_TAX_ID,
+  phone: OFFICIAL_PHONES_DISPLAY.join(", "),
+  email: OFFICIAL_EMAIL,
   website: SITE,
   logo_url: null,
 };
@@ -81,25 +119,43 @@ export function groupUrl(id: string): string {
   return `${SHOP}/g/${encodeURIComponent(id)}`;
 }
 
+function buildContactPoints(org: OrgInfo) {
+  const email = org.email || OFFICIAL_EMAIL;
+  return OFFICIAL_PHONES_E164.map((telephone, idx) => ({
+    "@type": "ContactPoint",
+    contactType: idx === 0 ? "customer service" : "sales",
+    telephone,
+    ...(idx === 0 ? { email } : {}),
+    areaServed: "TH",
+    availableLanguage: ["th", "en"],
+  }));
+}
+
+function buildPostalAddress(org: OrgInfo) {
+  return {
+    "@type": "PostalAddress",
+    streetAddress: org.address || OFFICIAL_ADDRESS,
+    addressLocality: "อำเภอเมืองสมุทรปราการ",
+    addressRegion: "สมุทรปราการ",
+    postalCode: "10280",
+    addressCountry: "TH",
+  };
+}
+
 export function organizationLd(org: OrgInfo) {
   return {
     "@context": "https://schema.org",
     "@type": "Organization",
+    "@id": `${SITE}/#organization`,
     name: org.business_name,
+    alternateName: [...COMPANY_ALTERNATE_NAMES],
     url: SITE,
     ...(org.logo_url ? { logo: org.logo_url } : {}),
-    ...(org.phone || org.email
-      ? {
-          contactPoint: {
-            "@type": "ContactPoint",
-            contactType: "sales",
-            ...(org.phone ? { telephone: org.phone } : {}),
-            ...(org.email ? { email: org.email } : {}),
-            areaServed: "TH",
-            availableLanguage: ["th", "en"],
-          },
-        }
-      : {}),
+    taxID: org.tax_id || OFFICIAL_TAX_ID,
+    address: buildPostalAddress(org),
+    sameAs: [...SAME_AS_URLS],
+    knowsAbout: [...KNOWS_ABOUT],
+    contactPoint: buildContactPoints(org),
   };
 }
 
@@ -107,15 +163,16 @@ export function localBusinessLd(org: OrgInfo) {
   return {
     "@context": "https://schema.org",
     "@type": "Store",
+    "@id": `${SHOP}/#store`,
     name: org.business_name,
+    alternateName: [...COMPANY_ALTERNATE_NAMES],
     url: SHOP,
     ...(org.logo_url ? { image: org.logo_url } : {}),
-    ...(org.phone ? { telephone: org.phone } : {}),
-    ...(org.email ? { email: org.email } : {}),
-    ...(org.address
-      ? { address: { "@type": "PostalAddress", streetAddress: org.address, addressCountry: "TH" } }
-      : {}),
-    ...(org.tax_id ? { taxID: org.tax_id } : {}),
+    telephone: org.phone || OFFICIAL_PHONES_E164[0],
+    email: org.email || OFFICIAL_EMAIL,
+    address: buildPostalAddress(org),
+    taxID: org.tax_id || OFFICIAL_TAX_ID,
+    sameAs: [...SAME_AS_URLS],
   };
 }
 
@@ -123,10 +180,12 @@ export function websiteLd() {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
+    "@id": `${SITE}/#website`,
     name: "JNAC",
-    alternateName: "J NAC (Thailand) Co., Ltd.",
+    alternateName: [...COMPANY_ALTERNATE_NAMES],
     url: SITE,
     inLanguage: "th-TH",
+    publisher: { "@id": `${SITE}/#organization` },
     potentialAction: {
       "@type": "SearchAction",
       target: `${SITE}/search?q={search_term_string}`,
@@ -135,30 +194,148 @@ export function websiteLd() {
   };
 }
 
-export function productLd(p: SProduct, org: OrgInfo) {
+export function productLd(p: SProduct, org: OrgInfo, specs?: [string, string][]) {
   const price = effectivePrice(p);
+  const url = productUrl(p.sku);
   const images = Array.isArray(p.images)
     ? (p.images.filter((x) => typeof x === "string") as string[])
     : [];
+  const additionalProperty = (specs ?? [])
+    .filter(([k, v]) => k !== "รหัสสินค้า (SKU)" && v.trim() !== "")
+    .map(([name, value]) => ({
+      "@type": "PropertyValue",
+      name,
+      value,
+    }));
+
   return {
     "@context": "https://schema.org/",
     "@type": "Product",
     name: p.name_th,
+    url,
     ...(images.length ? { image: images } : {}),
     description: (p.description_th || p.name_th).slice(0, 500),
     sku: normalizeSku(p.sku),
     ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
     ...(p.category_name_th ? { category: p.category_name_th } : {}),
+    ...(additionalProperty.length ? { additionalProperty } : {}),
     offers: {
       "@type": "Offer",
-      url: productUrl(p.sku),
+      url,
       priceCurrency: "THB",
       price: String(price),
       availability: p.in_stock
         ? "https://schema.org/InStock"
         : "https://schema.org/PreOrder",
       itemCondition: "https://schema.org/NewCondition",
-      seller: { "@type": "Organization", name: org.business_name },
+      areaServed: "TH",
+      ...(p.min_order_qty && p.min_order_qty > 1
+        ? {
+            eligibleQuantity: {
+              "@type": "QuantitativeValue",
+              minValue: p.min_order_qty,
+              ...(p.unit ? { unitText: p.unit } : {}),
+            },
+          }
+        : {}),
+      seller: { "@type": "Organization", name: org.business_name, url: SITE },
+    },
+  };
+}
+
+export function productGroupLd(group: SGroup, products: SProduct[], org: OrgInfo) {
+  const url = groupUrl(group.id);
+  const prices = products.map((p) => effectivePrice(p)).filter((n) => Number.isFinite(n) && n > 0);
+  const brands = Array.from(new Set(products.map((p) => (p.brand || "").trim()).filter(Boolean)));
+  const anyInStock = products.some((p) => p.in_stock);
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "ProductGroup",
+    name: group.name,
+    description:
+      (group.description && group.description.trim()) ||
+      `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
+    url,
+    productGroupID: group.id,
+    ...(group.cover_image ? { image: group.cover_image } : {}),
+    ...(brands.length === 1 ? { brand: { "@type": "Brand", name: brands[0] } } : {}),
+    ...(prices.length > 0
+      ? {
+          offers: {
+            "@type": "AggregateOffer",
+            url,
+            priceCurrency: "THB",
+            lowPrice: String(Math.min(...prices)),
+            highPrice: String(Math.max(...prices)),
+            offerCount: products.length,
+            availability: anyInStock ? "https://schema.org/InStock" : "https://schema.org/PreOrder",
+            seller: { "@type": "Organization", name: org.business_name, url: SITE },
+          },
+        }
+      : {}),
+    hasVariant: products.slice(0, 50).map((p) => ({
+      "@type": "Product",
+      sku: normalizeSku(p.sku),
+      name: p.name_th,
+      url: productUrl(p.sku),
+    })),
+  };
+}
+
+export function howToLd({
+  name,
+  description,
+  url,
+  steps,
+}: {
+  name: string;
+  description: string;
+  url: string;
+  steps: readonly [string, string][];
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    name,
+    description,
+    url,
+    inLanguage: "th-TH",
+    step: steps.map(([stepName, text], idx) => ({
+      "@type": "HowToStep",
+      position: idx + 1,
+      name: stepName,
+      text,
+    })),
+  };
+}
+
+export function serviceLd({
+  name,
+  description,
+  url,
+  serviceType,
+  org,
+}: {
+  name: string;
+  description: string;
+  url: string;
+  serviceType: string[];
+  org: OrgInfo;
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "Service",
+    name,
+    description,
+    url,
+    serviceType,
+    areaServed: "TH",
+    provider: {
+      "@type": "Organization",
+      "@id": `${SITE}/#organization`,
+      name: org.business_name,
+      url: SITE,
     },
   };
 }

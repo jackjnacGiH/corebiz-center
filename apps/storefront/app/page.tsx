@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { getOrg, SITE } from "@/lib/seo";
+import { getOrg } from "@/lib/seo";
 import OpenChatButton from "@/components/OpenChatButton";
+import { BRAND_INDUSTRY_PAGES } from "@/lib/brandIndustryPages";
 
 export const revalidate = 300;
 
@@ -30,11 +31,11 @@ const FEATURES: [string, string, string][] = [
   ["📦", "ตรวจสถานะก่อนสั่งซื้อ", "ดูสถานะพร้อมขายหรือสั่งผลิตจากรายการสินค้า แล้วส่งคำขอใบเสนอราคาเพื่อยืนยันรายละเอียด"],
 ];
 
-const CATS: { icon: string; color: string; title: string; desc: string; href: string; external?: boolean }[] = [
+const CATS: { icon: string; color: string; title: string; desc: string; href: string; cta?: string }[] = [
   { icon: "🔥", color: "#fca5a5", title: "ขัด ตัด เจียร", desc: "กระดาษทราย ใบตัด ใบเจียร ล้อทราย ใยขัด หินขัด ลูกขัด และวัสดุสิ้นเปลืองสำหรับงานอุตสาหกรรม", href: "/c/abrasives" },
   { icon: "⚙️", color: "#93c5fd", title: "เครื่องมือ Tool", desc: "เครื่องมือช่าง เครื่องมือโรงงาน อุปกรณ์ฮาร์ดแวร์ และ Tool สำหรับงานผลิต ซ่อมบำรุง และงานหน้างาน", href: "/c/tools" },
   { icon: "🛠️", color: "#fdba74", title: "พลาสติกวิศวกรรม", desc: "วัสดุพลาสติกวิศวกรรมสำหรับงานอุตสาหกรรม งานเครื่องจักร งานรับแรงเสียดทาน และชิ้นส่วนเฉพาะทาง", href: "/c/engineering-plastics" },
-  { icon: "✨", color: "#86efac", title: "บริการงาน CNC ครบวงจร", desc: "รับผลิตงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ ชิ้นส่วนเครื่องจักร และอะไหล่แต่งตามสั่ง", href: `${SITE}/widget`, external: true },
+  { icon: "✨", color: "#86efac", title: "บริการงาน CNC ครบวงจร", desc: "รับผลิตงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ ชิ้นส่วนเครื่องจักร และอะไหล่แต่งตามสั่ง", href: "/cnc-service", cta: "ดูรายละเอียดบริการ →" },
 ];
 
 export default async function Home() {
@@ -159,23 +160,54 @@ export default async function Home() {
                     <h3 className="text-lg font-bold" style={{ color: NAVY }}>{c.title}</h3>
                     <p className="mt-1 text-sm text-neutral-600 leading-relaxed">{c.desc}</p>
                     <span className="mt-4 inline-block font-semibold" style={{ color: BRAND }}>
-                      ดูสินค้าทั้งหมด →
+                      {c.cta ?? "ดูสินค้าทั้งหมด →"}
                     </span>
                   </div>
                 </>
               );
               const cls =
                 "block bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1.5 transition";
-              return c.external ? (
-                <a key={c.title} href={c.href} target="_blank" rel="noopener noreferrer" className={cls}>
-                  {inner}
-                </a>
-              ) : (
+              return (
                 <Link key={c.title} href={c.href} className={cls}>
                   {inner}
                 </Link>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* Brands & Industry Solutions */}
+      <section className="bg-white px-4 sm:px-6 lg:px-8 py-14 sm:py-16" aria-labelledby="brands-solutions-heading">
+        <div className="max-w-7xl mx-auto">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 id="brands-solutions-heading" className="text-2xl sm:text-3xl font-extrabold" style={{ color: NAVY }}>
+                แบรนด์ชั้นนำและโซลูชันตามอุตสาหกรรม
+              </h2>
+              <p className="mt-2 text-neutral-600">
+                เลือกดูสินค้าและแนวทางคัดสเปกแยกตามแบรนด์และลักษณะงานโรงงานจริง
+              </p>
+            </div>
+            <Link href="/brands" className="font-semibold text-[#0879BD] hover:underline">
+              ดูแบรนด์และโซลูชันทั้งหมด →
+            </Link>
+          </div>
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {BRAND_INDUSTRY_PAGES.map((item) => (
+              <Link
+                key={item.slug}
+                href={`/brands/${item.slug}`}
+                className="rounded-2xl border border-neutral-200 bg-neutral-50 p-6 transition hover:border-[#0879BD] hover:bg-white hover:shadow-md"
+              >
+                <span className="text-xs font-bold uppercase tracking-wide text-[#0879BD]">
+                  {item.kind === "brand" ? "แบรนด์อุตสาหกรรม" : "โซลูชันเฉพาะทาง"}
+                </span>
+                <h3 className="mt-1.5 text-lg font-bold" style={{ color: NAVY }}>{item.name}</h3>
+                <p className="mt-2 text-sm text-neutral-600 line-clamp-2 leading-relaxed">{item.description}</p>
+                <span className="mt-3 inline-block text-sm font-semibold text-[#0879BD]">ดูสินค้าและคู่มือ →</span>
+              </Link>
+            ))}
           </div>
         </div>
       </section>

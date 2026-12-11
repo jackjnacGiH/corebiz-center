@@ -210,18 +210,16 @@ export default async function ComparisonPage({ params }: { params: Promise<{ slu
               <h2 id="expert-articles" className="text-2xl font-bold text-[#0C3C63]">อ่านบทความผู้เชี่ยวชาญจาก J NAC</h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {relatedArticles.map((article) => (
-                  <a
+                  <Link
                     key={article.href}
                     href={article.href}
-                    target="_blank"
-                    rel="noopener"
                     className="rounded-xl border border-sky-200 bg-white p-5 transition hover:bg-sky-50"
                   >
                     <p className="text-xs font-bold uppercase tracking-wide text-[#0879BD]">{article.eyebrow}</p>
                     <h3 className="mt-2 font-bold text-[#0C3C63]">{article.title}</h3>
                     <p className="mt-2 text-sm leading-relaxed text-neutral-700">{article.description}</p>
-                    <span className="mt-3 inline-block font-semibold text-[#0879BD]">{article.cta} ↗</span>
-                  </a>
+                    <span className="mt-3 inline-block font-semibold text-[#0879BD]">{article.cta} →</span>
+                  </Link>
                 ))}
               </div>
             </section>

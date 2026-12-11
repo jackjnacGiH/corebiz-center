@@ -249,7 +249,22 @@ function postSize(open: boolean) {
     } catch { /* postMessage rejected by parent, ignore */ }
 }
 
+export function shouldRedirectStandaloneWidgetToCnc(
+    win: Pick<Window, 'self' | 'top' | 'location'> | undefined,
+): boolean {
+    if (!win) return false;
+    try {
+        return win.self === win.top && !win.location.search;
+    } catch {
+        // Cross-origin frame access throws -> definitely embedded in an iframe.
+        return false;
+    }
+}
+
 export default function CustomerChat() {
+    const redirectToCnc = shouldRedirectStandaloneWidgetToCnc(
+        typeof window !== 'undefined' ? window : undefined,
+    );
     const cfg = readConfig();
     const { pos, offset, label } = cfg;
     const isLeft = pos === 'bl' || pos === 'tl';
@@ -293,7 +308,13 @@ export default function CustomerChat() {
 
     // Make body transparent so the host page (jnac.co.th) shows through
     // when this widget is embedded via iframe. Restored on unmount.
+    // If opened standalone without widget params (e.g. legacy CNC card link),
+    // redirect to the dedicated /cnc-service page instead.
     useEffect(() => {
+        if (redirectToCnc) {
+            window.location.replace('/cnc-service');
+            return;
+        }
         const prevBg = document.body.style.background;
         const prevHtmlBg = document.documentElement.style.background;
         document.body.style.background = 'transparent';
@@ -302,7 +323,7 @@ export default function CustomerChat() {
             document.body.style.background = prevBg;
             document.documentElement.style.background = prevHtmlBg;
         };
-    }, []);
+    }, [redirectToCnc]);
 
     // Send size hint to parent whenever open state changes
     useEffect(() => {
@@ -571,6 +592,8 @@ export default function CustomerChat() {
         width: 'min(380px, calc(100vw - 32px))',
         height: 'min(560px, calc(100vh - 120px))',
     };
+
+    if (redirectToCnc) return null;
 
     return (
         <div className={`fixed ${rootCornerClass} z-[2147483646] pointer-events-none`}>

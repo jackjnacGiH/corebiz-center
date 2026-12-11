@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useCart } from "./CartProvider";
 import { formatTHB } from "@/lib/format";
-import { supabaseBrowser, getPortalProfile } from "@/lib/supabase-browser";
+import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-browser-session";
 
 const BRAND = "#1696F4";
 const FN_URL = "https://owoedccmuqnzdtxvywgt.supabase.co/functions/v1/storefront-quote";
@@ -11,6 +11,12 @@ const ANON =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im93b2VkY2NtdXFuemR0eHZ5d2d0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIzNTMyOTQsImV4cCI6MjA4NzkyOTI5NH0.OfOaHTsJx-M36N5G54PjC4n-8-qZVQNVUuLdb10RO4M";
 
 export default function CartDrawer() {
+  const { hasOpened } = useCart();
+  if (!hasOpened) return null;
+  return <CartDrawerPanel />;
+}
+
+function CartDrawerPanel() {
   const { items, subtotal, count, setQty, remove, clear, open, setOpen } = useCart();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -27,25 +33,57 @@ export default function CartDrawer() {
   const [profileVersion, setProfileVersion] = useState(0);
 
   useEffect(() => {
+    let mounted = true;
+    let unsubscribe: (() => void) | undefined;
     let identity: string | null | undefined;
-    const { data } = supabaseBrowser().auth.onAuthStateChange((_event, session) => {
-      const next = session?.user.id ?? null;
-      if (identity !== undefined && identity !== next) {
-        setName(""); setPhone(""); setCompany(""); setEmail(""); setNote(""); setDoneCode(null);
-        setMember(false); setMemberPct(0); setMemberTier(""); setMemberPending(false);
-        setProfileVersion(version => version + 1);
+    const initAuth = () => {
+      if (unsubscribe || !hasStoredSupabaseSession()) return;
+      void import("@/lib/supabase-browser").then(({ supabaseBrowser }) => {
+        if (!mounted || unsubscribe) return;
+        const { data } = supabaseBrowser().auth.onAuthStateChange((_event, session) => {
+          if (!mounted) return;
+          const next = session?.user.id ?? null;
+          if (identity !== undefined && identity !== next) {
+            setName(""); setPhone(""); setCompany(""); setEmail(""); setNote(""); setDoneCode(null);
+            setMember(false); setMemberPct(0); setMemberTier(""); setMemberPending(false);
+            setProfileVersion((version) => version + 1);
+          }
+          identity = next;
+        });
+        unsubscribe = () => data.subscription.unsubscribe();
+      });
+    };
+    initAuth();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === SUPABASE_AUTH_STORAGE_KEY) {
+        initAuth();
+        if (hasStoredSupabaseSession()) setProfileVersion((v) => v + 1);
       }
-      identity = next;
-    });
-    return () => data.subscription.unsubscribe();
+    };
+    const onFocus = () => {
+      if (!unsubscribe && hasStoredSupabaseSession()) {
+        initAuth();
+        setProfileVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   // Logged-in member → prefill the contact form from their portal profile
   // (only fields still empty, so anything they typed is never overwritten).
   useEffect(() => {
-    if (!open) return;
+    if (!open || !hasStoredSupabaseSession()) return;
     let live = true;
     void (async () => {
+      const { supabaseBrowser, getPortalProfile } = await import("@/lib/supabase-browser");
+      if (!live) return;
       const p = await getPortalProfile();
       if (!live) return;
       if (p) {
@@ -82,8 +120,12 @@ export default function CartDrawer() {
     try {
       // Members send their own JWT so the quote is linked to their CRM
       // customer (and their tier discount is applied server-side).
-      const { data: sess } = await supabaseBrowser().auth.getSession();
-      const bearer = sess.session?.access_token ?? ANON;
+      let bearer = ANON;
+      if (hasStoredSupabaseSession()) {
+        const { supabaseBrowser } = await import("@/lib/supabase-browser");
+        const { data: sess } = await supabaseBrowser().auth.getSession();
+        bearer = sess.session?.access_token ?? ANON;
+      }
       const res = await fetch(FN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: ANON, Authorization: `Bearer ${bearer}` },

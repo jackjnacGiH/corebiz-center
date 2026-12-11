@@ -72,17 +72,18 @@ test('public company identity is cached 300s and failed reads do not poison the 
   assert.equal(selected,'business_name,address,tax_id,phone,email,website,logo_url');
 });
 
-test('protected revalidation expires both shared data tags only after the existing secret check',async()=>{
+test('protected revalidation triggers SWR tag revalidation only after the existing secret check and drops GET',async()=>{
   for(const [secret,supplied,expected] of [[undefined,'x',503],['fixture-secret','wrong',401],['fixture-secret','fixture-secret',200]]) {
     const calls=[];
     const route=load('app/api/revalidate/route.ts',{
       'next/server':{NextResponse:{json:(body,options)=>({body,status:options?.status??200})}},
       'next/cache':{revalidatePath:(...args)=>calls.push(['path',...args]),revalidateTag:(...args)=>calls.push(['tag',...args])},
     },{process:{env:{REVALIDATE_SECRET:secret}}});
+    assert.equal(route.GET,undefined);
     const response=await route.POST({nextUrl:new URL('https://fixture.test/api/revalidate'),headers:new Headers({'x-revalidate-secret':supplied})});
     assert.equal(response.status,expected);
     if(expected!==200)assert.equal(calls.length,0);
-    else {assert.equal(calls[0][1],'/');assert.deepEqual(calls.slice(1).map(x=>x[1]),['storefront-public-catalog','storefront-org']);assert.ok(calls.slice(1).every(x=>x[2].expire===0));}
+    else {assert.equal(calls.some(x=>x[0]==='path'),false);assert.deepEqual(calls.map(x=>[x[1],x[2]]),[['storefront-public-catalog','max'],['storefront-org','max']]);}
   }
 });
 

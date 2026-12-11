@@ -69,16 +69,25 @@ async function readAll<T>(query: () => { range: (from: number, to: number) => Pr
   }
 }
 
+const isBuildPhase = () =>
+  typeof process !== "undefined" && process.env?.NEXT_PHASE === "phase-production-build";
+
+let buildProductsPromise: Promise<SProduct[]> | undefined;
+let buildCategoriesPromise: Promise<SCategory[]> | undefined;
+let buildGroupsPromise: Promise<SGroup[]> | undefined;
+
 export async function getAllProducts(): Promise<SProduct[]> {
-  return (await readAll<SProduct>(() => supabase.from("storefront_products").select(SELECT)
-    .order("is_featured", { ascending: false }).order("name_th").order("id"))).map(sanitizePublicProduct);
+  const rows = await getPrerenderProducts();
+  return [...rows].sort((a, b) => (b.is_featured ? 1 : 0) - (a.is_featured ? 1 : 0));
 }
 
 // Build-only bulk read: group pages must retain the database's name/id order.
 // The normal catalog keeps its existing featured-first ordering above.
 export async function getPrerenderProducts(): Promise<SProduct[]> {
-  return (await readAll<SProduct>(() => supabase.from("storefront_products").select(SELECT)
-    .order("name_th").order("id"))).map(sanitizePublicProduct);
+  const read = () => readAll<SProduct>(() => supabase.from("storefront_products").select(SELECT)
+    .order("name_th").order("id")).then(rows => rows.map(sanitizePublicProduct));
+  if (!isBuildPhase()) return read();
+  return (buildProductsPromise ??= read());
 }
 
 export async function getProductBySku(sku: string): Promise<SProduct | null> {
@@ -96,8 +105,10 @@ export async function getProductBySku(sku: string): Promise<SProduct | null> {
 }
 
 export async function getCategories(): Promise<SCategory[]> {
-  return readAll<SCategory>(() => supabase.from("categories").select("slug,name_th,name_en")
+  const read = () => readAll<SCategory>(() => supabase.from("categories").select("slug,name_th,name_en")
     .eq("is_active", true).order("sort_order").order("id"));
+  if (!isBuildPhase()) return read();
+  return (buildCategoriesPromise ??= read());
 }
 
 export async function getProductsByCategory(slug: string): Promise<SProduct[]> {
@@ -123,7 +134,9 @@ export async function searchProducts(q: string): Promise<SProduct[]> {
 }
 
 export async function getGroups(): Promise<SGroup[]> {
-  return readAll<SGroup>(() => supabase.from("product_groups").select("id,name,cover_image,description").order("name").order("id"));
+  const read = () => readAll<SGroup>(() => supabase.from("product_groups").select("id,name,cover_image,description").order("name").order("id"));
+  if (!isBuildPhase()) return read();
+  return (buildGroupsPromise ??= read());
 }
 
 export async function getGroupById(id: string): Promise<SGroup | null> {

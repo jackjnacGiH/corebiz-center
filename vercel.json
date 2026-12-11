@@ -26,6 +26,44 @@
           "value": "public, max-age=31536000, immutable"
         }
       ]
+    },
+    {
+      "source": "/center",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/center/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/center/widget",
+      "has": [
+        {
+          "type": "header",
+          "key": "sec-fetch-dest",
+          "value": "document"
+        }
+      ],
+      "missing": [
+        { "type": "query", "key": "pos" },
+        { "type": "query", "key": "open" },
+        { "type": "query", "key": "offset" },
+        { "type": "query", "key": "label" }
+      ],
+      "destination": "/cnc-service",
+      "permanent": false
     }
   ]
 }

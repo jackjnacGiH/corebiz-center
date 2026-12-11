@@ -9,6 +9,8 @@ const LINKS = [
   { href: "/compare", label: "เปรียบเทียบและเลือกสินค้า" },
   { href: "/how-to-order", label: "วิธีการสั่งซื้อ" },
   { href: "/knowledge", label: "ศูนย์ความรู้" },
+  { href: "/about", label: "เกี่ยวกับเรา" },
+  { href: "/contact", label: "ติดต่อเรา" },
 ];
 
 export default function MobileNavigation() {
@@ -67,13 +69,6 @@ export default function MobileNavigation() {
                 {link.label}
               </Link>
             ))}
-            <a
-              href="#contact"
-              className="rounded-lg px-4 py-3 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              onClick={() => setOpen(false)}
-            >
-              ติดต่อเรา
-            </a>
           </div>
         </div>
       )}

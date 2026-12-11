@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useCart } from "./CartProvider";
+import { useCartActions } from "./CartProvider";
 
 const BRAND = "#1696F4";
 
@@ -13,7 +13,7 @@ export default function AddToCartButton(props: {
   image: string | null;
   moq: number;
 }) {
-  const { add } = useCart();
+  const { add } = useCartActions();
   const [added, setAdded] = useState(false);
 
   return (
