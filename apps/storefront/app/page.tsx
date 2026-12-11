@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { getOrg, SITE } from "@/lib/seo";
+import { getOrg } from "@/lib/seo";
 import OpenChatButton from "@/components/OpenChatButton";
 
 export const revalidate = 300;
@@ -30,11 +30,11 @@ const FEATURES: [string, string, string][] = [
   ["📦", "ตรวจสถานะก่อนสั่งซื้อ", "ดูสถานะพร้อมขายหรือสั่งผลิตจากรายการสินค้า แล้วส่งคำขอใบเสนอราคาเพื่อยืนยันรายละเอียด"],
 ];
 
-const CATS: { icon: string; color: string; title: string; desc: string; href: string; external?: boolean }[] = [
+const CATS: { icon: string; color: string; title: string; desc: string; href: string; cta?: string }[] = [
   { icon: "🔥", color: "#fca5a5", title: "ขัด ตัด เจียร", desc: "กระดาษทราย ใบตัด ใบเจียร ล้อทราย ใยขัด หินขัด ลูกขัด และวัสดุสิ้นเปลืองสำหรับงานอุตสาหกรรม", href: "/c/abrasives" },
   { icon: "⚙️", color: "#93c5fd", title: "เครื่องมือ Tool", desc: "เครื่องมือช่าง เครื่องมือโรงงาน อุปกรณ์ฮาร์ดแวร์ และ Tool สำหรับงานผลิต ซ่อมบำรุง และงานหน้างาน", href: "/c/tools" },
   { icon: "🛠️", color: "#fdba74", title: "พลาสติกวิศวกรรม", desc: "วัสดุพลาสติกวิศวกรรมสำหรับงานอุตสาหกรรม งานเครื่องจักร งานรับแรงเสียดทาน และชิ้นส่วนเฉพาะทาง", href: "/c/engineering-plastics" },
-  { icon: "✨", color: "#86efac", title: "บริการงาน CNC ครบวงจร", desc: "รับผลิตงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ ชิ้นส่วนเครื่องจักร และอะไหล่แต่งตามสั่ง", href: `${SITE}/widget`, external: true },
+  { icon: "✨", color: "#86efac", title: "บริการงาน CNC ครบวงจร", desc: "รับผลิตงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ ชิ้นส่วนเครื่องจักร และอะไหล่แต่งตามสั่ง", href: "/cnc-service", cta: "ดูรายละเอียดบริการ →" },
 ];
 
 export default async function Home() {
@@ -159,18 +159,14 @@ export default async function Home() {
                     <h3 className="text-lg font-bold" style={{ color: NAVY }}>{c.title}</h3>
                     <p className="mt-1 text-sm text-neutral-600 leading-relaxed">{c.desc}</p>
                     <span className="mt-4 inline-block font-semibold" style={{ color: BRAND }}>
-                      ดูสินค้าทั้งหมด →
+                      {c.cta ?? "ดูสินค้าทั้งหมด →"}
                     </span>
                   </div>
                 </>
               );
               const cls =
                 "block bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1.5 transition";
-              return c.external ? (
-                <a key={c.title} href={c.href} target="_blank" rel="noopener noreferrer" className={cls}>
-                  {inner}
-                </a>
-              ) : (
+              return (
                 <Link key={c.title} href={c.href} className={cls}>
                   {inner}
                 </Link>

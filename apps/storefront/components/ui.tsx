@@ -403,6 +403,7 @@ export function Footer({ org }: { org: OrgInfo }) {
             <h3 className={underline}>เมนูด่วน</h3>
             <ul className="space-y-2 text-sm">
               <li><Link href="/products" className="text-white/75 hover:text-white transition">สินค้าทั้งหมด</Link></li>
+              <li><Link href="/cnc-service" className="text-white/75 hover:text-white transition">บริการงาน CNC ครบวงจร</Link></li>
               <li><Link href="/how-to-order" className="text-white/75 hover:text-white transition">วิธีการสั่งซื้อ</Link></li>
               <li><Link href="/knowledge" className="text-white/75 hover:text-white transition">ศูนย์ความรู้ (AIO)</Link></li>
               <li><Link href="/compare" className="text-white/75 hover:text-white transition">เปรียบเทียบและเลือกสินค้า</Link></li>

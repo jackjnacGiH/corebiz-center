@@ -25,6 +25,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SHOP}/how-to-order`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${SHOP}/knowledge`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${SHOP}/compare`, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SHOP}/cnc-service`, changeFrequency: "monthly", priority: 0.8 },
     ...COMPARISON_SLUGS.map((slug) => ({
       url: `${SHOP}/compare/${slug}`,
       changeFrequency: "monthly" as const,
