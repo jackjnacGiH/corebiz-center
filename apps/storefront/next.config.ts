@@ -9,10 +9,10 @@ const nextConfig: NextConfig = {
   basePath,
   env: { NEXT_PUBLIC_SHOP_BASE_PATH: basePath },
   experimental: {
-    // Keep build-time catalog reads to one worker so parallel static pages do not
-    // contend on Supabase's view query timeout during prerendering.
+    // Keep build-time static generation sequential so parallel routes do not
+    // contend on Supabase's view query timeout during CI prerendering.
     cpus: 1,
-    staticGenerationMaxConcurrency: 2,
+    staticGenerationMaxConcurrency: 1,
   },
   images: {
     qualities: [55, 65, 75],
