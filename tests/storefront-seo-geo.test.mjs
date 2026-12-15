@@ -201,8 +201,8 @@ test('robots.ts allows major AI crawlers and blocks private paths /account, /api
   assert.deepEqual(cfg.rules[0].disallow, ['/account', '/api/', '/center']);
 });
 
-test('category page route omits searchParams and exports ISR revalidate = 300', () => {
+test('category page route omits searchParams and exports ISR revalidate = 1800', () => {
   const cSlugCode = read('apps/storefront/app/c/[slug]/page.tsx');
   assert.ok(!cSlugCode.includes('searchParams'));
-  assert.ok(cSlugCode.includes('export const revalidate = 300'));
+  assert.ok(cSlugCode.includes('export const revalidate = 1800'));
 });

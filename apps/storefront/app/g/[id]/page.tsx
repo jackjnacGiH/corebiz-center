@@ -12,7 +12,7 @@ import SearchBox from "@/components/SearchBox";
 import { getGroupCrossSiteGuide } from "@/lib/crossSiteGuides";
 import { catalogImageVariant } from "@/lib/catalogImages";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 export const dynamicParams = true;
 
 export function generateStaticParams() {

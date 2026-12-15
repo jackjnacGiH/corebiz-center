@@ -21,7 +21,7 @@ import {
   ld,
 } from "@/lib/seo";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 export const dynamicParams = false;
 
 const readCatalog = cache(getCategoryCatalog);

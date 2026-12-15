@@ -96,12 +96,18 @@ export async function getProductBySku(sku: string): Promise<SProduct | null> {
   const { data, error } = await supabase.from("storefront_products").select(SELECT).eq("sku", normalizedSku).maybeSingle();
   if (error) throw new Error(`catalog_unavailable: ${error.message}`);
   if (data) return sanitizePublicProduct(data as SProduct);
-  // Legacy leading/trailing whitespace remains supported without downloading the full catalog.
-  const prefix = normalizedSku.replace(/[\\%_]/g, "\\$&");
-  const candidates = await readAll<SProduct>(() => supabase.from("storefront_products").select(SELECT)
-    .like("sku", `%${prefix}%`).order("sku").order("id"));
-  const matched = candidates.find(candidate => normalizeSku(candidate.sku) === normalizedSku);
-  return matched ? sanitizePublicProduct(matched) : null;
+  const rawTrimmed = sku.trim();
+  if (rawTrimmed && rawTrimmed !== normalizedSku) {
+    const { data: trimmedData, error: trimmedError } = await supabase.from("storefront_products").select(SELECT).eq("sku", rawTrimmed).maybeSingle();
+    if (trimmedError) throw new Error(`catalog_unavailable: ${trimmedError.message}`);
+    if (trimmedData) return sanitizePublicProduct(trimmedData as SProduct);
+  }
+  if (sku !== normalizedSku && sku !== rawTrimmed) {
+    const { data: rawData, error: rawError } = await supabase.from("storefront_products").select(SELECT).eq("sku", sku).maybeSingle();
+    if (rawError) throw new Error(`catalog_unavailable: ${rawError.message}`);
+    if (rawData) return sanitizePublicProduct(rawData as SProduct);
+  }
+  return null;
 }
 
 export async function getCategories(): Promise<SCategory[]> {

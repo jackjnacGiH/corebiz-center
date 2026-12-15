@@ -136,5 +136,5 @@ test('catalog load-more keeps mobile-first HTML to 12 cards without making the c
   assert.ok(html.includes('โหลดรายการเพิ่ม'));
   const catalog = source('apps/storefront/app/products/page.tsx');
   assert.ok(!catalog.includes('searchParams'));
-  assert.ok(catalog.includes('export const revalidate = 300'));
+  assert.ok(catalog.includes('export const revalidate = 1800'));
 });

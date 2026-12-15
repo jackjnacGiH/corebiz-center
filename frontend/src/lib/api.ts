@@ -2803,6 +2803,17 @@ export interface ChatQuickReplyTemplate {
   updated_at: string;
 }
 
+// Short TTL cache for inbox company enrichment (tax_invoice notes) so 30s
+// background heartbeats skip redundant chat_contact_notes queries when the
+// visible conversation ID set has not changed. Invalidated on note writes.
+const CHAT_COMPANY_NOTES_TTL_MS = 3 * 60_000;
+const MAX_CHAT_COMPANY_CACHE_ENTRIES = 12;
+const chatCompanyNotesCache = new Map<string, { byConv: Map<string, string>; fetchedAt: number }>();
+
+export function invalidateChatCompanyNotesCache(): void {
+  chatCompanyNotesCache.clear();
+}
+
 export const chatInboxApi = {
   /** List conversations, newest-first. Filters are AND-combined. */
   async listConversations(opts: {
@@ -2811,6 +2822,8 @@ export const chatInboxApi = {
     search?: string;
     limit?: number;
     after?: ChatConversationCursor | null;
+    bypassNotesCache?: boolean;
+    cacheScope?: string | null;
   } = {}, onBaseRows?: (page: ChatConversationPage) => void): Promise<ChatConversationPage> {
     const term = opts.search?.trim() ?? '';
     const limit = Math.max(1, Math.min(opts.limit ?? 100, 200));
@@ -2860,6 +2873,26 @@ export const chatInboxApi = {
       cursor: last ? { lastMessageAt: last.last_message_at, createdAt: last.created_at, id: last.id } : null,
     };
 
+    const notesCacheAvailable = typeof chatCompanyNotesCache !== 'undefined';
+    const notesCacheKey = convos.length && notesCacheAvailable
+      ? `${opts.cacheScope ?? ''}|${convos.map((c) => c.id).sort().join(',')}`
+      : null;
+    const cachedNotes = notesCacheKey && !opts.bypassNotesCache
+      ? chatCompanyNotesCache.get(notesCacheKey)
+      : undefined;
+    const hasFreshCachedNotes = Boolean(
+      cachedNotes && Date.now() - cachedNotes.fetchedAt < CHAT_COMPANY_NOTES_TTL_MS
+    );
+
+    if (hasFreshCachedNotes && cachedNotes) {
+      if (cachedNotes.byConv.size) {
+        convos = convos.map((c) => ({ ...c, company: cachedNotes.byConv.get(c.id) ?? null }));
+      }
+      const cachedPage = { ...page, conversations: convos };
+      onBaseRows?.(cachedPage);
+      return cachedPage;
+    }
+
     // The inbox and selected contact can render from this first response.
     // Company names are useful enrichment, but must not block opening a chat.
     onBaseRows?.(page);
@@ -2868,6 +2901,7 @@ export const chatInboxApi = {
     // contact, whose existing cache provides immediate warm room switches.
     if (convos.length) {
       const byConv = new Map<string, string>();
+      let enrichmentOk = true;
       for (let from = 0; ; from += 1000) {
         const { data: contactNotes, error: summaryError } = await db
           .from('chat_contact_notes')
@@ -2878,12 +2912,22 @@ export const chatInboxApi = {
           .order('created_at', { ascending: false })
           .order('id', { ascending: true })
           .range(from, from + 999);
-        if (summaryError) break; // Base inbox stays usable if enrichment fails.
+        if (summaryError) {
+          enrichmentOk = false;
+          break; // Base inbox stays usable if enrichment fails.
+        }
         for (const n of (contactNotes ?? []) as Array<{ conversation_id: string; company: string | null }>) {
           const co = n.company?.trim() ?? '';
           if (co && !byConv.has(n.conversation_id)) byConv.set(n.conversation_id, co);
         }
         if ((contactNotes?.length ?? 0) < 1000) break;
+      }
+      if (enrichmentOk && notesCacheKey && notesCacheAvailable) {
+        if (chatCompanyNotesCache.size >= MAX_CHAT_COMPANY_CACHE_ENTRIES) {
+          const oldestKey = chatCompanyNotesCache.keys().next().value;
+          if (oldestKey !== undefined) chatCompanyNotesCache.delete(oldestKey);
+        }
+        chatCompanyNotesCache.set(notesCacheKey, { byConv, fetchedAt: Date.now() });
       }
       if (byConv.size) convos = convos.map((c) => ({ ...c, company: byConv.get(c.id) ?? null }));
     }
@@ -3968,6 +4012,7 @@ export const chatNotesApi = {
     );
     const failed = results.filter((result) => result.status === 'rejected' || result.value.error);
     if (failed.length) throw new Error(`บันทึกลำดับโน้ตไม่สำเร็จ ${failed.length}/${orderedIds.length} รายการ กรุณาลองใหม่`);
+    if (typeof chatCompanyNotesCache !== 'undefined') chatCompanyNotesCache.clear();
   },
 
   async create(
@@ -3979,17 +4024,20 @@ export const chatNotesApi = {
       .select('*')
       .single();
     if (error) throw error;
+    chatCompanyNotesCache.clear();
     return data as ChatContactNote;
   },
 
   async update(noteId: string, patch: Partial<ChatContactNote>): Promise<void> {
     const { error } = await notesTable().update(patch).eq('id', noteId);
     if (error) throw error;
+    chatCompanyNotesCache.clear();
   },
 
   async delete(noteId: string): Promise<void> {
     const { error } = await notesTable().delete().eq('id', noteId);
     if (error) throw error;
+    chatCompanyNotesCache.clear();
   },
 };
 
