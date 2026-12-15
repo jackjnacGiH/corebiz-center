@@ -73,10 +73,10 @@ function categoryFixture() {
   return { pageOne, pageN };
 }
 
-test('category routes use ISR revalidate=300, static page 1 without searchParams, and paginated /page/2 canonical', async () => {
+test('category routes use ISR revalidate=1800, static page 1 without searchParams, and paginated /page/2 canonical', async () => {
   const { pageOne, pageN } = categoryFixture();
-  assert.equal(pageOne.revalidate, 300);
-  assert.equal(pageN.revalidate, 300);
+  assert.equal(pageOne.revalidate, 1800);
+  assert.equal(pageN.revalidate, 1800);
   assert.ok(!read('apps/storefront/app/c/[slug]/page.tsx').includes('searchParams'));
   assert.deepEqual(JSON.parse(JSON.stringify(await pageOne.generateStaticParams())), [{ slug: 'abrasives' }]);
 

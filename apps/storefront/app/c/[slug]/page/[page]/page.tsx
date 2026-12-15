@@ -6,7 +6,7 @@ import { getCategoryCatalog } from "@/lib/categoryCatalog";
 import { compactSeoTitle } from "@/lib/seo";
 import CategoryCatalogView from "@/components/CategoryCatalogView";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 export const dynamicParams = true;
 
 const readCatalog = cache(getCategoryCatalog);

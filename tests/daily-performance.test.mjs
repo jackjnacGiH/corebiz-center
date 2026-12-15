@@ -6,6 +6,8 @@ import ts from 'typescript';
 import { shareRead, clearReadFlights } from '../frontend/src/lib/read-flight.ts';
 import { clearListCache, swrList } from '../frontend/src/lib/cache.ts';
 import { mapSettledLimit } from '../frontend/src/lib/concurrent.ts';
+import { conversationCursorFilter, inboxSearchPattern } from '../frontend/src/lib/chat-inbox-pagination.ts';
+import { elements, mountComponent, settle, text } from './helpers/component-harness.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -123,4 +125,200 @@ test('CRM shared list remains complete and an explicit refresh supersedes stale 
   old.resolve([]); await first;
   assert.equal(fresh.length, 3428);
   assert.strictEqual(await swrList('customers', async () => []), rows);
+});
+
+test('chat conversation list caches company notes for unchanged IDs and invalidates on new ID, bypass, TTL, or note write', async () => {
+  const cacheStart = source.indexOf('const CHAT_COMPANY_NOTES_TTL_MS');
+  const listEnd = source.indexOf('/** One cursor-paginated message page', cacheStart);
+  const notesStart = source.indexOf('const notesTable = () =>');
+  const notesEnd = source.indexOf('/** Staff list for the Packer dropdown', notesStart);
+  const snippet = `${source.slice(cacheStart, listEnd)}\n};\n${source.slice(notesStart, notesEnd)}`;
+
+  let now = 1_000_000;
+  let convRows = [
+    { id: 'c1', channel: 'line', status: 'open', display_name: 'A', created_at: '2026-10-01', last_message_at: '2026-10-02' },
+    { id: 'c2', channel: 'line', status: 'open', display_name: 'B', created_at: '2026-10-01', last_message_at: '2026-10-01' },
+  ];
+  let noteRows = [{ conversation_id: 'c1', company: 'Acme Co.' }];
+  let notesQueries = 0;
+
+  const makeQuery = table => {
+    let isSelect = false;
+    const q = {
+      select() { isSelect = true; return q; },
+      order() { return q; },
+      limit() { return q; },
+      range() { return q; },
+      eq() { return q; },
+      in() { return q; },
+      or() { return q; },
+      insert() { return q; },
+      update() { return q; },
+      delete() { return q; },
+      single() { return Promise.resolve({ data: { id: 'note-1' }, error: null }); },
+      then(resolve, reject) {
+        if (table === 'chat_contact_notes') {
+          if (isSelect) notesQueries += 1;
+          return Promise.resolve({ data: noteRows, error: null }).then(resolve, reject);
+        }
+        return Promise.resolve({ data: convRows, error: null }).then(resolve, reject);
+      },
+    };
+    return q;
+  };
+  const supabase = {
+    from: table => makeQuery(table),
+    rpc: async () => ({ data: [] }),
+    auth: { getUser: async () => ({ data: { user: { id: 'staff-1' } } }) },
+  };
+  const exports = {};
+  const FakeDate = { now: () => now };
+  runInNewContext(
+    ts.transpileModule(snippet, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { exports, supabase, conversationCursorFilter, inboxSearchPattern, Date: FakeDate },
+  );
+
+  // 1) Initial fetch hits chat_contact_notes
+  const first = await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1' });
+  assert.equal(notesQueries, 1);
+  assert.equal(first.conversations[0].company, 'Acme Co.');
+
+  // 2) Background heartbeat with unchanged IDs within TTL skips chat_contact_notes and keeps company
+  now += 30_000;
+  const second = await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1' });
+  assert.equal(notesQueries, 1, 'unchanged IDs within TTL must skip chat_contact_notes');
+  assert.equal(second.conversations[0].company, 'Acme Co.');
+
+  // 3) Manual / filter refresh with bypassNotesCache: true fetches immediately
+  noteRows = [{ conversation_id: 'c1', company: 'Acme Updated' }];
+  const forced = await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1', bypassNotesCache: true });
+  assert.equal(notesQueries, 2);
+  assert.equal(forced.conversations[0].company, 'Acme Updated');
+
+  // 4) Note mutation invalidates the cache so the next refresh fetches fresh notes
+  await exports.chatNotesApi.update('note-1', { title: 'Updated' });
+  const afterNoteEdit = await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1' });
+  assert.equal(notesQueries, 3);
+  assert.equal(afterNoteEdit.conversations[0].company, 'Acme Updated');
+
+  // 5) New conversation ID appearing in inbox triggers a fresh notes query
+  convRows = [
+    ...convRows,
+    { id: 'c3', channel: 'line', status: 'open', display_name: 'C', created_at: '2026-10-01', last_message_at: '2026-10-03' },
+  ];
+  await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1' });
+  assert.equal(notesQueries, 4);
+
+  // 6) TTL expiration (3 minutes) triggers a fresh notes query
+  now += 3 * 60_000 + 1;
+  await exports.chatInboxApi.listConversations({ cacheScope: 'staff-1' });
+  assert.equal(notesQueries, 5);
+});
+
+test('Chat realtime reconnect uses 3s->6s->12s->30s exponential backoff and resets to 3s on SUBSCRIBED', async () => {
+  const scheduled = [];
+  let nextId = 0;
+  const activeTimers = new Map();
+  const fakeTimers = {
+    setTimeout(cb, delay = 0) {
+      const id = ++nextId;
+      activeTimers.set(id, { cb, delay });
+      scheduled.push({ id, cb, delay });
+      return id;
+    },
+    clearTimeout(id) { activeTimers.delete(id); },
+    setInterval() { return ++nextId; },
+    clearInterval() {},
+  };
+  const subscriptions = [];
+  const realtime = {
+    channel(name) {
+      const ch = {
+        name,
+        statusCb: null,
+        on() { return this; },
+        subscribe(cb) { this.statusCb = cb; subscriptions.push(this); return this; },
+      };
+      return ch;
+    },
+    removeChannel: async () => {},
+  };
+  const room = id => ({
+    id, channel: 'line', display_name: `Room ${id}`, status: 'assigned', unread_count: 0,
+    customer_id: null, last_customer_message_at: null, last_message_at: '2026-10-01',
+    created_at: '2026-10-01', updated_at: '2026-10-01', tags: [], auto_tags: [], metadata: {},
+  });
+  const chatSource = readFileSync(new URL('../frontend/src/pages/Chat.tsx', import.meta.url), 'utf8');
+  const wrappedSource = `import __timers from '__fake_timers';\nconst { setTimeout, clearTimeout, setInterval, clearInterval } = __timers;\n${chatSource}`;
+  const h = mountComponent('frontend/src/pages/Chat.tsx', {}, {
+    __fake_timers: { default: fakeTimers },
+    '../lib/supabase': { supabase: realtime },
+    '../lib/api': {
+      chatProfileApi: {},
+      chatInboxApi: {
+        listConversations: async (_filters, onBase) => {
+          const page = { conversations: [room('A')], hasMore: false, cursor: null };
+          onBase?.(page);
+          return page;
+        },
+        listMessages: async () => ({ messages: [], hasMore: false }),
+        markRead: async () => false,
+      },
+    },
+  }, wrappedSource);
+
+  const fireReconnectTimer = () => {
+    const entry = [...activeTimers.entries()].find(([, t]) => t.delay >= 3_000);
+    assert.ok(entry, 'expected a scheduled reconnect timer >= 3000ms');
+    const [id, timer] = entry;
+    activeTimers.delete(id);
+    timer.cb();
+    h.render();
+    return timer.delay;
+  };
+
+  try {
+    await settle();
+    h.render();
+
+    // Conversations channel backoff: 3000 -> 6000 -> 12000 -> 30000 -> 30000 (cap)
+    const convDelays = [];
+    for (let i = 0; i < 5; i += 1) {
+      const latestConvSub = subscriptions.findLast(ch => ch.name === 'chat:conversations');
+      latestConvSub.statusCb?.('CHANNEL_ERROR');
+      convDelays.push(fireReconnectTimer());
+    }
+    assert.deepEqual(convDelays, [3_000, 6_000, 12_000, 30_000, 30_000]);
+
+    // SUBSCRIBED resets conversations backoff to 3000ms
+    const recoveredConvSub = subscriptions.findLast(ch => ch.name === 'chat:conversations');
+    recoveredConvSub.statusCb?.('SUBSCRIBED');
+    recoveredConvSub.statusCb?.('TIMED_OUT');
+    assert.equal(fireReconnectTimer(), 3_000);
+    subscriptions.findLast(ch => ch.name === 'chat:conversations').statusCb?.('SUBSCRIBED');
+
+    // Open room A and verify messages channel backoff: 3000 -> 6000 -> 12000 -> 30000 -> reset to 3000 on SUBSCRIBED
+    const roomBtn = elements(h.tree, node => node.type === 'button' && text(node).includes('Room A'))[0];
+    assert.ok(roomBtn);
+    roomBtn.props.onClick();
+    h.render();
+    await settle();
+    h.render();
+
+    const msgDelays = [];
+    for (let i = 0; i < 4; i += 1) {
+      const latestMsgSub = subscriptions.findLast(ch => ch.name === 'chat:msgs:A');
+      assert.ok(latestMsgSub);
+      latestMsgSub.statusCb?.('CLOSED');
+      msgDelays.push(fireReconnectTimer());
+    }
+    assert.deepEqual(msgDelays, [3_000, 6_000, 12_000, 30_000]);
+
+    const recoveredMsgSub = subscriptions.findLast(ch => ch.name === 'chat:msgs:A');
+    recoveredMsgSub.statusCb?.('SUBSCRIBED');
+    recoveredMsgSub.statusCb?.('CHANNEL_ERROR');
+    assert.equal(fireReconnectTimer(), 3_000);
+  } finally {
+    h.unmount();
+  }
 });

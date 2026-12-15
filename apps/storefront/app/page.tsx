@@ -5,7 +5,7 @@ import { getOrg } from "@/lib/seo";
 import OpenChatButton from "@/components/OpenChatButton";
 import { BRAND_INDUSTRY_PAGES } from "@/lib/brandIndustryPages";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 
 const NAVY = "#0C3C63";
 const BRAND = "#0879BD";

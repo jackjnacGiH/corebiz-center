@@ -138,7 +138,14 @@ const CHAT_PERSISTENT_CACHE_ENABLED = import.meta.env.VITE_CHAT_PERSISTENT_CACHE
 const CHAT_REALTIME_DELTA_ENABLED = import.meta.env.VITE_CHAT_REALTIME_DELTA_ENABLED !== 'false';
 const MESSAGE_PAGE_SIZE = CHAT_FAST_LOAD_ENABLED ? 50 : 100;
 const CONVERSATION_REFRESH_DELAY_MS = 200;
+const REALTIME_RECONNECT_BACKOFF_MS = [3_000, 6_000, 12_000, 30_000] as const;
 const MESSAGE_LOAD_TIMEOUT_MS = 10_000;
+
+function nextRealtimeReconnectDelayMs(attempt: number): number {
+    return REALTIME_RECONNECT_BACKOFF_MS[
+        Math.min(Math.max(0, attempt), REALTIME_RECONNECT_BACKOFF_MS.length - 1)
+    ];
+}
 const MESSAGE_CACHE_TTL_MS = 10 * 60_000;
 const PERSISTENT_CACHE_TTL_MS = 12 * 60 * 60_000;
 const MAX_CACHED_CONVERSATIONS = 20;
@@ -504,7 +511,7 @@ export default function Chat() {
     const conversationPagesRef = useRef(1);
     const moreConversationsInFlightRef = useRef(false);
     const conversationFiltersRef = useRef({ channel, status, search: debouncedSearch });
-    const conversationRefreshRef = useRef({ inFlight: false, queued: false, version: 0 });
+    const conversationRefreshRef = useRef({ inFlight: false, queued: false, version: 0, forceNotes: false });
     const conversationRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const conversationNetworkCacheKeyRef = useRef<string | null>(null);
     const conversationHydrationVersionRef = useRef(0);
@@ -513,6 +520,8 @@ export default function Chat() {
     const [msgChannelNonce, setMsgChannelNonce] = useState(0);
     const convRealtimeStateRef = useRef<'connecting' | 'subscribed' | 'degraded'>('connecting');
     const msgRealtimeStateRef = useRef<'connecting' | 'subscribed' | 'degraded'>('connecting');
+    const convReconnectAttemptRef = useRef(0);
+    const msgReconnectAttemptRef = useRef(0);
     const hadConvDisconnectRef = useRef(false);
     const hadMsgDisconnectRef = useRef(false);
     const lastLiveSyncAtRef = useRef(0);
@@ -693,11 +702,13 @@ export default function Chat() {
     // 'open' → 'assigned' deferred transition while he was actually reading
     // a different chat further down the list — when he then switched tabs,
     // the chat he never opened got promoted. Admin must click explicitly.
-    const loadConvs = useCallback(async (options: { showLoading?: boolean } = {}) => {
+    const loadConvs = useCallback(async (options: { showLoading?: boolean; forceNotes?: boolean } = {}) => {
         const refresh = conversationRefreshRef.current;
         const showLoading = options.showLoading ?? true;
+        const requestForceNotes = options.forceNotes ?? showLoading;
         refresh.version += 1;
         refresh.queued = true;
+        if (requestForceNotes) refresh.forceNotes = true;
         if (showLoading) {
             setLoadingList(true);
             setListErr(null);
@@ -708,6 +719,8 @@ export default function Chat() {
         try {
             while (refresh.queued) {
                 refresh.queued = false;
+                const forceNotes = refresh.forceNotes;
+                refresh.forceNotes = false;
                 const requestVersion = refresh.version;
                 const filters = { ...conversationFiltersRef.current };
                 try {
@@ -749,7 +762,12 @@ export default function Chat() {
                     let after: ChatConversationCursor | null = null;
                     for (let index = 0; index < conversationPagesRef.current; index += 1) {
                         const page = await chatInboxApi.listConversations(
-                            { ...filters, after },
+                            {
+                                ...filters,
+                                after,
+                                bypassNotesCache: forceNotes,
+                                cacheScope: chatCacheUserId,
+                            },
                             (base) => publishRows([...rows, ...base.conversations], false),
                         );
                         if (requestVersion !== refresh.version) break;
@@ -779,7 +797,11 @@ export default function Chat() {
         const version = conversationRefreshRef.current.version;
         const filters = { ...conversationFiltersRef.current };
         try {
-            const page = await chatInboxApi.listConversations({ ...filters, after: conversationCursorRef.current });
+            const page = await chatInboxApi.listConversations({
+                ...filters,
+                after: conversationCursorRef.current,
+                cacheScope: chatCacheUserId,
+            });
             if (version !== conversationRefreshRef.current.version) return;
             setConversations((current) => {
                 const byId = new Map(current.map((row) => [row.id, row]));
@@ -877,6 +899,14 @@ export default function Chat() {
         }
     }, []);
 
+    useEffect(() => {
+        convReconnectAttemptRef.current = 0;
+    }, [chatCacheUserId]);
+
+    useEffect(() => {
+        msgReconnectAttemptRef.current = 0;
+    }, [selectedId, chatCacheUserId]);
+
     // Realtime updates and inserts update the inbox immediately in place. Full
     // refreshes run in the background for company enrichment, filtered search,
     // or reconnect recovery.
@@ -943,6 +973,7 @@ export default function Chat() {
                 if (disposed) return;
                 if (subStatus === 'SUBSCRIBED') {
                     convRealtimeStateRef.current = 'subscribed';
+                    convReconnectAttemptRef.current = 0;
                     if (reconnectTimer) {
                         clearTimeout(reconnectTimer);
                         reconnectTimer = null;
@@ -957,10 +988,12 @@ export default function Chat() {
                     hadConvDisconnectRef.current = true;
                     scheduleConversationRefreshRef.current();
                     if (!reconnectTimer) {
+                        const delayMs = nextRealtimeReconnectDelayMs(convReconnectAttemptRef.current);
+                        convReconnectAttemptRef.current += 1;
                         reconnectTimer = setTimeout(() => {
                             reconnectTimer = null;
                             if (!disposed) setConvChannelNonce((n) => n + 1);
-                        }, 3_000);
+                        }, delayMs);
                     }
                 }
             });
@@ -1290,6 +1323,7 @@ export default function Chat() {
                 if (disposed) return;
                 if (subStatus === 'SUBSCRIBED') {
                     msgRealtimeStateRef.current = 'subscribed';
+                    msgReconnectAttemptRef.current = 0;
                     if (reconnectTimer) {
                         clearTimeout(reconnectTimer);
                         reconnectTimer = null;
@@ -1303,10 +1337,12 @@ export default function Chat() {
                     hadMsgDisconnectRef.current = true;
                     void syncSelectedMessagesRef.current(selectedId);
                     if (!reconnectTimer) {
+                        const delayMs = nextRealtimeReconnectDelayMs(msgReconnectAttemptRef.current);
+                        msgReconnectAttemptRef.current += 1;
                         reconnectTimer = setTimeout(() => {
                             reconnectTimer = null;
                             if (!disposed) setMsgChannelNonce((n) => n + 1);
-                        }, 3_000);
+                        }, delayMs);
                     }
                 }
             });
@@ -1319,7 +1355,7 @@ export default function Chat() {
 
     // Instant tab-return / focus / online resync + lightweight safety-net heartbeat
     useEffect(() => {
-        const syncLive = (force = false) => {
+        const syncLive = (force = false, reconnectDegraded = force) => {
             if (typeof document !== 'undefined' && document.hidden) return;
             const now = Date.now();
             if (!force && now - lastLiveSyncAtRef.current < 1_500) return;
@@ -1328,10 +1364,14 @@ export default function Chat() {
             if (selectedIdRef.current) {
                 void syncSelectedMessagesRef.current(selectedIdRef.current);
             }
-            if (convRealtimeStateRef.current === 'degraded') {
+            // Only force-reconnect channels on explicit tab-return/online events;
+            // background heartbeats let each channel's exponential backoff run.
+            if (reconnectDegraded && convRealtimeStateRef.current === 'degraded') {
+                convReconnectAttemptRef.current = 0;
                 setConvChannelNonce((n) => n + 1);
             }
-            if (selectedIdRef.current && msgRealtimeStateRef.current === 'degraded') {
+            if (reconnectDegraded && selectedIdRef.current && msgRealtimeStateRef.current === 'degraded') {
+                msgReconnectAttemptRef.current = 0;
                 setMsgChannelNonce((n) => n + 1);
             }
         };
@@ -1340,9 +1380,15 @@ export default function Chat() {
         };
         const onFocus = () => { syncLive(false); };
         const onOnline = () => {
-            if (convRealtimeStateRef.current !== 'subscribed') setConvChannelNonce((n) => n + 1);
-            if (selectedIdRef.current && msgRealtimeStateRef.current !== 'subscribed') setMsgChannelNonce((n) => n + 1);
-            syncLive(true);
+            if (convRealtimeStateRef.current !== 'subscribed') {
+                convReconnectAttemptRef.current = 0;
+                setConvChannelNonce((n) => n + 1);
+            }
+            if (selectedIdRef.current && msgRealtimeStateRef.current !== 'subscribed') {
+                msgReconnectAttemptRef.current = 0;
+                setMsgChannelNonce((n) => n + 1);
+            }
+            syncLive(true, false);
         };
         const hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
         const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';

@@ -90,7 +90,7 @@ const readOrg = unstable_cache(async (): Promise<OrgInfo> => {
     };
   }
   return FALLBACK_ORG;
-}, ["storefront-org-v1"], { revalidate: 300, tags: ["storefront-org"] });
+}, ["storefront-org-v1"], { revalidate: 3600, tags: ["storefront-org"] });
 
 export const getOrg = cache(async (): Promise<OrgInfo> => {
   try {

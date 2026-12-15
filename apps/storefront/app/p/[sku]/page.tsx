@@ -35,7 +35,7 @@ import Link from "next/link";
 import { findComparisonsForText } from "@/lib/comparisons";
 import { getProductCrossSiteGuide } from "@/lib/crossSiteGuides";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 export const dynamicParams = true;
 
 const BRAND = "#1696F4";

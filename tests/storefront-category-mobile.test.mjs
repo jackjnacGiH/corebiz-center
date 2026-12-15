@@ -28,22 +28,25 @@ function productReader(rows) {
   return { ...reader, calls };
 }
 
-test('both live whitespace-prefixed SKUs resolve; exact SKU remains preferred and substring collisions fail closed', async () => {
+test('getProductBySku uses exact indexed lookups only; raw whitespace fallback works and 404/substrings never trigger wildcard scans', async () => {
   for (const sku of ['2020001014', '2020001015']) {
     const stored = { sku: ` ${sku}`, name_th: 'SA331', images: [], spec: null };
     const reader = productReader([{ ...stored, sku: `${sku}0` }, stored]);
-    assert.equal((await reader.getProductBySku(sku)).sku, stored.sku);
-    assert.equal(reader.calls[1][2], `%${sku}%`);
+    assert.equal(await reader.getProductBySku(sku), null);
+    assert.equal((await reader.getProductBySku(` ${sku}`)).sku, stored.sku);
     assert.equal(await reader.getProductBySku('MISSING'), null);
+    assert.equal(reader.calls.some(([op]) => op === 'like'), false);
   }
   const reader = productReader([{ sku:'A_10%', images:[], spec:null }]);
   assert.equal((await reader.getProductBySku('A_10%')).sku, 'A_10%');
   assert.equal(reader.calls.length, 1);
-  await reader.getProductBySku('X_10%');
-  assert.equal(reader.calls.at(-1)[2], '%X\\_10\\%%');
+  assert.equal(await reader.getProductBySku('X_10%'), null);
+  assert.equal(reader.calls.length, 2);
+  assert.deepEqual(reader.calls.at(-1), ['eq', 'sku', 'X_10%']);
+  assert.equal(reader.calls.some(([op]) => op === 'like'), false);
 });
 
-test('category snapshot shares public reads across all slugs for 300 seconds; errors are not cached as empty stock', async () => {
+test('category snapshot shares public reads across all slugs for 1800 seconds; errors are not cached as empty stock', async () => {
   let options, key, reads=0, fail=false;
   const products=[{sku:'1',category_slug:'abrasives'}];
   const read=async value=>{reads++;if(fail)throw new Error('offline');return value;};
@@ -56,7 +59,7 @@ test('category snapshot shares public reads across all slugs for 300 seconds; er
   fail=true;await assert.rejects(module.getCategoryCatalog(),/offline/);
   fail=false;const one=await module.getCategoryCatalog(), before=reads;
   assert.equal((await module.getCategoryCatalog()).products,one.products);
-  assert.equal(reads,before);assert.equal(options.revalidate,300);assert.ok(key[0].includes('category-catalog'));
+  assert.equal(reads,before);assert.equal(options.revalidate,1800);assert.ok(key[0].includes('category-catalog'));
 });
 
 test('public client uses the SDK request deadline without retry amplification or authenticated-client changes', () => {

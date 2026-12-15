@@ -57,7 +57,7 @@ test('bounded lookup propagates upstream failures and a later render retries the
   const before=reads;await lookup.getCatalogProductBySku('REAL');assert.equal(reads,before+1,'new render reads fresh data; no second persistent cache expiry');
 });
 
-test('public company identity is cached 300s and failed reads do not poison the shared entry with fallback data',async()=>{
+test('public company identity is cached 3600s and failed reads do not poison the shared entry with fallback data',async()=>{
   let reads=0,fail=true,cached,options,selected;
   const db={from:()=>({select(value){selected=value;return this;},limit(){return this;},maybeSingle:async()=>{reads++;return fail?{error:{message:'offline'}}:{data:{business_name:'Verified J NAC',phone:'02-test'}};}})};
   const seo=load('lib/seo.ts',{
@@ -68,7 +68,7 @@ test('public company identity is cached 300s and failed reads do not poison the 
   assert.equal(cached,undefined);
   fail=false;assert.equal((await seo.getOrg()).business_name,'Verified J NAC');
   const before=reads;assert.equal((await seo.getOrg()).phone,'02-test');assert.equal(reads,before);
-  assert.equal(options.revalidate,300);assert.deepEqual([...options.tags],['storefront-org']);
+  assert.equal(options.revalidate,3600);assert.deepEqual([...options.tags],['storefront-org']);
   assert.equal(selected,'business_name,address,tax_id,phone,email,website,logo_url');
 });
 
@@ -87,9 +87,9 @@ test('protected revalidation triggers SWR tag revalidation only after the existi
   }
 });
 
-test('product/group detail routes prerender bulk params and retain 300s runtime ISR; images are unchanged',()=>{
+test('product/group detail routes prerender bulk params and retain 1800s runtime ISR; images are unchanged',()=>{
   const product=source('app/p/[sku]/page.tsx'),group=source('app/g/[id]/page.tsx');
-  for(const code of [product,group]){assert.ok(code.includes('@/lib/catalogPages'));assert.ok(code.includes('export const revalidate = 300'));assert.ok(code.includes('export const dynamicParams = true'));}
+  for(const code of [product,group]){assert.ok(code.includes('@/lib/catalogPages'));assert.ok(code.includes('export const revalidate = 1800'));assert.ok(code.includes('export const dynamicParams = true'));}
   assert.ok(product.includes('return getPrerenderProductParams();'));
   assert.ok(group.includes('return getPrerenderGroupParams();'));
   assert.ok(product.includes('variant={catalogImageVariant(imgs[0])}'));

@@ -9,7 +9,7 @@ import { ProductCard, GroupCard, Breadcrumb } from "@/components/ui";
 import SearchBox from "@/components/SearchBox";
 import CatalogGrid from "@/components/CatalogGrid";
 
-export const revalidate = 300;
+export const revalidate = 1800;
 export const metadata: Metadata = {
   title: "สินค้าทั้งหมด – แคตตาล็อก JNAC",
   description:
