@@ -126,12 +126,18 @@ function CartDrawerPanel() {
         const { data: sess } = await supabaseBrowser().auth.getSession();
         bearer = sess.session?.access_token ?? ANON;
       }
+      const itemNotes = items
+        .filter((i) => i.note?.trim())
+        .map((i) => `${i.sku} (${i.name}): ${i.note?.trim()}`);
+      const combinedNote = [note.trim(), itemNotes.length ? `[ตัวเลือกเพิ่มเติม] ${itemNotes.join(" | ")}` : ""]
+        .filter(Boolean)
+        .join("\n");
       const res = await fetch(FN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: ANON, Authorization: `Bearer ${bearer}` },
         body: JSON.stringify({
           items: items.map((i) => ({ sku: i.sku, qty: i.qty })),
-          contact: { name, phone, email, company, note },
+          contact: { name, phone, email, company, note: combinedNote },
         }),
       });
       const data = await res.json();
@@ -210,6 +216,9 @@ function CartDrawerPanel() {
                   <div className="min-w-0 flex-1">
                     <div className="text-[11px] text-neutral-400 font-mono">{it.sku}</div>
                     <div className="text-sm text-neutral-800 leading-snug line-clamp-2">{it.name}</div>
+                    {it.note && (
+                      <div className="mt-0.5 text-xs font-medium text-[#0879BD]">{it.note}</div>
+                    )}
                     <div className="mt-1 flex items-center justify-between">
                       <div className="inline-flex items-center rounded border border-neutral-200 overflow-hidden">
                         <button type="button" onClick={() => setQty(it.sku, it.qty - 1)} className="px-2 text-neutral-500 hover:bg-neutral-50">−</button>

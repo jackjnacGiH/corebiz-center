@@ -1,0 +1,1215 @@
+"use client";
+
+import { useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import CatalogImage from "@/components/CatalogImage";
+import TierPrice from "@/components/TierPrice";
+import { useCartActions } from "@/components/cart/CartProvider";
+import type { CatalogImageVariant } from "@/lib/catalogImages";
+import { effectivePrice, formatTHB } from "@/lib/format";
+import type {
+  GroupShowcaseConfig,
+  ParsedGroupVariant,
+  ShowcaseGritStage,
+} from "@/lib/groupShowcase";
+import { buildShowcaseMatrix, sortShowcaseVariants } from "@/lib/groupShowcase";
+import type { SGroup, SProduct } from "@/lib/products";
+
+type GallerySlide = {
+  id: string;
+  label: string;
+  title: string;
+  source: string;
+  src: string;
+  variant?: CatalogImageVariant;
+};
+
+type MatrixMode = "compact" | "detailed";
+
+function stageForGrit(stages: ShowcaseGritStage[], grit: number): ShowcaseGritStage | null {
+  return stages.find((s) => grit >= s.range[0] && grit <= s.range[1]) ?? null;
+}
+
+function VariantStockBadge({ inStock }: { inStock: boolean }) {
+  return inStock ? (
+    <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 shadow-sm">
+      ● พร้อมส่ง
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 shadow-sm">
+      ✦ สั่งผลิต
+    </span>
+  );
+}
+
+function HolePatternIcon({
+  pattern,
+  active = false,
+}: {
+  pattern: "none" | "5" | "6" | "8" | "multi";
+  active?: boolean;
+}) {
+  const ringDots = (count: number, r: number, dotR = 1.6) =>
+    Array.from({ length: count }, (_, idx) => {
+      const angle = (idx * 2 * Math.PI) / count - Math.PI / 2;
+      return {
+        cx: 16 + r * Math.cos(angle),
+        cy: 16 + r * Math.sin(angle),
+        r: dotR,
+      };
+    });
+
+  const dots =
+    pattern === "none"
+      ? []
+      : pattern === "5"
+        ? ringDots(5, 8.2, 1.7)
+        : pattern === "6"
+          ? ringDots(6, 8.4, 1.6)
+          : pattern === "8"
+            ? ringDots(8, 8.6, 1.5)
+            : [{ cx: 16, cy: 16, r: 1.7 }, ...ringDots(6, 5.4, 1.2), ...ringDots(10, 9.8, 1.25)];
+
+  return (
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+      <circle
+        cx="16"
+        cy="16"
+        r="13.5"
+        fill={active ? "#FEF3C7" : "#FDE68A"}
+        stroke={active ? "#0C3C63" : "#D97706"}
+        strokeWidth="1.5"
+      />
+      {dots.map((d, i) => (
+        <circle key={i} cx={d.cx} cy={d.cy} r={d.r} fill={active ? "#0C3C63" : "#78350F"} />
+      ))}
+    </svg>
+  );
+}
+
+/**
+ * Interactive visual-first product group showcase (white storefront theme).
+ * Connects directly to live product data, CartProvider, and TierPrice while keeping
+ * all SKU links and guide/FAQ content in initial SSR HTML.
+ */
+export default function GroupShowcase({
+  group,
+  products,
+  showcase,
+  orgPhone,
+  guideSlot,
+}: {
+  group: SGroup;
+  products: SProduct[];
+  showcase: GroupShowcaseConfig;
+  orgPhone?: string | null;
+  guideSlot?: ReactNode;
+}) {
+  const { add } = useCartActions();
+  const variants = useMemo(() => sortShowcaseVariants(products), [products]);
+  const matrix = useMemo(
+    () => buildShowcaseMatrix(variants, showcase.gritStages),
+    [variants, showcase.gritStages],
+  );
+
+  const defaultVariant = variants[0];
+  const holeOptions = showcase.holeOptions ?? [];
+  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant?.size ?? matrix.sizes[0] ?? "5");
+  const [selectedGrit, setSelectedGrit] = useState<number>(defaultVariant?.grit ?? 80);
+  const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "no-hole");
+  const [activeSlideIndex, setActiveSlideIndex] = useState<number>(0);
+  const [activeLayerIndex, setActiveLayerIndex] = useState<number>(0);
+  const [stageFilterId, setStageFilterId] = useState<string | null>(null);
+  const [matrixMode, setMatrixMode] = useState<MatrixMode>("compact");
+  const [qty, setQty] = useState<number>(defaultVariant?.product.min_order_qty ?? showcase.boxQty);
+  const [addedHero, setAddedHero] = useState<boolean>(false);
+  const [addedRowSku, setAddedRowSku] = useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
+
+  const sizeVariants = useMemo(
+    () => variants.filter((v) => v.size === selectedSize),
+    [variants, selectedSize],
+  );
+
+  const activeVariant: ParsedGroupVariant = useMemo(() => {
+    return (
+      sizeVariants.find((v) => v.grit === selectedGrit) ??
+      sizeVariants[0] ??
+      variants[0]
+    );
+  }, [sizeVariants, selectedGrit, variants]);
+
+  const slides: GallerySlide[] = useMemo(() => {
+    const out: GallerySlide[] = [];
+    const seenSrc = new Set<string>();
+
+    const primarySizeRep = variants.find((v) => v.size === selectedSize && v.product.images?.[0]);
+    if (primarySizeRep?.product.images?.[0]) {
+      const src = primarySizeRep.product.images[0];
+      seenSrc.add(src);
+      out.push({
+        id: `size-${selectedSize}`,
+        label: `${selectedSize}" จริง`,
+        title: `รูปสินค้าจริงขนาด ${selectedSize}"`,
+        source: "ภาพจริงจากคลัง JNAC",
+        src,
+        variant: primarySizeRep.product.card_image,
+      });
+    }
+
+    out.push({
+      id: "infographic",
+      label: "อินโฟกราฟิก",
+      title: showcase.infographicCaption,
+      source: "สเปกทางการ Mirka",
+      src: showcase.infographicSrc,
+    });
+    seenSrc.add(showcase.infographicSrc);
+
+    for (const sz of matrix.sizes) {
+      if (sz === selectedSize) continue;
+      const rep = variants.find((v) => v.size === sz && v.product.images?.[0]);
+      const src = rep?.product.images?.[0];
+      if (rep && src && !seenSrc.has(src)) {
+        seenSrc.add(src);
+        out.push({
+          id: `size-${sz}`,
+          label: `${sz}" จริง`,
+          title: `รูปสินค้าจริงขนาด ${sz}"`,
+          source: "ภาพจริงจากคลัง JNAC",
+          src,
+          variant: rep.product.card_image,
+        });
+      }
+    }
+
+    let detailCount = 0;
+    for (const v of variants) {
+      for (const img of v.product.images ?? []) {
+        if (seenSrc.has(img)) continue;
+        seenSrc.add(img);
+        detailCount += 1;
+        out.push({
+          id: `detail-${detailCount}`,
+          label: `รูปเพิ่มเติม ${detailCount}`,
+          title: `${group.name} — ภาพประกอบที่ ${detailCount}`,
+          source: "ภาพประกอบจากคลัง JNAC",
+          src: img,
+        });
+        if (detailCount >= 3) break;
+      }
+      if (detailCount >= 3) break;
+    }
+
+    return out;
+  }, [variants, matrix.sizes, selectedSize, showcase, group.name]);
+
+  if (!activeVariant) return null;
+
+  const p = activeVariant.product;
+  const effPrice = effectivePrice(p);
+  const listPrice = Number(p.price || 0);
+  const hasDiscount = effPrice < listPrice && listPrice > 0;
+  const savePct = hasDiscount ? Math.round(((listPrice - effPrice) / listPrice) * 100) : 0;
+  const moq = p.min_order_qty ?? 1;
+  const effectiveQty = Math.max(moq, qty);
+  const activeStage = stageForGrit(showcase.gritStages, activeVariant.grit);
+  const currentSlide = slides[activeSlideIndex] ?? slides[0];
+  const activeLayer = showcase.layers[activeLayerIndex] ?? showcase.layers[0];
+  const skuHref = `/p/${encodeURIComponent(p.sku.trim())}`;
+
+  const activeStageObj = stageFilterId
+    ? showcase.gritStages.find((s) => s.id === stageFilterId) ?? null
+    : null;
+
+  const filteredMatrixRows = activeStageObj
+    ? matrix.rows.filter((r) => r.grit >= activeStageObj.range[0] && r.grit <= activeStageObj.range[1])
+    : matrix.rows;
+
+  const filteredDetailedVariants = activeStageObj
+    ? variants.filter((v) => v.grit >= activeStageObj.range[0] && v.grit <= activeStageObj.range[1])
+    : variants;
+
+  function handleSelectSize(nextSize: string) {
+    setSelectedSize(nextSize);
+    setActiveSlideIndex(0);
+    const candidate =
+      variants.find((v) => v.size === nextSize && v.grit === selectedGrit) ??
+      variants.find((v) => v.size === nextSize);
+    if (candidate) {
+      setSelectedGrit(candidate.grit);
+      setQty((prev) => Math.max(candidate.product.min_order_qty ?? 1, prev));
+    }
+  }
+
+  function handleSelectGrit(nextGrit: number) {
+    setSelectedGrit(nextGrit);
+    const candidate = variants.find((v) => v.size === selectedSize && v.grit === nextGrit);
+    if (candidate) {
+      setQty((prev) => Math.max(candidate.product.min_order_qty ?? 1, prev));
+    }
+  }
+
+  function handleAddHero() {
+    const chosenHole = holeOptions.find((h) => h.id === selectedHoleId);
+    add(
+      {
+        sku: p.sku,
+        name: p.name_th,
+        price: effPrice,
+        unit: p.unit,
+        image: p.images?.[0] ?? null,
+        moq,
+        ...(chosenHole ? { note: `รูปแบบรู: ${chosenHole.label}` } : {}),
+      },
+      effectiveQty,
+    );
+    setAddedHero(true);
+    setTimeout(() => setAddedHero(false), 1600);
+  }
+
+  function handleAddQuickSku(target: SProduct) {
+    const targetMoq = target.min_order_qty ?? 1;
+    const chosenHole = holeOptions.find((h) => h.id === selectedHoleId);
+    add(
+      {
+        sku: target.sku,
+        name: target.name_th,
+        price: effectivePrice(target),
+        unit: target.unit,
+        image: target.images?.[0] ?? null,
+        moq: targetMoq,
+        ...(chosenHole ? { note: `รูปแบบรู: ${chosenHole.label}` } : {}),
+      },
+      targetMoq,
+    );
+    setAddedRowSku(target.sku);
+    setTimeout(() => setAddedRowSku((prev) => (prev === target.sku ? null : prev)), 1400);
+  }
+
+  function handleFilterStage(stageId: string) {
+    setStageFilterId((prev) => (prev === stageId ? null : stageId));
+    document.getElementById("sku-overview-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  return (
+    <div className="mt-8 space-y-10">
+      {/* SECTION 1: HERO VISUAL GALLERY + VARIANT QUICK-ORDER PANEL */}
+      <section className="grid lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+        {/* Left: Visual Gallery */}
+        <div className="lg:col-span-6 space-y-3 min-w-0">
+          <div className="relative aspect-square rounded-2xl border border-neutral-200 bg-white overflow-hidden flex items-center justify-center shadow-xs">
+            {currentSlide ? (
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label={`ขยายภาพ ${currentSlide.title}`}
+                className="w-full h-full flex items-center justify-center cursor-zoom-in p-3 sm:p-5"
+              >
+                <CatalogImage
+                  src={currentSlide.src}
+                  alt={currentSlide.title}
+                  variant={currentSlide.variant}
+                  priority
+                  sizes="(min-width: 1024px) 580px, 100vw"
+                  className="w-full h-full object-contain"
+                />
+              </button>
+            ) : (
+              <span className="text-neutral-400 text-sm">ไม่มีรูปสินค้า</span>
+            )}
+
+            <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-2">
+              <span className="rounded-full bg-[#0C3C63] text-white px-3 py-1 text-xs font-bold shadow">
+                {showcase.sizeSpecs.find((s) => s.size === activeVariant.size)?.mmLabel
+                  ? `ขนาด ${activeVariant.size}" (${showcase.sizeSpecs.find((s) => s.size === activeVariant.size)?.mmLabel})`
+                  : `ขนาด ${activeVariant.size}`}
+              </span>
+              <VariantStockBadge inStock={p.in_stock} />
+            </div>
+
+            {currentSlide && (
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                className="absolute bottom-3 right-3 rounded-xl bg-neutral-900/80 text-white px-3 py-1.5 text-xs font-semibold hover:bg-neutral-900 transition"
+              >
+                ขยายภาพใหญ่
+              </button>
+            )}
+          </div>
+
+          {currentSlide && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-xs">
+              <span className="font-semibold text-neutral-900">{currentSlide.title}</span>
+              <span className="text-neutral-500">{currentSlide.source}</span>
+            </div>
+          )}
+
+          {slides.length > 1 && (
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+              {slides.map((slide, idx) => {
+                const active = idx === activeSlideIndex;
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    onClick={() => setActiveSlideIndex(idx)}
+                    className={`rounded-xl border p-1.5 bg-white text-center transition ${
+                      active
+                        ? "border-[#1696F4] ring-2 ring-[#1696F4]/30"
+                        : "border-neutral-200 opacity-85 hover:opacity-100"
+                    }`}
+                  >
+                    <div className="aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-neutral-50">
+                      <CatalogImage
+                        src={slide.src}
+                        alt={slide.label}
+                        variant={slide.variant}
+                        sizes="120px"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="mt-1 text-xs font-bold text-neutral-800 truncate">{slide.label}</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Quick-Order Decision Panel */}
+        <div className="lg:col-span-6 space-y-5 min-w-0">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <span className="rounded-md bg-[#0C3C63] px-2.5 py-1 text-xs font-bold text-white tracking-wide">
+                {showcase.brandBadge}
+              </span>
+              <span className="rounded-md bg-sky-50 border border-sky-200 px-2.5 py-1 text-xs font-bold text-[#0879BD]">
+                {showcase.highlightBadge}
+              </span>
+              <span className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-mono font-semibold text-neutral-700">
+                SKU: {p.sku}
+              </span>
+              <Link
+                href={skuHref}
+                className="text-xs font-bold text-[#0879BD] underline underline-offset-4 hover:text-[#0C3C63]"
+              >
+                หน้าสินค้าเดี่ยว ↗
+              </Link>
+            </div>
+
+            <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 tracking-tight leading-snug">
+              {p.name_th}
+            </h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              {p.name_en ? `${p.name_en} · ` : ""}
+              {showcase.subtitleNote}
+            </p>
+          </div>
+
+          {/* Dynamic Price + Box Summary Card */}
+          <div className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <span className="text-3xl font-extrabold text-[#1696F4] tabular-nums">
+                  {formatTHB(effPrice)}
+                </span>
+                {p.unit && <span className="text-sm text-neutral-500">/ {p.unit}</span>}
+                {hasDiscount && (
+                  <>
+                    <span className="text-base text-neutral-400 line-through tabular-nums">
+                      {formatTHB(listPrice)}
+                    </span>
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                      ประหยัด {savePct}%
+                    </span>
+                  </>
+                )}
+              </div>
+              <span className="text-xs text-neutral-500">ยังไม่รวมภาษีมูลค่าเพิ่ม 7%</span>
+            </div>
+
+            <p className="text-xs font-medium">
+              {p.in_stock ? (
+                <span className="text-green-700">
+                  ● พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
+                </span>
+              ) : (
+                <span className="text-amber-700">
+                  ✦ สั่งผลิต (ยืนยันราคาและกำหนดส่งในใบเสนอราคา)
+                </span>
+              )}
+            </p>
+
+            <TierPrice price={effPrice} />
+
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-100 text-xs">
+              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
+                <div className="text-neutral-500">ยกกล่อง ({showcase.boxQty} ชิ้น)</div>
+                <div className="font-extrabold text-neutral-900 text-sm mt-0.5 tabular-nums">
+                  {formatTHB(effPrice * showcase.boxQty)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
+                <div className="text-neutral-500">สั่งขั้นต่ำ (MOQ)</div>
+                <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                  {moq.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
+                </div>
+              </div>
+              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
+                <div className="text-neutral-500">บรรจุลัง / น้ำหนัก</div>
+                <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                  {showcase.cartonQty} ชิ้น/ลัง
+                  {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Step 1: Size Picker */}
+          {matrix.sizes.length > 1 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold uppercase tracking-wider text-neutral-600">
+                  1. เลือกขนาดใบขัด (เส้นผ่านศูนย์กลาง)
+                </span>
+                <span className="text-neutral-500">หลังสักหลาด Hook &amp; Loop มาตรฐาน</span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {matrix.sizes.map((sz) => {
+                  const sample = variants.find((v) => v.size === sz);
+                  const szMeta = showcase.sizeSpecs.find((s) => s.size === sz);
+                  const samplePrice = sample ? effectivePrice(sample.product) : 0;
+                  const active = sz === selectedSize;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => handleSelectSize(sz)}
+                      className={`rounded-xl border p-3 text-left transition ${
+                        active
+                          ? "border-[#1696F4] bg-sky-50 ring-2 ring-[#1696F4]/25"
+                          : "border-neutral-200 bg-white hover:border-[#1696F4]/60"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-extrabold text-neutral-900">
+                          {szMeta ? `${szMeta.label} (${szMeta.mmLabel})` : sz}
+                        </span>
+                        {sample && (
+                          <span className="text-xs font-bold text-[#0879BD] tabular-nums">
+                            {formatTHB(samplePrice)} / {sample.product.unit ?? "ชิ้น"}
+                          </span>
+                        )}
+                      </div>
+                      {sample && (
+                        <div className="mt-1 text-xs text-neutral-500 tabular-nums">
+                          ยกกล่อง ({showcase.boxQty} ชิ้น): {formatTHB(samplePrice * showcase.boxQty)}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Step 2: Numeric Grit Picker */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold uppercase tracking-wider text-neutral-600">
+                2. เลือกเบอร์ความหยาบ (เรียง #80 → #500)
+              </span>
+              {activeStage && (
+                <span className="font-semibold text-[#0879BD]">
+                  {activeStage.label} · {activeStage.title}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {sizeVariants.map((v) => {
+                const active = v.grit === activeVariant.grit;
+                const st = stageForGrit(showcase.gritStages, v.grit);
+                return (
+                  <button
+                    key={v.product.sku}
+                    type="button"
+                    onClick={() => handleSelectGrit(v.grit)}
+                    className={`rounded-xl border py-2 px-2 text-center transition ${
+                      active
+                        ? "border-[#0C3C63] bg-[#0C3C63] text-white font-extrabold shadow-sm"
+                        : "border-neutral-200 bg-white text-neutral-800 font-semibold hover:border-[#1696F4] hover:bg-sky-50/40"
+                    }`}
+                  >
+                    <div className="text-sm">#{v.grit}</div>
+                    <div className={`text-xs ${active ? "text-sky-100" : "text-neutral-500"}`}>
+                      {st?.shortLabel ?? "ทั่วไป"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Step 3: Hole Pattern Order Note Picker */}
+          {holeOptions.length > 0 && (() => {
+            const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold uppercase tracking-wider text-neutral-600">
+                    3. เลือกรูปแบบรูดูดฝุ่น (บันทึกเป็นหมายเหตุสั่งซื้อ)
+                  </span>
+                  <span className="font-semibold text-[#0879BD]">
+                    ที่เลือก: {chosenHole.label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {holeOptions.map((hole) => {
+                    const active = hole.id === chosenHole.id;
+                    return (
+                      <button
+                        key={hole.id}
+                        type="button"
+                        onClick={() => setSelectedHoleId(hole.id)}
+                        className={`rounded-xl border p-2.5 text-left flex sm:flex-col items-center sm:items-start gap-2 transition ${
+                          active
+                            ? "border-[#0C3C63] bg-sky-50 ring-2 ring-[#1696F4]/30"
+                            : "border-neutral-200 bg-white hover:border-[#1696F4]/60"
+                        }`}
+                      >
+                        <HolePatternIcon pattern={hole.pattern} active={active} />
+                        <div className="min-w-0">
+                          <div className={`text-xs font-extrabold ${active ? "text-[#0C3C63]" : "text-neutral-900"}`}>
+                            {hole.label}
+                          </div>
+                          <div className="text-[11px] text-neutral-500 leading-tight mt-0.5">
+                            {hole.recommendedFor}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-neutral-700">
+                  <strong>หมายเหตุที่จะแนบเข้าตะกร้าใบเสนอราคา:</strong> รูปแบบรู: {chosenHole.label} — {chosenHole.desc}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Key 4-card Quick Specs */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
+              <div className="text-neutral-500">เม็ดทราย</div>
+              <div className="font-bold text-neutral-900 mt-0.5">Aluminium Oxide</div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
+              <div className="text-neutral-500">เคลือบผิว</div>
+              <div className="font-bold text-neutral-900 mt-0.5">Semi-open Stearate</div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
+              <div className="text-neutral-500">กาวประสาน</div>
+              <div className="font-bold text-neutral-900 mt-0.5">Resin over Resin</div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
+              <div className="text-neutral-500">แผ่นหลัง</div>
+              <div className="font-bold text-neutral-900 mt-0.5">กระดาษ + ตีนตุ๊กแก</div>
+            </div>
+          </div>
+
+          {/* Quantity + Real Cart Action */}
+          <div className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-wrap items-center gap-3 shadow-xs">
+            <div className="flex items-center gap-2">
+              <label htmlFor="showcase-qty" className="text-xs font-semibold text-neutral-600">
+                จำนวน:
+              </label>
+              <div className="inline-flex items-center rounded-xl border border-neutral-300 bg-neutral-50">
+                <button
+                  type="button"
+                  aria-label="ลดจำนวน"
+                  onClick={() => setQty((prev) => Math.max(moq, prev - Math.max(moq, 100)))}
+                  className="px-3 py-2 text-sm font-bold text-neutral-800 hover:bg-neutral-200 rounded-l-xl"
+                >
+                  −
+                </button>
+                <input
+                  id="showcase-qty"
+                  type="number"
+                  min={moq}
+                  step={moq >= 100 ? 100 : 1}
+                  value={effectiveQty}
+                  onChange={(e) => setQty(Math.max(moq, Number(e.target.value) || moq))}
+                  className="w-20 bg-transparent text-center text-sm font-bold text-neutral-900 focus:outline-none tabular-nums"
+                />
+                <button
+                  type="button"
+                  aria-label="เพิ่มจำนวน"
+                  onClick={() => setQty((prev) => Math.max(moq, prev) + Math.max(moq, 100))}
+                  className="px-3 py-2 text-sm font-bold text-neutral-800 hover:bg-neutral-200 rounded-r-xl"
+                >
+                  +
+                </button>
+              </div>
+              <span className="text-xs text-neutral-500">{p.unit ?? "ชิ้น"}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAddHero}
+              style={{ background: addedHero ? "#16a34a" : "#0C3C63" }}
+              className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white hover:brightness-110 active:scale-[0.99] transition shadow-sm"
+            >
+              {addedHero ? "เพิ่มลงตะกร้าแล้ว ✓" : "+ หยิบใส่ตะกร้าใบเสนอราคา"}
+            </button>
+
+            {orgPhone && (
+              <a
+                href={`tel:${orgPhone.replace(/\s+/g, "")}`}
+                className="rounded-xl border border-neutral-300 bg-white px-4 py-3 text-xs font-bold text-neutral-700 hover:bg-neutral-100 transition whitespace-nowrap"
+              >
+                โทร {orgPhone}
+              </a>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 2: VISUAL SPEC INFOGRAPHICS */}
+      <section className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#0879BD]">
+              TECHNICAL OVERVIEW · สเปกเชิงภาพเข้าใจง่าย
+            </p>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 mt-1">
+              โครงสร้างและวิธีเลือกใช้ {group.name}
+            </h2>
+          </div>
+          <span className="text-xs text-neutral-500">คลิกแต่ละส่วนเพื่อดูรายละเอียด</span>
+        </div>
+
+        {/* 4-Layer Cutaway SVG + Infographic Photo */}
+        <div className="grid lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">
+                  แผนภาพผ่าโครงสร้าง 4 ชั้น (คลิกดูคำอธิบายแต่ละชั้น)
+                </h3>
+                <p className="text-xs text-neutral-500">โครงสร้างมาตรฐานโรงงาน Mirka ประเทศฟินแลนด์</p>
+              </div>
+              <span className="rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-xs font-bold text-[#0879BD]">
+                4-Layer Structure
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-12 gap-4 items-center">
+              <div className="sm:col-span-6">
+                <svg
+                  viewBox="0 0 320 265"
+                  className="w-full max-w-[320px] mx-auto select-none"
+                  role="img"
+                  aria-label="แผนภาพผ่าโครงสร้าง 4 ชั้น MIRKA GOLD"
+                >
+                  {showcase.layers.map((layer, i) => {
+                    const cy = 48 + i * 57;
+                    const active = i === activeLayerIndex;
+                    const fills = ["#1696F4", "#F59E0B", "#D97706", "#0C3C63"];
+                    const strokes = ["#1696F4", "#D97706", "#B45309", "#0C3C63"];
+                    const textFills = ["#0C3C63", "#78350F", "#78350F", "#0C3C63"];
+                    return (
+                      <g key={layer.title} className="cursor-pointer" onClick={() => setActiveLayerIndex(i)}>
+                        <ellipse
+                          cx="160"
+                          cy={cy}
+                          rx="115"
+                          ry="28"
+                          fill={fills[i] ?? "#1696F4"}
+                          fillOpacity={active ? 0.4 : 0.16}
+                          stroke={strokes[i] ?? "#0C3C63"}
+                          strokeWidth={active ? 3.5 : 2}
+                        />
+                        <text
+                          x="160"
+                          y={cy + 4}
+                          textAnchor="middle"
+                          fill={textFills[i] ?? "#171717"}
+                          fontSize="13"
+                          fontWeight="700"
+                        >
+                          {layer.shortSvgLabel}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+
+              <div className="sm:col-span-6 space-y-2">
+                {showcase.layers.map((layer, i) => {
+                  const active = i === activeLayerIndex;
+                  return (
+                    <button
+                      key={layer.title}
+                      type="button"
+                      onClick={() => setActiveLayerIndex(i)}
+                      className={`w-full text-left rounded-xl border px-3 py-2 text-xs transition ${
+                        active
+                          ? "border-[#1696F4] bg-sky-50 font-bold text-[#0C3C63]"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-[#1696F4]/50"
+                      }`}
+                    >
+                      <div>{layer.title}</div>
+                      <div className="text-neutral-500 font-normal">{layer.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {activeLayer && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-sm text-neutral-800 leading-relaxed">
+                <strong>
+                  {activeLayer.title} ({activeLayer.sub}):
+                </strong>{" "}
+                {activeLayer.desc}
+              </div>
+            )}
+          </div>
+
+          {/* Visual Infographic Graphic */}
+          <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 flex flex-col justify-between gap-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">อินโฟกราฟิกสรุปจุดเด่นสินค้า</h3>
+                <p className="text-xs text-neutral-500">ดูโครงสร้าง วัสดุที่รองรับ และบรรจุภัณฑ์ได้ในภาพเดียว</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const infoIdx = slides.findIndex((s) => s.id === "infographic");
+                  if (infoIdx >= 0) setActiveSlideIndex(infoIdx);
+                  setLightboxOpen(true);
+                }}
+                className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-bold text-neutral-800 hover:bg-neutral-100 transition whitespace-nowrap"
+              >
+                ขยายภาพ ↗
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const infoIdx = slides.findIndex((s) => s.id === "infographic");
+                if (infoIdx >= 0) setActiveSlideIndex(infoIdx);
+                setLightboxOpen(true);
+              }}
+              className="rounded-xl overflow-hidden border border-neutral-200 bg-white cursor-zoom-in block w-full"
+            >
+              <CatalogImage
+                src={showcase.infographicSrc}
+                alt={showcase.infographicAlt}
+                sizes="(min-width: 1024px) 460px, 100vw"
+                className="w-full h-auto object-contain"
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Grit Spectrum Filter Cards */}
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-extrabold text-neutral-900">
+                เลือกเบอร์กระดาษทรายตามขั้นตอนงานขัด (คลิกเพื่อกรองตารางด้านล่าง)
+              </h3>
+              <p className="text-xs text-neutral-500">เรียงจากหยาบสุด #80 ไปจนถึงละเอียดเตรียมพ่นสีจริง #500</p>
+            </div>
+            {stageFilterId && (
+              <button
+                type="button"
+                onClick={() => setStageFilterId(null)}
+                className="text-xs font-bold text-[#0879BD] hover:underline"
+              >
+                แสดงครบทุกเบอร์ (#80–#500)
+              </button>
+            )}
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {showcase.gritStages.map((st) => {
+              const active = stageFilterId === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => handleFilterStage(st.id)}
+                  className={`text-left rounded-xl border p-4 space-y-2 transition ${
+                    active
+                      ? "border-[#1696F4] bg-sky-50 ring-2 ring-[#1696F4]/30"
+                      : "border-neutral-200 bg-neutral-50 hover:border-[#1696F4]/60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`rounded-md px-2 py-0.5 text-xs font-extrabold ${st.badgeClass}`}>
+                      {st.label}
+                    </span>
+                    <span className="text-xs font-bold text-[#0879BD]">
+                      {active ? "กำลังกรอง ✓" : "กรองดู SKU ↓"}
+                    </span>
+                  </div>
+                  <div className="font-bold text-sm text-neutral-900">{st.title}</div>
+                  <p className="text-xs text-neutral-600 leading-relaxed">{st.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Substrates Grid + Scaled 5" vs 6" Size Comparison */}
+        <div className="grid lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+            <div>
+              <h3 className="text-base font-extrabold text-neutral-900">วัสดุและงานที่รองรับ</h3>
+              <p className="text-xs text-neutral-500">สรุปประเภทชิ้นงานที่ใช้งานได้จริงกับใบขัดรุ่นนี้</p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              {showcase.substrates.map((sub) => (
+                <div
+                  key={sub.title}
+                  className={`rounded-xl border p-3.5 space-y-1.5 ${
+                    sub.accent ? "border-sky-200 bg-sky-50/70" : "border-neutral-200 bg-neutral-50"
+                  }`}
+                >
+                  <div className="text-xl" aria-hidden="true">
+                    {sub.icon}
+                  </div>
+                  <div className={`font-bold text-sm ${sub.accent ? "text-[#0C3C63]" : "text-neutral-900"}`}>
+                    {sub.title}
+                  </div>
+                  <div className="text-neutral-600 leading-relaxed">{sub.desc}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+            <div>
+              <h3 className="text-base font-extrabold text-neutral-900">เทียบขนาดจริง 5 นิ้ว vs 6 นิ้ว</h3>
+              <p className="text-xs text-neutral-500">คลิกที่วงกลมเพื่อสลับขนาดในช่องสั่งซื้อด้านบน</p>
+            </div>
+            <div className="flex items-center justify-around gap-4 py-2">
+              {showcase.sizeSpecs.map((spec) => {
+                const rep = variants.find((v) => v.size === spec.size);
+                const active = selectedSize === spec.size;
+                const radius = spec.size === "6" ? 54 : 44;
+                return (
+                  <button
+                    key={spec.size}
+                    type="button"
+                    onClick={() => handleSelectSize(spec.size)}
+                    className={`flex flex-col items-center gap-2 p-3 rounded-2xl border transition ${
+                      active
+                        ? "border-[#1696F4] bg-sky-50/70 ring-2 ring-[#1696F4]/25"
+                        : "border-neutral-200 bg-neutral-50/50 hover:border-[#1696F4]"
+                    }`}
+                  >
+                    <svg width="116" height="116" viewBox="0 0 128 128" role="img" aria-label={`ขนาด ${spec.label}`}>
+                      <circle
+                        cx="64"
+                        cy="64"
+                        r={radius}
+                        fill="#FBBF24"
+                        fillOpacity={spec.size === "6" ? 0.34 : 0.26}
+                        stroke={spec.size === "6" ? "#B45309" : "#D97706"}
+                        strokeWidth="3"
+                      />
+                      <text x="64" y="60" textAnchor="middle" fill="#171717" fontSize="16" fontWeight="800">
+                        {spec.size}&quot;
+                      </text>
+                      <text x="64" y="78" textAnchor="middle" fill="#525252" fontSize="12" fontWeight="600">
+                        {spec.mmLabel}
+                      </text>
+                    </svg>
+                    {rep && (
+                      <span className="text-sm font-extrabold text-[#1696F4] tabular-nums">
+                        {formatTHB(effectivePrice(rep.product))} / {rep.product.unit ?? "ชิ้น"}
+                      </span>
+                    )}
+                    <span className="text-xs text-neutral-500">{spec.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="rounded-xl bg-neutral-50 border border-neutral-100 px-3.5 py-2.5 text-xs text-neutral-600">
+              พื้นที่หน้าสัมผัสของใบ 6 นิ้ว (150 มม.) กว้างกว่าใบ 5 นิ้ว (125 มม.) ประมาณ 44% ช่วยเก็บงานพื้นที่ใหญ่ได้เร็วขึ้น
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 3: COMPACT SKU OVERVIEW MATRIX (SSR VISIBLE, ALL 22 SKU LINKS) */}
+      <section
+        id="sku-overview-section"
+        className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-neutral-900">
+              ตารางรหัสสินค้า {group.name} (ครบ {variants.length} SKU)
+            </h2>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              แสดงขนาด {matrix.sizes.map((s) => `${s}"`).join(" และ ")} เรียงตามความหยาบ #80 → #500 กดที่รหัสเพื่อเปิดหน้า SKU เดี่ยว หรือกด + เพื่อใส่ตะกร้าทันที
+              {holeOptions.length > 0 && (() => {
+                const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
+                return ` · แนบหมายเหตุอัตโนมัติ: รูปแบบรู ${chosenHole.label}`;
+              })()}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {stageFilterId && (
+              <button
+                type="button"
+                onClick={() => setStageFilterId(null)}
+                className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-[#0879BD] hover:bg-sky-100"
+              >
+                ล้างตัวกรองช่วงเบอร์ ✕
+              </button>
+            )}
+            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+              <button
+                type="button"
+                onClick={() => setMatrixMode("compact")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  matrixMode === "compact" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                ภาพรวมกะทัดรัด ({filteredMatrixRows.length} แถว)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMatrixMode("detailed")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  matrixMode === "detailed" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                แยกราย SKU ({filteredDetailedVariants.length})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {matrixMode === "compact" ? (
+          <div className="overflow-x-auto rounded-xl border border-neutral-200">
+            <table className="min-w-full divide-y divide-neutral-200 text-xs sm:text-sm">
+              <thead className="bg-neutral-50">
+                <tr className="text-left text-xs uppercase text-neutral-600">
+                  <th className="px-3 py-3 font-bold whitespace-nowrap">เบอร์</th>
+                  <th className="px-3 py-3 font-bold">งานที่เหมาะสม</th>
+                  {matrix.sizes.map((sz) => {
+                    const spec = showcase.sizeSpecs.find((s) => s.size === sz);
+                    const sample = variants.find((v) => v.size === sz);
+                    return (
+                      <th key={sz} className="px-3 py-3 font-bold whitespace-nowrap">
+                        ขนาด {sz}&quot; {spec ? `(${spec.mmLabel})` : ""}
+                        {sample ? ` · ${formatTHB(effectivePrice(sample.product))}` : ""}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200 bg-white">
+                {filteredMatrixRows.map((row) => (
+                  <tr key={row.grit} className="hover:bg-neutral-50">
+                    <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">
+                      {row.grit < 9999 ? `#${row.grit}` : "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-neutral-600 whitespace-nowrap">
+                      {row.stage?.title ?? "งานขัดทั่วไป"}
+                    </td>
+                    {matrix.sizes.map((sz) => {
+                      const entry = row.bySize[sz];
+                      if (!entry) {
+                        return (
+                          <td key={sz} className="px-3 py-2.5 text-neutral-400">
+                            —
+                          </td>
+                        );
+                      }
+                      const item = entry.product;
+                      const isAdded = addedRowSku === item.sku;
+                      return (
+                        <td key={sz} className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <Link
+                              href={`/p/${encodeURIComponent(item.sku.trim())}`}
+                              className="font-mono text-xs font-semibold text-neutral-800 hover:text-[#0879BD] underline underline-offset-2"
+                            >
+                              {item.sku}
+                            </Link>
+                            <span className="text-xs text-neutral-500 tabular-nums">
+                              {formatTHB(effectivePrice(item))}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleAddQuickSku(item)}
+                              aria-label={`เพิ่ม ${item.name_th} ใส่ตะกร้า`}
+                              style={{ background: isAdded ? "#16a34a" : "#0C3C63" }}
+                              className="rounded-md px-2 py-1 text-xs font-bold text-white hover:brightness-110 transition"
+                            >
+                              {isAdded ? "✓" : "+"}
+                            </button>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-neutral-200">
+            <table className="min-w-full divide-y divide-neutral-200 text-xs sm:text-sm">
+              <thead className="bg-neutral-50">
+                <tr className="text-left text-xs uppercase text-neutral-600">
+                  <th className="px-3 py-3 font-bold">ขนาด</th>
+                  <th className="px-3 py-3 font-bold">เบอร์</th>
+                  <th className="px-3 py-3 font-bold">รหัส SKU</th>
+                  <th className="px-3 py-3 font-bold">งานที่เหมาะสม</th>
+                  <th className="px-3 py-3 font-bold text-right">ราคา/ชิ้น</th>
+                  <th className="px-3 py-3 font-bold text-center">MOQ</th>
+                  <th className="px-3 py-3 font-bold text-right">สั่งซื้อ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200 bg-white">
+                {filteredDetailedVariants.map((v) => {
+                  const item = v.product;
+                  const st = stageForGrit(showcase.gritStages, v.grit);
+                  const isAdded = addedRowSku === item.sku;
+                  return (
+                    <tr key={item.sku} className="hover:bg-neutral-50">
+                      <td className="px-3 py-2.5 font-bold text-neutral-900 whitespace-nowrap">{v.size}&quot;</td>
+                      <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">#{v.grit}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <Link
+                          href={`/p/${encodeURIComponent(item.sku.trim())}`}
+                          className="font-mono font-semibold text-neutral-800 hover:text-[#0879BD] underline underline-offset-2"
+                        >
+                          {item.sku}
+                        </Link>
+                      </td>
+                      <td className="px-3 py-2.5 text-neutral-600">{st?.title ?? "งานขัดทั่วไป"}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-neutral-900 whitespace-nowrap tabular-nums">
+                        {formatTHB(effectivePrice(item))}
+                      </td>
+                      <td className="px-3 py-2.5 text-center text-neutral-700 whitespace-nowrap">
+                        {item.min_order_qty ?? 1}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleAddQuickSku(item)}
+                          style={{ background: isAdded ? "#16a34a" : "#0C3C63" }}
+                          className="rounded-lg px-2.5 py-1.5 text-xs font-bold text-white hover:brightness-110 transition"
+                        >
+                          {isAdded ? "เพิ่มแล้ว ✓" : "+ ใส่ตะกร้า"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* SECTION 4: TECHNICAL SPECIFICATIONS TABLE (ALWAYS VISIBLE IN SSR HTML) */}
+      <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs">
+        <h2 className="text-lg sm:text-xl font-extrabold text-neutral-900">
+          ข้อมูลจำเพาะเชิงเทคนิค (Technical Specifications)
+        </h2>
+        <div className="overflow-x-auto rounded-xl border border-neutral-200">
+          <table className="min-w-full divide-y divide-neutral-200 text-sm">
+            <tbody className="divide-y divide-neutral-200">
+              {showcase.specRows.map((row) => (
+                <tr key={row.label}>
+                  <td className="py-3 px-4 font-bold bg-neutral-50 text-neutral-900 w-1/3 align-top">
+                    {row.label}
+                  </td>
+                  <td className="py-3 px-4 text-neutral-700">{row.value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* SECTION 5: COLLAPSIBLE FAQ & SEO/GEO COLLECTION GUIDE (IN SSR DOM WITHOUT CLUTTER) */}
+      <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-3 shadow-xs">
+        <h2 className="text-lg sm:text-xl font-extrabold text-neutral-900">คำถามที่พบบ่อย (FAQ)</h2>
+        {showcase.faqs.map((f, i) => (
+          <details
+            key={f.q}
+            open={i === 0}
+            className="rounded-xl border border-neutral-200 bg-neutral-50 p-4"
+          >
+            <summary className="cursor-pointer font-bold text-sm text-neutral-900 flex items-center justify-between gap-3">
+              <span>{f.q}</span>
+              <span className="text-xs text-[#0879BD] shrink-0">เปิด/พับ</span>
+            </summary>
+            <p className="mt-2.5 text-sm text-neutral-600 leading-relaxed">{f.a}</p>
+          </details>
+        ))}
+
+        {guideSlot && (
+          <details className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+            <summary className="cursor-pointer font-bold text-sm text-neutral-900 flex items-center justify-between gap-3">
+              <span>คู่มือเจาะลึกและการเลือกซื้อ {group.name}</span>
+              <span className="text-xs text-[#0879BD] shrink-0">อ่านบทความเต็ม ▾</span>
+            </summary>
+            <div className="mt-4 [&>section]:mt-0">{guideSlot}</div>
+          </details>
+        )}
+      </section>
+
+      {/* LIGHTBOX MODAL */}
+      {lightboxOpen && currentSlide && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setLightboxOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={currentSlide.title}
+        >
+          <div
+            className="relative max-w-2xl w-full bg-white rounded-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 text-neutral-900">
+              <span className="text-sm font-bold">{currentSlide.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(false)}
+                className="rounded-lg bg-neutral-100 px-3 py-1.5 text-xs font-bold text-neutral-800 hover:bg-neutral-200"
+              >
+                ปิด ✕
+              </button>
+            </div>
+            <div className="max-h-[75vh] overflow-hidden flex items-center justify-center">
+              <CatalogImage
+                src={currentSlide.src}
+                alt={currentSlide.title}
+                sizes="(min-width: 768px) 672px, 95vw"
+                className="max-h-[75vh] w-auto object-contain mx-auto"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

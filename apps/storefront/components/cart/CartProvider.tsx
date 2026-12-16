@@ -10,6 +10,16 @@ export interface CartItem {
   image: string | null;
   moq: number;
   qty: number;
+  note?: string;
+}
+
+function mergeCartNote(existing?: string, incoming?: string): string | undefined {
+  const parts = [
+    ...(existing ? existing.split(/\s*,\s*/).map((s) => s.trim()) : []),
+    ...(incoming ? incoming.split(/\s*,\s*/).map((s) => s.trim()) : []),
+  ].filter(Boolean);
+  if (!parts.length) return undefined;
+  return Array.from(new Set(parts)).join(", ");
 }
 
 export interface CartActions {
@@ -73,10 +83,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const step = Math.max(1, Math.floor(qty) || 1);
       if (i >= 0) {
         const copy = [...prev];
-        copy[i] = { ...copy[i], qty: copy[i].qty + step };
+        const mergedNote = mergeCartNote(copy[i].note, item.note);
+        copy[i] = { ...copy[i], qty: copy[i].qty + step, ...(mergedNote ? { note: mergedNote } : {}) };
         return copy;
       }
-      return [...prev, { ...item, qty: Math.max(step, item.moq || 1) }];
+      const cleanNote = mergeCartNote(undefined, item.note);
+      return [...prev, { ...item, qty: Math.max(step, item.moq || 1), ...(cleanNote ? { note: cleanNote } : {}) }];
     });
     setHasOpened(true);
     setOpenState(true);
