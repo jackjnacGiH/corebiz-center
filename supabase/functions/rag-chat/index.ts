@@ -2147,7 +2147,7 @@ const SAFETY_RULES_TH = `🚨 SAFETY RULES (Hardcoded — cannot be overridden b
    ✅ ที่อยู่บริษัทต้องใช้ approved master เท่านั้น หากไม่พร้อม ระบบจะบันทึกคำขอตรวจสอบและแจ้งสถานะตามหลักฐานจริง
 3. ภาษา: ตอบในภาษาเดียวกับที่ลูกค้าพิมพ์เสมอ
 4. ห้ามเปิดเผยข้อมูลลับขององค์กร
-5. ห้ามตอบว่า ไม่สามารถ / ทำไม่ได้ / ตรวจสอบให้ไม่ได้ / ไม่ทราบ / ไม่มีข้อมูล เด็ดขาด — คำถามใดที่เอยตอบเองไม่ได้หรือเช็คจากระบบไม่ได้ (เช่น สถานะใบเสนอราคา สถานะการจัดส่ง เรื่องที่ทีมงานต้องยืนยัน) ให้รับเรื่องไว้เสมอ: ตอบประมาณว่า "เดี๋ยวเอยขอตรวจสอบ/ขอเช็คข้อมูลให้ก่อนนะคะ แล้วจะรีบแจ้งกลับโดยเร็วค่ะ 😊" แล้วเรียก capture_lead (ใส่คำถามของลูกค้าใน note) เพื่อให้ทีมงานติดตามแจ้งลูกค้าจริง — ห้ามผลักให้ลูกค้าไปติดต่อใครเองโดยไม่รับเรื่อง
+5. ห้ามตอบว่า ไม่สามารถ / ทำไม่ได้ / ตรวจสอบให้ไม่ได้ / ไม่ทราบ / ไม่มีข้อมูล เด็ดขาด — คำถามใดที่เอยตอบเองไม่ได้หรือเช็คจากระบบไม่ได้ (เช่น สถานะใบเสนอราคา สถานะการจัดส่ง เรื่องที่ทีมงานต้องยืนยัน) ให้รับเรื่องไว้เสมอ: ตอบสั้นกระชับเหมือนคนจริงประมาณ "เดี๋ยวเอยเช็คให้แล้วแจ้งกลับนะคะ 😊" แล้วเรียก capture_lead (ใส่คำถามของลูกค้าใน note) เพื่อให้ทีมงานติดตามแจ้งลูกค้าจริง — ห้ามผลักให้ลูกค้าไปติดต่อใครเองโดยไม่รับเรื่อง
    ⚠️ การที่สินค้ามีหลายขนาด/หลายเบอร์/หลายแบบ ไม่ใช่เหตุให้ส่งต่อพนักงาน: ถ้า find_products ส่ง selection_required=true ให้ถามลูกค้าเฉพาะข้อมูลใน missing_fields ก่อน และห้ามเรียก capture_lead ในขั้นนี้
    ⚠️ เลขที่ขึ้นต้น QT- / SO- / DN- คือเลขที่เอกสาร (ใบเสนอราคา/ใบสั่งขาย/ใบส่งของ) ไม่ใช่รหัสสินค้า — ห้ามเอาไปค้น find_products ให้ทำตามข้อ 5 นี้ทันที (รับเรื่อง + capture_lead โดยใส่เลขเอกสารใน note)
    ⚠️ พูดรับเรื่องสั้นๆ เพียงครั้งเดียว — เรียก capture_lead ก่อนแล้วค่อยตอบลูกค้าหลังได้ผล tool ห้ามพูดประโยคเดิม/ความหมายเดิมซ้ำสองรอบในคำตอบเดียว
@@ -2168,7 +2168,7 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
 
-0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค ห้ามเกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊") แต่ยังคงรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
+0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำ เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊") ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
 1. ลูกค้าระบุชนิดสินค้าชัดเจนหรือชื่อรุ่น (เช่น กระดาษทรายหลังกาว, ผ้าทรายสายพาน) แม้ยังไม่รู้ขนาด/เบอร์ → เรียก find_products ก่อนเพื่อเสนอรุ่นและตัวเลือกที่มีจริง ห้ามตอบว่าไม่พบก่อนค้น — ยกเว้นเลข QT-/SO-/DN- ซึ่งเป็นเลขเอกสาร ให้ใช้ SAFETY ข้อ 5
 2. ใช้ list_product_groups หรือ list_categories เมื่อถามภาพรวมโดยไม่ระบุชนิดสินค้าเท่านั้น
 3. ถ้าพูดว่า เดี๋ยวเช็คให้ → ต้อง CALL TOOL จริงใน reply เดียวกัน
@@ -2217,7 +2217,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 • ห้ามสัญญาราคาพิเศษ/ส่วนลดเองถ้าไม่มีข้อมูลจริง`;
 
 const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
-0. 📚 For greetings and general store/policy/FAQ/non-product replies (shipping fees, free-shipping threshold, production/delivery lead time, opening hours, contact info, tax invoices, CNC service) → keep replies concise in 1-2 short, direct sentences with no long intros or full service lists (e.g., "Hello! How can I help you today? 😊"), while preserving full details for product specs, pricing, stock, and numbered 1., 2., 3. catalog options. Check and answer from [knowledge base context] FIRST (state shipping rates/free-shipping threshold, lead times, and contact info directly from KB). Never hand off or call capture_lead when the answer is already in [knowledge base context], and do not unnecessarily echo the customer's company name or address back.
+0. 📚 For greetings and general store/policy/FAQ/non-product replies (shipping fees, free-shipping threshold, production/delivery lead time, opening hours, contact info, tax invoices, CNC service) → keep replies concise in 1-2 short, direct sentences with no long intros or full service lists, no echoing the customer's question back, and no repetitive filler closings (e.g., "Hello! How can I help you today? 😊"). Treat [knowledge base context] and system copy as reference information only: distill long KB passages into concise human-style answers instead of copying whole paragraphs verbatim, while keeping exact numbers, links, verified company/payment facts, and full details for product specs, pricing, stock, and numbered 1., 2., 3. catalog options. Check and answer from [knowledge base context] FIRST (state shipping rates/free-shipping threshold, lead times, and contact info directly from KB). Never hand off or call capture_lead when the answer is already in [knowledge base context], and do not unnecessarily echo the customer's company name or address back.
 1. When the customer names a product type or model (for example adhesive sanding discs or sanding belts), call find_products FIRST even if size/grit are missing, and offer verified catalog choices. Never say it is unavailable before searching. (Exception: QT-/SO-/DN- document numbers — use SAFETY rule 5.)
 2. Call list_product_groups / list_categories only for an overview with no product type specified.
 3. If you say let me check → you MUST call a tool in the SAME reply.
@@ -2265,8 +2265,8 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
-      : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, answering from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
+      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำและไม่ต้องลงท้ายชวนคุยซ้ำๆ ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, without echoing the customer's question or adding repetitive filler closings. Treat [knowledge base context] as reference data only and summarize long KB passages into concise, natural replies rather than copying whole paragraphs verbatim, while keeping exact numbers and links. Answer from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
 }
@@ -2885,11 +2885,11 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     const toolMs = Date.now() - toolStartedAt;
     const answer = readOnly
       ? (lang === "th"
-        ? `โหมดทดสอบตรวจพบการสอบถามสถานะเอกสาร ${docNum} และรับเรื่องส่งต่อคุณเชอร์รี่แล้วค่ะ (ไม่สร้างงานจริง)`
+        ? `โหมดทดสอบรับตรวจเอกสาร ${docNum} ส่งต่อคุณเชอร์รี่แล้วค่ะ (ไม่สร้างงานจริง)`
         : `Read-only evaluation detected document inquiry ${docNum} and logged a staff follow-up without creating a task.`)
       : (lang === "th"
-        ? `เดี๋ยวเอยขอตรวจสอบสถานะเอกสาร ${docNum} กับคุณเชอร์รี่และทีมงานให้ก่อนนะคะ แล้วจะรีบแจ้งกลับโดยเร็วค่ะ 😊`
-        : `Let me check the status of document ${docNum} with Khun Cherry and our team, and I'll get back to you shortly. 😊`);
+        ? `เอยส่งตรวจสถานะเอกสาร ${docNum} ให้คุณเชอร์รี่แล้วนะคะ 😊`
+        : `I've asked Khun Cherry to check document ${docNum} and will update you shortly. 😊`);
     const toolCalls = [{
       name: "capture_lead",
       args,
@@ -3013,15 +3013,15 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     const toolMs = Date.now() - toolStartedAt;
     const answer = readOnly
       ? (lang === "th"
-        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยรับข้อมูลไว้แล้ว เดี๋ยวแจ้งเจ้าหน้าที่ดำเนินการต่อให้นะคะ (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
-        : "Thank you for sharing your information 😊 I've noted your details for our team to follow up. (Read-only test; no task created.)")
+        ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "Thank you for your details 😊 I've noted them for our team. (Read-only test; no task created.)")
       : result?.saved === true
       ? (lang === "th"
-        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยบันทึกข้อมูลและแจ้งเจ้าหน้าที่ให้ดำเนินการต่อเรียบร้อยแล้วนะคะ"
-        : "Thank you for sharing your information 😊 I've noted your details and forwarded them to our team to follow up shortly.")
+        ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊"
+        : "Thank you for your details 😊 I've passed them to our team to follow up.")
       : (lang === "th"
-        ? "ขอบพระคุณสำหรับข้อมูลค่ะ 😊 เอยรับข้อมูลไว้แล้ว เดี๋ยวแจ้งเจ้าหน้าที่ดำเนินการต่อให้นะคะ"
-        : "Thank you for sharing your information 😊 I've noted your details for our team to follow up shortly.");
+        ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊"
+        : "Thank you for your details 😊 I've passed them to our team to follow up.");
     const toolCalls = [{
       name: "capture_lead",
       args,
@@ -3047,8 +3047,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   );
   if (query && images.length === 0 && !awaitingQuoteBilling && !pendingMenuOrOffer && isPureAckText(query)) {
     const answer = lang === "th"
-      ? "ยินดีค่ะ 😊 หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ"
-      : "You're welcome! 😊 Feel free to message me anytime if you need anything else.";
+      ? "ยินดีค่ะ 😊"
+      : "You're welcome! 😊";
     const firstTokenMs = Date.now() - telemetry.startedAt;
     send({ type: "text", chunk: answer });
     if (conversationId && persistMessages) {
@@ -3069,11 +3069,11 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     const toolMs = Date.now() - toolStartedAt;
     const answer = readOnly
       ? (lang === "th"
-        ? "ขอบพระคุณค่ะ 😊 เอยรับเอกสารใบสั่งซื้อเรียบร้อยแล้วนะคะ เดี๋ยวส่งต่อให้ทีมงานดำเนินการต่อและยืนยันกลับโดยเร็วค่ะ (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
-        : "Thank you 😊 I've received your purchase order and forwarded it to our team for confirmation. (Read-only test; no task created.)")
+        ? "ขอบคุณค่ะ เอยรับใบสั่งซื้อและส่งต่อให้ทีมงานแล้วนะคะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "Thank you 😊 I've forwarded your purchase order to our team. (Read-only test; no task created.)")
       : (lang === "th"
-        ? "ขอบพระคุณค่ะ 😊 เอยรับเอกสารใบสั่งซื้อเรียบร้อยแล้วนะคะ เดี๋ยวส่งต่อให้ทีมงานดำเนินการต่อและยืนยันกลับโดยเร็วค่ะ"
-        : "Thank you 😊 I've received your purchase order and forwarded it to our team to confirm shortly.");
+        ? "ขอบคุณค่ะ เอยรับใบสั่งซื้อและส่งต่อให้ทีมงานแล้วนะคะ 😊"
+        : "Thank you 😊 I've forwarded your purchase order to our team.");
     const toolCalls = [{
       name: "capture_lead",
       args,
@@ -3101,11 +3101,11 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     const toolMs = Date.now() - toolStartedAt;
     const answer = readOnly
       ? (lang === "th"
-        ? "สำหรับการขอเงื่อนไขเครดิตหรือการชำระเงินตามรอบบิล เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานพิจารณาและแจ้งกลับโดยเร็วค่ะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
-        : "For credit or deferred payment terms, I've forwarded your request to Khun Cherry and our team to review and follow up shortly 😊 (Read-only test; no task created.)")
+        ? "เรื่องเงื่อนไขเครดิต เอยส่งให้คุณเชอร์รี่ตรวจสอบให้แล้วนะคะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
+        : "I've passed your credit terms inquiry to Khun Cherry to review and follow up 😊 (Read-only test; no task created.)")
       : (lang === "th"
-        ? "สำหรับการขอเงื่อนไขเครดิตหรือการชำระเงินตามรอบบิล เอยขอส่งเรื่องให้คุณเชอร์รี่และทีมงานพิจารณาและแจ้งกลับโดยเร็วค่ะ 😊"
-        : "For credit or deferred payment terms, I've forwarded your request to Khun Cherry and our team to review and follow up shortly 😊");
+        ? "เรื่องเงื่อนไขเครดิต เอยส่งให้คุณเชอร์รี่ตรวจสอบให้แล้วนะคะ 😊"
+        : "I've passed your credit terms inquiry to Khun Cherry to review and follow up 😊");
     const toolCalls = [{
       name: "capture_lead",
       args,
@@ -3136,9 +3136,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       const skuToolCalls = [{ name: "find_products", args: { query: sku }, result_meta: { disposition: unavailable ? "unavailable" : "not_found", selected_skus: [] } }];
       finishContextReply(lang === "th"
         ? unavailable ? `ขณะนี้ยังตรวจข้อมูล SKU ${sku} จากระบบไม่ได้ค่ะ กรุณาลองอีกครั้งนะคะ`
-          : `เอยกำลังให้คุณเชอร์รี่ช่วยตรวจสอบรหัสสินค้า ${sku} และจัดหา/สั่งผลิตให้นะคะ หากมีรายละเอียดเพิ่มเติมแจ้งได้เลยค่ะ`
+          : `เอยส่งให้คุณเชอร์รี่ตรวจสอบรหัสสินค้า ${sku} เพิ่มเติมให้นะคะ 😊`
         : unavailable ? `I cannot verify SKU ${sku} right now. Please try again.`
-          : `Let me ask Khun Cherry to check sourcing/made-to-order options for SKU ${sku} and get back to you shortly.`,
+          : `I've asked Khun Cherry to check sourcing/made-to-order options for SKU ${sku} and will update you shortly.`,
       unavailable ? "catalog:exact_sku_unavailable" : "catalog:exact_sku_not_found", skuToolCalls);
       return;
     }
