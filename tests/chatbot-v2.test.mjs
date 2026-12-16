@@ -213,6 +213,14 @@ describe("4. _shared/anti-repetition.mjs", () => {
     assert.equal(stripped, "รบกวนแจ้งขนาดที่ต้องการนะคะ");
   });
 
+  it("strips duplicate leading greeting with customer name without swallowing body text", () => {
+    const stripped = stripDuplicateGreeting("สวัสดีค่ะ คุณอ้อย มีอะไรให้เอยดูแลเพิ่มเติมไหมคะ", {
+      greetingSentRecently: true,
+      lang: "th",
+    });
+    assert.equal(stripped, "มีอะไรให้เอยดูแลเพิ่มเติมไหมคะ");
+  });
+
   it("triggers targeted regeneration on same-intent repeat, and escalates on unresolved_streak >= 2", () => {
     const rep = detectRepetition({
       draft: "รบกวนแจ้งขนาดและเบอร์ความละเอียดที่ต้องการนะคะ",

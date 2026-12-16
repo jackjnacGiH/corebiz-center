@@ -49,6 +49,16 @@ test('rag-chat implements greeting fast-path and internal bot_flags_verified ski
   assert.match(source, /botFlagsVerified\s*=\s*internalServiceCall\s*&&\s*body\.bot_flags_verified\s*===\s*true\s*&&\s*!readOnly/);
 });
 
+test('rag-chat prompts instruct concise 1-2 sentence general/non-product replies while preserving full product details', () => {
+  const source = readFileSync(new URL('../supabase/functions/rag-chat/index.ts', import.meta.url), 'utf8');
+  assert.match(source, /สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค/);
+  assert.match(source, /แต่ยังคงรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1\., 2\., 3\./);
+  assert.match(source, /keep replies concise in 1-2 short, direct sentences with no long intros or full service lists/);
+  assert.match(source, /while preserving full details for product specs, pricing, stock, and numbered 1\., 2\., 3\. catalog options/);
+  assert.match(source, /ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด \(ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า\)/);
+  assert.match(source, /Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details/);
+});
+
 test('CustomerChat pauses livechat reply polling when closed or hidden and backs off on errors', () => {
   const source = readFileSync(new URL('../frontend/src/pages/CustomerChat.tsx', import.meta.url), 'utf8');
   assert.match(source, /if\s*\(!conversationId\s*\|\|\s*!open\)\s*return/);
@@ -69,7 +79,7 @@ test('rag-chat answers standalone greetings via fast-path with zero LLM calls an
   });
   assert.equal(thRes.status, 200);
   assert.equal(thRes.data.model, 'guardrail:greeting_fastpath');
-  assert.match(thRes.data.answer, /สวัสดีค่ะ ยินดีต้อนรับสู่ J NAC Thailand/);
+  assert.equal(thRes.data.answer, 'สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊');
   assert.equal(runtime.trace.modelCalls, 0);
   assert.equal(db.reads.length, 0);
 
@@ -82,7 +92,7 @@ test('rag-chat answers standalone greetings via fast-path with zero LLM calls an
   });
   assert.equal(enRes.status, 200);
   assert.equal(enRes.data.model, 'guardrail:greeting_fastpath');
-  assert.match(enRes.data.answer, /Welcome to J NAC Thailand/);
+  assert.equal(enRes.data.answer, 'Hello! How can I help you today? 😊');
   assert.equal(runtime.trace.modelCalls, 0);
 });
 

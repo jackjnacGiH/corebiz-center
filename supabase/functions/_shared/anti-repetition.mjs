@@ -39,7 +39,7 @@ export function computeTextSimilarity(a, b) {
   return union > 0 ? intersection / union : 0;
 }
 
-const THAI_LEADING_GREETING_RE = /^(?:สวัสดี(?:ค่ะ|ครับ|คะ|จ้า)?(?:\s*คุณ[^\n,!]{0,30})?(?:\s*(?:จาก\s*J\s*NAC(?:\s*Thailand)?|เอย(?:นะคะ|ค่ะ)?))?[\s!🙏😊🙂,]*\n*)+/iu;
+const THAI_LEADING_GREETING_RE = /^(?:สวัสดี(?:ค่ะ|ครับ|คะ|จ้า)?(?:\s*คุณ[^\s,!🙏😊🙂]{1,25})?(?:\s*(?:จาก\s*J\s*NAC(?:\s*Thailand)?|เอย(?:นะคะ|ค่ะ)?))?[\s!🙏😊🙂,]*\n*)+/iu;
 const EN_LEADING_GREETING_RE = /^(?:(?:hello|hi|hey|good\s+(?:morning|afternoon|evening))(?:\s+(?:there|from\s+J\s*NAC))?[\s!🙏😊🙂,]*\n*)+/iu;
 
 /** Strip redundant leading greeting openings if customer was greeted recently (<12h). */
