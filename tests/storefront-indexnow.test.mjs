@@ -220,3 +220,15 @@ test('parseCliArgs and CLI --dry-run --urls work end-to-end without network call
     'https://www.jnac.online/about',
   ]);
 });
+
+test('Bing Webmaster verification meta tag and BingSiteAuth.xml match token without affecting IndexNow key resolution', async () => {
+  const layoutPath = fileURLToPath(new URL('../apps/storefront/app/layout.tsx', import.meta.url));
+  const layoutSrc = readFileSync(layoutPath, 'utf8');
+  assert.match(layoutSrc, /"msvalidate\.01":\s*"2D16972269BD442E8FABBE9D28F5AA31"/);
+
+  const bingXml = readFileSync(join(publicDir, 'BingSiteAuth.xml'), 'utf8');
+  assert.ok(bingXml.includes('<user>2D16972269BD442E8FABBE9D28F5AA31</user>'));
+
+  const resolved = await resolveIndexNowKey({ publicDir });
+  assert.equal(resolved.key, '5b0332704e8ec005480727fc2284bde9');
+});
