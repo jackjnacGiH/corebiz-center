@@ -10,7 +10,7 @@ const compiled = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
-function storefront({ shippingError = false, moq = 1 } = {}) {
+function storefront({ shippingError = false, moq = 1, expectedQuantity = 1 } = {}) {
   const tables = {
     products: [{
       id: "product-1", sku: "2020002623", name_th: "สินค้าทดสอบ", unit: "ชิ้น",
@@ -73,13 +73,13 @@ function storefront({ shippingError = false, moq = 1 } = {}) {
           assert.equal(name, "create_storefront_quote_atomic");
           assert.deepEqual(Object.keys(args).sort(), ["p_customer_id","p_items","p_discount","p_vat_rate","p_valid_days","p_notes","p_created_by"].sort());
           assert.equal(args.p_items[0].unit_price,1200);
-          assert.equal(args.p_items[0].quantity,1);
+          assert.equal(args.p_items[0].quantity,expectedQuantity);
           assert.equal(args.p_vat_rate,0.07);
           assert.equal(args.p_valid_days,30);
           // Failure models the database transaction rejecting the entire commit.
           // The SQL's actual shipping/fault rollback is covered by PGlite tests.
           if (shippingError) return { data: null, error: { message: "shipping_failed" } };
-          const quote={id:'quote-1',code:'QT-TEST-001',discount:args.p_discount};
+          const quote={id:'quote-1',code:'QT-TEST-001',discount:args.p_discount,notes:args.p_notes};
           tables.quotes.push(quote);
           tables.quote_items.push(...args.p_items.map(row=>({...structuredClone(row),quote_id:quote.id})),{
             quote_id: quote.id, product_id: null, sku: "SHIPPING",
@@ -102,13 +102,13 @@ function storefront({ shippingError = false, moq = 1 } = {}) {
   return {
     tables,
     events,
-    async submit() {
+    async submit(customItems, contactNote) {
       const response = await handler(new Request("https://test.invalid/storefront-quote", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer anon" },
         body: JSON.stringify({
-          items: [{ sku: "2020002623", qty: 1, unit_price: 0, total: 0 }],
-          contact: { name: "ลูกค้าทดสอบ", phone: "0800000000" },
+          items: customItems ?? [{ sku: "2020002623", qty: 1, unit_price: 0, total: 0 }],
+          contact: { name: "ลูกค้าทดสอบ", phone: "0800000000", ...(contactNote !== undefined ? { note: contactNote } : {}) },
         }),
       }));
       return { status: response.status, body: await response.json() };
@@ -145,6 +145,33 @@ test("storefront quote below minimum quantity never reaches the write transactio
   const result=await h.submit();
   assert.equal(result.status,422);assert.equal(result.body.minimum_quantity,100);
   assert.deepEqual(h.events,[]);assert.equal(h.tables.quotes.length,0);
+});
+
+test("storefront quote appends item option in parentheses on product_name without altering sku", async () => {
+  const clean = storefront();
+  const res1 = await clean.submit([{ sku: "2020002623", qty: 1, note: "5 รู" }]);
+  assert.equal(res1.status, 200);
+  assert.equal(clean.tables.quote_items[0].sku, "2020002623");
+  assert.equal(clean.tables.quote_items[0].product_name, "สินค้าทดสอบ (5 รู)");
+  assert.ok(!clean.tables.quotes[0].notes.includes("[ตัวเลือกเพิ่มเติม]"));
+
+  const legacy = storefront();
+  const res2 = await legacy.submit([{ sku: "2020002623", qty: 1, note: "รูปแบบรู: Multi-hole" }]);
+  assert.equal(res2.status, 200);
+  assert.equal(legacy.tables.quote_items[0].product_name, "สินค้าทดสอบ (Multi-hole)");
+
+  const merged = storefront({ expectedQuantity: 2 });
+  const res3 = await merged.submit([
+    { sku: "2020002623", qty: 1, note: "5 รู" },
+    { sku: "2020002623", qty: 1, note: "Multi-hole" },
+  ]);
+  assert.equal(res3.status, 200);
+  assert.equal(merged.tables.quote_items[0].product_name, "สินค้าทดสอบ (5 รู, Multi-hole)");
+
+  const plain = storefront();
+  const res4 = await plain.submit([{ sku: "2020002623", qty: 1 }]);
+  assert.equal(res4.status, 200);
+  assert.equal(plain.tables.quote_items[0].product_name, "สินค้าทดสอบ");
 });
 
 test("customer quote view keeps every shipping line last without changing product order", () => {
