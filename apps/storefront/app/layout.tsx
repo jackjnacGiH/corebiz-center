@@ -32,6 +32,11 @@ export const metadata: Metadata = {
     description: DESC,
   },
   robots: { index: true, follow: true },
+  verification: {
+    other: {
+      "msvalidate.01": "2D16972269BD442E8FABBE9D28F5AA31",
+    },
+  },
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
