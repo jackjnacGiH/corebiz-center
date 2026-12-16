@@ -117,12 +117,46 @@ async function recentHistory(admin: SupabaseClient, conversationId: string, curr
     .slice(-16);
 }
 
-async function askCoreBiz(url: string, serviceKey: string, query: string, history: Array<{ role: string; content: string }>, conversationId?: string) {
+const MAX_MESSENGER_IMAGE_BYTES = 6 * 1024 * 1024;
+const ALLOWED_MESSENGER_IMAGE_HOST_RE = /(?:^|\.)(?:fbcdn\.net|fbsbx\.com|facebook\.com)$/i;
+
+async function downloadMessengerImage(attachmentUrl: string): Promise<{ mimeType: string; data: string } | null> {
+  try {
+    const parsed = new URL(attachmentUrl);
+    if (parsed.protocol !== "https:" || !ALLOWED_MESSENGER_IMAGE_HOST_RE.test(parsed.hostname)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    const res = await fetch(parsed.toString(), { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!res.ok) return null;
+    const mimeType = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+    if (!/^image\/(?:jpeg|jpg|png|webp|gif)$/i.test(mimeType)) return null;
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_MESSENGER_IMAGE_BYTES) return null;
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < buf.length; i += chunk) {
+      binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+    }
+    return { mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType, data: btoa(binary) };
+  } catch (e) {
+    console.warn("downloadMessengerImage error:", (e as Error).message);
+    return null;
+  }
+}
+
+async function askCoreBiz(
+  url: string,
+  serviceKey: string,
+  query: string,
+  history: Array<{ role: string; content: string }>,
+  conversationId?: string,
+  images: Array<{ mimeType: string; data: string }> = [],
+) {
   const response = await fetch(`${url}/functions/v1/rag-chat`, {
     method: "POST",
     headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey, "Content-Type": "application/json" },
     body: JSON.stringify({
-      query, history, channel: "messenger", stream: false,
+      query, history, images, channel: "messenger", stream: false,
       ...(conversationId ? { conversation_id: conversationId } : { read_only: true }),
     }),
   });
@@ -203,29 +237,37 @@ async function setInboxStatus(admin: SupabaseClient, incomingId: string, status:
 
 async function handleInbox(admin: SupabaseClient, claim: Extract<ClaimedEvent, { kind: "message" }>, url: string, serviceKey: string, delivery: any): Promise<void> {
   const { event, conversationId, incomingId } = claim;
-  if (event.contentType) { await setInboxStatus(admin, incomingId, "skipped", undefined, event); return; }
+  if (event.contentType && event.contentType !== "image") { await setInboxStatus(admin, incomingId, "skipped", undefined, event); return; }
   if ((!publicChannelEnabled && OWNER_TEST.ownerAutoTestEnabled !== true) || !await botEnabled(admin, conversationId, event)) {
-    await setInboxStatus(admin, incomingId, "skipped");
+    await setInboxStatus(admin, incomingId, "skipped", undefined, event);
     return;
   }
   const history = await recentHistory(admin, conversationId, event.messageId);
   if (publicChannelEnabled) await delivery.update("processing", { metadata: { work_started: true } });
-  const hoursAnswer = conservativeHoursAnswer(event.text);
-  const result: Record<string, any> = hoursAnswer ? { answer: hoursAnswer } : await askCoreBiz(url, serviceKey, event.text, history, publicChannelEnabled ? conversationId : undefined);
-  if (!publicChannelEnabled && (!safeOwnerTestAnswer(event.text) || !safeOwnerTestAnswer(result.answer))) { await setInboxStatus(admin, incomingId, "skipped", "owner_test_commitment_guard"); return; }
-  if (result.paused) { await setInboxStatus(admin, incomingId, "skipped"); return; }
+  let result: Record<string, any>;
+  if (event.contentType === "image") {
+    const img = event.attachmentUrl ? await downloadMessengerImage(event.attachmentUrl) : null;
+    if (!img) { await setInboxStatus(admin, incomingId, "skipped", "image_download_failed", event); return; }
+    const imageQuery = event.text.replace(/!\[image\]\(https?:\/\/[^\s)]+\)/giu, "").replace(/\[ลูกค้าส่งรูปภาพ\]/gu, "").trim();
+    result = await askCoreBiz(url, serviceKey, imageQuery, history, publicChannelEnabled ? conversationId : undefined, [img]);
+  } else {
+    const hoursAnswer = conservativeHoursAnswer(event.text);
+    result = hoursAnswer ? { answer: hoursAnswer } : await askCoreBiz(url, serviceKey, event.text, history, publicChannelEnabled ? conversationId : undefined);
+  }
+  if (!publicChannelEnabled && (!safeOwnerTestAnswer(event.text) || !safeOwnerTestAnswer(result.answer))) { await setInboxStatus(admin, incomingId, "skipped", "owner_test_commitment_guard", event); return; }
+  if (result.paused) { await setInboxStatus(admin, incomingId, "skipped", undefined, event); return; }
   if (!String(result.answer ?? "").trim()) throw new Error("empty_bot_answer");
   const link = await quoteLink(admin, result);
   const answer = [String(result.answer).trim(), link].filter(Boolean).join("\n\n");
   // Re-check the kill switch before sending; staff may have taken over while RAG ran.
-  if (!await botEnabled(admin, conversationId, event)) { await setInboxStatus(admin, incomingId, "skipped"); return; }
-  await delivery.send(answer, { page_id: pageId, rag_request_id: result.request_id ?? null, facebook_surface: "messenger", critical_response: result.verbatim === true, verified_product: result.active_item ?? null },
+  if (!await botEnabled(admin, conversationId, event)) { await setInboxStatus(admin, incomingId, "skipped", undefined, event); return; }
+  await delivery.send(answer, { page_id: pageId, rag_request_id: result.request_id ?? null, facebook_surface: "messenger", ...(event.contentType === "image" ? { from_image: true } : {}), critical_response: result.verbatim === true, verified_product: result.active_item ?? null },
     async (text: string) => {
       const ids = await sendInbox(event.senderId, text);
       await delivery.update("sending", { metadata: { page_id: pageId, facebook_surface: "messenger", rag_request_id: result.request_id ?? null, facebook_receipt_ids: ids } });
       return true;
     });
-  await setInboxStatus(admin, incomingId, "delivered");
+  await setInboxStatus(admin, incomingId, "delivered", undefined, event);
 }
 
 async function claimComment(admin: SupabaseClient, event: Extract<PageEvent, { kind: "comment" }>): Promise<ClaimedEvent | null> {

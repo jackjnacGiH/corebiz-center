@@ -790,6 +790,7 @@ function isGenericImageFollowUp(text: string): boolean {
   return /^(?:ขอ)?(?:ใบ)?เสนอราคา(?:ห+น่อย)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^ขอราคา(?:ห+น่อย)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^ราคา(?:เท่าไหร่)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
+    || /^(?:อันนี้|ตัวนี้|รุ่นนี้|แบบนี้)?มี(?:จำหน่าย|ขาย|ของ|สินค้า|สต็อก|สต๊อก)?(?:ไหม|มั้ย)(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^(?:แจ้ง)?โอนเงิน(?:แล้ว)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact)
     || /^(?:ส่ง)?สลิป(?:โอนเงิน)?(?:ครับ|ค่ะ|คับ)?$/u.test(compact);
 }
@@ -829,22 +830,25 @@ async function loadHistoryAndBurstTexts(
   return { history: mapChatRowsToHistory(priorHistoryRows), priorBurstTexts };
 }
 
-async function hasRecentCustomerImage(admin: SupabaseClient, conversationId: string): Promise<boolean> {
+async function hasUnrepliedRecentCustomerImage(admin: SupabaseClient, conversationId: string, currentMessageId?: string): Promise<boolean> {
   try {
-    const cutoff = new Date(Date.now() - IMAGE_FOLLOWUP_WINDOW_MS).toISOString();
+    const cutoff = Date.now() - IMAGE_FOLLOWUP_WINDOW_MS;
     const { data, error } = await admin.from("chat_messages")
-      .select("id")
+      .select("id, sender_type, content_type, external_msg_id, created_at")
       .eq("conversation_id", conversationId)
-      .eq("sender_type", "customer")
-      .eq("content_type", "image")
-      .gte("created_at", cutoff)
       .order("created_at", { ascending: false })
-      .limit(1);
+      .order("id", { ascending: false })
+      .limit(6);
     if (error) {
       console.warn("recent image check failed:", error.message);
       return false;
     }
-    return (data ?? []).length > 0;
+    const prior = (data ?? []).filter((row: { external_msg_id?: string | null }) =>
+      !currentMessageId || row.external_msg_id !== currentMessageId);
+    const latest = prior[0] as { sender_type?: string; content_type?: string; created_at?: string | null } | undefined;
+    if (!latest || latest.sender_type !== "customer" || latest.content_type !== "image") return false;
+    const createdMs = latest.created_at ? Date.parse(latest.created_at) : NaN;
+    return Number.isFinite(createdMs) && createdMs >= cutoff;
   } catch (e) {
     console.warn("recent image check error:", (e as Error).message);
     return false;
@@ -1198,7 +1202,7 @@ async function handleEvent(admin: SupabaseClient, channel: LineChannel, ev: Line
   phaseTimings.bot_flags_ms = Date.now() - botFlagStartedAt;
   if (!allowed) return;
 
-  if (isGenericImageFollowUp(msg.text) && await hasRecentCustomerImage(admin, conversationId)) {
+  if (isGenericImageFollowUp(msg.text) && await hasUnrepliedRecentCustomerImage(admin, conversationId, msg.id)) {
     console.log("suppressing generic text follow-up; recent image handler owns reply", { conversationId, messageId: msg.id });
     return;
   }

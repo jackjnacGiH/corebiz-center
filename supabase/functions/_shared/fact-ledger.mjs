@@ -132,6 +132,7 @@ export function createFactLedger() {
     allowedDocCodes: new Set(),
     allowedBanks: new Set(),
     allowedPhones: new Set(),
+    allowedImageUrls: new Set(),
   };
 }
 
@@ -144,8 +145,14 @@ function addPriceNumber(ledger, num) {
 }
 
 export function recordProductRows(ledger, rows) {
+  if (!ledger.allowedImageUrls) ledger.allowedImageUrls = new Set();
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || typeof row !== "object") continue;
+    for (const rawUrl of [row.image_thumb, ...(Array.isArray(row.images) ? row.images : [])]) {
+      if (typeof rawUrl !== "string") continue;
+      const trimmed = rawUrl.trim();
+      if (/^https:\/\/[^\s<>()]+$/u.test(trimmed)) ledger.allowedImageUrls.add(trimmed);
+    }
     const sku = clean(row.sku).toUpperCase();
     if (!sku) continue;
     const exactName = clean(row.name_th || row.name_en || row.name || sku);
