@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import CatalogImage from "@/components/CatalogImage";
 import { catalogImageVariant } from "@/lib/catalogImages";
 import { notFound, permanentRedirect } from "next/navigation";
 import { getCatalogProductBySku as getProductBySku } from "@/lib/catalogPages";
@@ -94,6 +95,26 @@ export default async function ProductPage({
     src,
     variant: catalogImageVariant(src),
   }));
+  const heroImageNode = imgs[0] ? (
+    <CatalogImage
+      src={imgs[0]}
+      alt={p.name_th}
+      variant={catalogImageVariant(imgs[0])}
+      priority
+      sizes="(min-width: 1024px) 600px, 100vw"
+      className="object-contain w-full h-full p-4 sm:p-6"
+    />
+  ) : null;
+  const originalImageLink = imgs[0] ? (
+    <a
+      href={imgs[0]}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-semibold text-[#0879BD] underline underline-offset-4 hover:text-[#0C3C63]"
+    >
+      เปิดรูปต้นฉบับ ↗
+    </a>
+  ) : null;
   const showcase = getProductShowcase(p);
   const summary = productSummary(p, org.business_name);
   const details = detailBullets(p);
@@ -179,6 +200,8 @@ export default async function ProductPage({
         <ProductShowcaseDetails
           product={p}
           images={imageSlides}
+          heroImageNode={heroImageNode}
+          originalImageLink={originalImageLink}
           showcase={showcase}
           summary={summary}
           details={details}

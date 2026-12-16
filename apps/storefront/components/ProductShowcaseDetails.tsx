@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import CatalogImage from "@/components/CatalogImage";
 import { HolePatternIcon } from "@/components/GroupShowcase";
@@ -35,6 +35,8 @@ export interface ProductImageSlideInput {
 export default function ProductShowcaseDetails({
   product,
   images,
+  heroImageNode,
+  originalImageLink,
   showcase,
   summary,
   details,
@@ -43,6 +45,8 @@ export default function ProductShowcaseDetails({
 }: {
   product: SProduct;
   images: ProductImageSlideInput[];
+  heroImageNode?: ReactNode;
+  originalImageLink?: ReactNode;
   showcase: GroupShowcaseConfig;
   summary: string;
   details: string[];
@@ -142,16 +146,24 @@ export default function ProductShowcaseDetails({
                 type="button"
                 onClick={() => setLightboxOpen(true)}
                 aria-label={`ขยายภาพ ${currentSlide.title}`}
-                className="w-full h-full flex items-center justify-center cursor-zoom-in p-4 sm:p-6"
+                className={
+                  currentSlide.id === "hero-0" && heroImageNode
+                    ? "w-full h-full flex items-center justify-center cursor-zoom-in"
+                    : "w-full h-full flex items-center justify-center cursor-zoom-in p-4 sm:p-6"
+                }
               >
-                <CatalogImage
-                  src={currentSlide.src}
-                  alt={currentSlide.title}
-                  variant={currentSlide.variant}
-                  priority
-                  sizes="(min-width: 1024px) 580px, 100vw"
-                  className="object-contain w-full h-full"
-                />
+                {currentSlide.id === "hero-0" && heroImageNode ? (
+                  heroImageNode
+                ) : (
+                  <CatalogImage
+                    src={currentSlide.src}
+                    alt={currentSlide.title}
+                    variant={currentSlide.variant}
+                    priority
+                    sizes="(min-width: 1024px) 580px, 100vw"
+                    className="object-contain w-full h-full"
+                  />
+                )}
               </button>
             ) : (
               <span className="text-neutral-300">ไม่มีรูปสินค้า</span>
@@ -175,16 +187,17 @@ export default function ProductShowcaseDetails({
               <span className="font-semibold text-neutral-900 truncate">{currentSlide.title}</span>
               <div className="flex items-center gap-3 shrink-0">
                 <span className="text-neutral-500">{currentSlide.source}</span>
-                {images[0]?.src && (
-                  <a
-                    href={images[0].src}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-[#0879BD] underline underline-offset-4 hover:text-[#0C3C63]"
-                  >
-                    เปิดรูปต้นฉบับ ↗
-                  </a>
-                )}
+                {originalImageLink ??
+                  (images[0]?.src ? (
+                    <a
+                      href={images[0].src}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#0879BD] underline underline-offset-4 hover:text-[#0C3C63]"
+                    >
+                      เปิดรูปต้นฉบับ ↗
+                    </a>
+                  ) : null)}
               </div>
             </div>
           )}
