@@ -508,6 +508,17 @@ export default function Chat() {
     const conversationNetworkCacheKeyRef = useRef<string | null>(null);
     const conversationHydrationVersionRef = useRef(0);
     const localReadMutationUntilRef = useRef(new Map<string, number>());
+    const lastPerAdminReadEventRef = useRef(new Map<string, { unreadCount: number; receivedAt: number }>());
+    const recordPerAdminReadEvent = useCallback((conversationId: string, unreadCount: number) => {
+        const now = Date.now();
+        const events = lastPerAdminReadEventRef.current;
+        if (events.size > 100) {
+            for (const [id, entry] of events) {
+                if (now - entry.receivedAt >= 10_000) events.delete(id);
+            }
+        }
+        events.set(conversationId, { unreadCount, receivedAt: now });
+    }, []);
     const [convChannelNonce, setConvChannelNonce] = useState(0);
     const [msgChannelNonce, setMsgChannelNonce] = useState(0);
     const convRealtimeStateRef = useRef<'connecting' | 'subscribed' | 'degraded'>('connecting');
@@ -967,9 +978,17 @@ export default function Chat() {
                                 : 0;
                             const customerAdvanced = Boolean(row.last_customer_message_at)
                                 && incomingCustomerMs > existingCustomerMs;
-                            const nextUnreadCount = customerAdvanced
-                                ? (existing.unread_count ?? 0) + 1
-                                : (existing.unread_count ?? 0);
+                            const recentPerAdminRead = chatCacheUserId
+                                ? lastPerAdminReadEventRef.current.get(row.id)
+                                : undefined;
+                            const hasFreshPerAdminRead = Boolean(
+                                recentPerAdminRead && Date.now() - recentPerAdminRead.receivedAt < 3_000,
+                            );
+                            const nextUnreadCount = hasFreshPerAdminRead && recentPerAdminRead
+                                ? recentPerAdminRead.unreadCount
+                                : customerAdvanced
+                                    ? (existing.unread_count ?? 0) + 1
+                                    : (existing.unread_count ?? 0);
                             merged = {
                                 ...existing,
                                 ...row,
@@ -986,6 +1005,8 @@ export default function Chat() {
                         if (!matchesFilters) {
                             if (existing) {
                                 setConversations((current) => current.filter((conversation) => conversation.id !== row.id));
+                            } else if (chatCacheUserId && filters.status === 'open') {
+                                scheduleConversationRefreshRef.current();
                             }
                             return;
                         }
@@ -1025,6 +1046,7 @@ export default function Chat() {
                     const nextUnread = payload.eventType === 'DELETE'
                         ? 0
                         : Number(readRow.unread_count ?? 0);
+                    recordPerAdminReadEvent(convId, nextUnread);
 
                     if (nextUnread > 0) {
                         setReadThroughByConversation((current) => {
@@ -1128,6 +1150,7 @@ export default function Chat() {
         });
         if (!marked) localReadMutationUntilRef.current.delete(conversationId);
         if (!marked) return false;
+        recordPerAdminReadEvent(conversationId, 0);
         const asRead = (conversation: ChatConversation): ChatConversation => ({
             ...conversation,
             unread_count: 0,
@@ -1669,6 +1692,9 @@ export default function Chat() {
 
     const applySentMessage = useCallback((message: ChatMessage) => {
         const isAgentMsg = message.sender_type === 'agent';
+        if (isAgentMsg) {
+            recordPerAdminReadEvent(message.conversation_id, 0);
+        }
         const autoResumeAt = isAgentMsg
             ? new Date(Date.parse(message.created_at) + STAFF_REPLY_AUTO_RESUME_MS).toISOString()
             : undefined;
@@ -1868,6 +1894,7 @@ export default function Chat() {
                 for (const conversation of conversations) {
                     if (conversation.status === 'open' || conversation.unread_count > 0) {
                         next[conversation.id] = conversation.last_customer_message_at ?? null;
+                        recordPerAdminReadEvent(conversation.id, 0);
                     }
                 }
                 return next;
