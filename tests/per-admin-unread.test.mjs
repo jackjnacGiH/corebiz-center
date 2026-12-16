@@ -549,3 +549,11 @@ test('chatInboxApi uses per-admin unread RPCs and falls back only on missing RPC
   await exports.chatInboxApi.markAllRead();
   assert.equal(convUpdateCalls.length, 1);
 });
+
+test('Chat.tsx guards per-admin Realtime unread counts against double-increment races and uncached open-tab misses', () => {
+  const chatSource = readFileSync(new URL('../frontend/src/pages/Chat.tsx', import.meta.url), 'utf8');
+  assert.match(chatSource, /lastPerAdminReadEventRef\s*=\s*useRef/);
+  assert.match(chatSource, /const\s+hasFreshPerAdminRead\s*=\s*Boolean\(\s*recentPerAdminRead\s*&&\s*Date\.now\(\)\s*-\s*recentPerAdminRead\.receivedAt\s*<\s*3_000/);
+  assert.match(chatSource, /nextUnreadCount\s*=\s*hasFreshPerAdminRead\s*&&\s*recentPerAdminRead\s*\?\s*recentPerAdminRead\.unreadCount/);
+  assert.match(chatSource, /else if \(chatCacheUserId && filters\.status === 'open'\)\s*\{\s*scheduleConversationRefreshRef\.current\(\);/);
+});
