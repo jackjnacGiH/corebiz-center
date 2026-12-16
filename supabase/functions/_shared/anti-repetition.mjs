@@ -94,8 +94,8 @@ export function detectRepetition({
   const shouldRegenerate = Boolean(sameIntent && isDuplicate && !shouldEscalate);
 
   const escalateMessage = lang === "en"
-    ? "I'm sorry we haven't pinpointed the exact answer yet. Let me pass this straight to Khun Cherry and our team to double-check and follow up with you promptly 😊"
-    : "ขออภัยนะคะที่ยังตอบไม่ตรงจุด เดี๋ยวเอยส่งเรื่องต่อให้คุณเชอร์รี่ช่วยตรวจสอบและติดต่อดูแลคุณลูกค้าโดยตรงให้นะคะ 🙏😊";
+    ? "Sorry about that — I've passed this to Khun Cherry to follow up with you directly 😊"
+    : "ขออภัยค่ะ เอยส่งเรื่องให้คุณเชอร์รี่ช่วยดูแลต่อแล้วนะคะ 🙏😊";
 
   const repairInstruction = matchedReply
     ? `DO NOT REPEAT your previous phrasing ("${matchedReply.slice(0, 120)}"). Rephrase naturally, acknowledge what is already known, and give a concrete next step or ask only one missing question.`

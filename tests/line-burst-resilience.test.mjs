@@ -49,14 +49,18 @@ test('rag-chat implements greeting fast-path and internal bot_flags_verified ski
   assert.match(source, /botFlagsVerified\s*=\s*internalServiceCall\s*&&\s*body\.bot_flags_verified\s*===\s*true\s*&&\s*!readOnly/);
 });
 
-test('rag-chat prompts instruct concise 1-2 sentence general/non-product replies while preserving full product details', () => {
+test('rag-chat prompts instruct concise 1-2 sentence general/non-product replies and KB distillation while preserving full product details', () => {
   const source = readFileSync(new URL('../supabase/functions/rag-chat/index.ts', import.meta.url), 'utf8');
   assert.match(source, /สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค/);
-  assert.match(source, /แต่ยังคงรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1\., 2\., 3\./);
+  assert.match(source, /ห้ามทวนคำถามลูกค้าซ้ำ/);
+  assert.match(source, /ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย/);
+  assert.match(source, /รายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1\., 2\., 3\./);
   assert.match(source, /keep replies concise in 1-2 short, direct sentences with no long intros or full service lists/);
-  assert.match(source, /while preserving full details for product specs, pricing, stock, and numbered 1\., 2\., 3\. catalog options/);
+  assert.match(source, /Treat \[knowledge base context\] and system copy as reference information only: distill long KB passages/);
+  assert.match(source, /full details for product specs, pricing, stock, and numbered 1\., 2\., 3\. catalog options/);
   assert.match(source, /ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด \(ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า\)/);
   assert.match(source, /Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details/);
+  assert.match(source, /const answer = lang === "th"\s*\?\s*"ยินดีค่ะ 😊"\s*:\s*"You're welcome! 😊";[\s\S]{0,300}guardrail:ack_fastpath/);
 });
 
 test('CustomerChat pauses livechat reply polling when closed or hidden and backs off on errors', () => {
