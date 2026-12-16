@@ -284,7 +284,7 @@ export function buildTrustedCustomerPrompt(input) {
     }
   }
   const payload = JSON.stringify(promptContext);
-  return `[trusted customer context — personalization and historical continuity only]\n${payload}\nRules:\n- Use contact_name sparingly: at most once in a reply, only when natural, and never as a repeated greeting.\n- Use history to understand continuity and ask only for missing slots; never ask again for a detail already confirmed in this conversation.\n- Fresh tool results always override this historical context for product details, quantities, quotations, and operational status.\n- Never reveal a customer tier, internal identifier, verification or matching method, or where the identity/history came from.`;
+  return `[trusted customer context — personalization and historical continuity only]\n${payload}\nRules:\n- Use contact_name sparingly: at most once in a reply, only when natural, and never as a repeated greeting.\n- Use history to understand continuity and ask only for missing slots; never ask again for a detail already confirmed in this conversation.\n- Fresh tool results always override this historical context for product details, quantities, quotations, and operational status.\n- Never mention company_name in replies unless the customer explicitly asks about their company.\n- Never reveal a customer tier, internal identifier, verification or matching method, or where the identity/history came from.`;
 }
 
 export function buildConversationContinuityPrompt(input) {

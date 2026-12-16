@@ -55,6 +55,7 @@ import {
   IMAGE_KIND_INSTRUCTION,
   IMAGE_KIND_TOOL,
   inspectImageTurn,
+  sanitizeImageProductQuery,
   isCreditTermInquiry,
   isPureAckText,
   isStandaloneCustomerInfo,
@@ -2194,8 +2195,10 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 
 📷 ถ้าลูกค้าส่งรูปภาพใดๆ มา (ไม่ว่าจะส่งเป็นไฟล์รูปภาพ เอกสาร หรือแคปหน้าจอมา) → ให้ตีความวัตถุประสงค์ของรูปภาพนั้นก่อนเป็นอันดับแรก:
 - หากตีความได้ว่าเป็น "ใบสั่งซื้อ / PO / เอกสารสั่งซื้อ / สรุปสั่งของ": ห้ามเสนอสินค้าใกล้เคียงหรือทางเลือกอื่นเด็ดขาด! ให้รับเรื่องโดยแจ้งว่าส่งต่อเอกสารให้ทีมงานจัดการต่อแล้ว (ไม่ต้องทวนรายการหรือจำนวนในใบสั่งซื้อ) และเรียก capture_lead (บันทึกรายละเอียดใบสั่งซื้อใน note) เพื่อส่งเรื่องให้ทีมงาน. ห้ามใช้ชื่อสินค้าจากประวัติแชตเก่ามาตีความแทนรายการในเอกสาร
-- หากเป็นสลิปหรือหลักฐานชำระเงิน: เรียกเฉพาะ classify_inbound_image เป็น payment_receipt หรือส่งเฉพาะ [[IMAGE:payment_receipt]] ระบบจะสร้างคำขอตรวจสอบ ห้ามถอดข้อความหรือยืนยันยอด บัญชี หรือการชำระเงิน
-- หากเป็นรูปภาพอื่นๆ (เช่น รูปสินค้าจริง ชิ้นงานหน้างาน หรือตัวอย่างการใช้งานทั่วไป): ให้ดูรูปแล้วอธิบายสิ่งที่เห็นสั้นๆ และเรียก find_products เพื่อค้นหาสินค้าที่เกี่ยวข้องหรือใกล้เคียงเสนอให้ลูกค้า — ห้ามเดาราคา/สเป็กจากรูปเอง
+- หากเป็นสลิปหรือหลักฐานชำระเงิน (payment_receipt): เรียกเฉพาะ classify_inbound_image(kind="payment_receipt") หรือส่งเฉพาะ [[IMAGE:payment_receipt]] ระบบจะสร้างคำขอตรวจสอบ ห้ามถอดข้อความหรือยืนยันยอด บัญชี หรือการชำระเงิน
+- หากเป็นสลิปเงินเดือน เอกสารฝ่ายบุคคล/ภาษี หรือเอกสารการเงินที่ไม่ใช่สินค้า (salary_or_financial_doc): เรียกเฉพาะ classify_inbound_image(kind="salary_or_financial_doc") หรือส่งเฉพาะ [[IMAGE:salary_or_financial_doc]] ห้ามถอดตัวเลขและห้ามค้นหาสินค้า
+- หากเป็นรูปสินค้าที่มีข้อความหรือป้ายชื่อ/รุ่น/ขนาด/เบอร์ชัดเจน เช่น ภาพแคปจากเว็บ J NAC แค็ตตาล็อก หรือฉลากสินค้า (product_with_text): ให้เรียก classify_inbound_image(kind="product_with_text", product_search_query="ชื่อสินค้า/รุ่น/ขนาด/เบอร์ที่อ่านได้") และเรียก find_products ด้วยคำค้นสินค้านั้นในคำตอบเดียวกันทันที (ห้ามใส่ราคา/URL/ชื่อบริษัทในคำค้น) แล้วเสนอสินค้าจริงจากระบบ + เช็คราคาด้วย get_exact_price หรือทำตัวเลือกเลข 1., 2., 3. สำหรับ LINE Quick Reply
+- หากเป็นรูปถ่ายสินค้าตัวจริงที่ไม่มีข้อความหรือมองไม่เห็นสเปก (product_no_text): เรียก classify_inbound_image(kind="product_no_text") บรรยายเฉพาะชนิดสินค้า/รูปทรง/สีที่เห็นจริงสั้นๆ ห้ามเดารุ่น ขนาด เบอร์ หรือราคาที่มองไม่เห็น และถามขนาด/เบอร์/รุ่นที่ต้องการเพิ่มเติมจากลูกค้าอย่างสุภาพ (เรียก find_products เฉพาะเมื่อชนิดสินค้าที่เห็นชัดเจนตรงกับหมวดสินค้าในระบบ)
 
 📦 ช่องข้อมูลจาก tool: stock (0=สินค้าสั่งผลิต, null=ยังไม่ได้ตรวจ), in_stock, min_order_qty (จำนวนขั้นต่ำ ใช้ค่านี้เสมอ), unit
 🧠 อ่านประวัติ: ทักทายแล้วห้ามทักซ้ำ; อันนั้น = สินค้าที่เพิ่งคุย
@@ -2237,8 +2240,10 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
    - A same-family product with a different size/grit is an alternative only: state the difference and do not create a quote until the customer confirms that SKU/size.
 📷 If the customer sends any IMAGE (whether uploaded as a photo, doc screenshot, or any file) → You must interpret the intent of the image first:
 - If interpreted as a "Purchase Order / PO / order document / order summary": DO NOT suggest similar items or alternatives under any circumstances! Acknowledge receipt, state that you have forwarded the document to the team (do not list/repeat items or quantities), and call capture_lead (put the PO/order details in the note) to notify the sales team. Never use a product from old chat history as a substitute for the document contents.
-- For a bank transfer slip/payment receipt, call only classify_inbound_image with kind=payment_receipt or return only [[IMAGE:payment_receipt]]. Code creates the review request. Do not transcribe the receipt or confirm payment.
-- If it is any other image (e.g., product photo, physical workpiece, general usage example): Describe what you see briefly and call find_products to recommend matching or related products to the customer. Never invent price/specs from a photo.
+- For a bank transfer slip/payment receipt (payment_receipt), call ONLY classify_inbound_image(kind="payment_receipt") or return ONLY [[IMAGE:payment_receipt]]. Code creates the review request. Do not transcribe receipt details or confirm payment.
+- For a salary slip, payslip, HR/tax form, or non-product financial statement (salary_or_financial_doc), call ONLY classify_inbound_image(kind="salary_or_financial_doc") or return ONLY [[IMAGE:salary_or_financial_doc]]. Never transcribe figures and never search products.
+- For a product screenshot/catalog card/label WITH readable text (product_with_text), call classify_inbound_image(kind="product_with_text", product_search_query="<extracted product name/model/size/grit/color>") AND call find_products with those terms in the same completion (omit prices, URLs, and company names). Present matching SKU/price via get_exact_price or numbered choices 1., 2., 3..
+- For a real-world physical product photo WITHOUT readable text/specs (product_no_text), call classify_inbound_image(kind="product_no_text"). Describe ONLY visible category/form/color; NEVER guess unseen model, size, grit, or price; politely ask the customer for missing specifications.
 📦 Fields: stock (0=made to order, null=not verified), in_stock, min_order_qty (always use), unit.
 
 🤝 CAPTURE LEADS / QUOTES (sales opportunity)
@@ -2729,6 +2734,9 @@ async function handleQuery(
     const allowedNumbers = allowlistIdx >= 0 && Array.isArray(events[allowlistIdx].allowed_numbers)
       ? (events[allowlistIdx].allowed_numbers as string[])
       : [];
+    const allowedImageUrls = allowlistIdx >= 0 && Array.isArray(events[allowlistIdx].allowed_image_urls)
+      ? (events[allowlistIdx].allowed_image_urls as string[])
+      : [];
     if (allowlistIdx >= 0) events.splice(allowlistIdx, 1);
     const done = events.find(event => event.type === "done");
     let answer = events.find(event => event.type === "blocked")?.answer
@@ -2736,7 +2744,7 @@ async function handleQuery(
     // This outer gate also covers deterministic early returns, not only the
     // model loop. Persist and emit exactly the same final protected response.
     if (typeof answer === "string" && answer && done?.verbatim !== true) {
-      const protectedReply = await resolveCriticalReply(admin, { query, answer, images, conversationId, channel, lang, readOnly, allowedNumbers });
+      const protectedReply = await resolveCriticalReply(admin, { query, answer, images, conversationId, channel, lang, readOnly, allowedNumbers, allowedImageUrls });
       if (protectedReply.handled) {
         answer = protectedReply.answer;
         for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "text") events.splice(i, 1);
@@ -4007,6 +4015,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
   }
   const getCriticalAllowedNumbers = () => [...new Set([...ledger.allowedSkus, ...kbPublicPhones])];
+  const getCriticalAllowedImageUrls = () => [...(ledger.allowedImageUrls ?? [])];
 
   const generationStartedAt = Date.now();
   const defaultImgPrompt = lang === "en"
@@ -4062,7 +4071,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     appendAnswer((sepNeeded ? "\n" : "") + candidate);
   };
   const contextualProductQuery = ragRoutingQuery;
-  const hasContextualProductQuery = contextualProductQuery !== query;
+  const hasContextualProductQuery = !(images.length > 0 && !query) && contextualProductQuery !== query;
   console.info("chat token budget", {
     optimization_enabled: TOKEN_OPTIMIZATION_ENABLED,
     route_tier: geminiRoute.tier,
@@ -4105,11 +4114,17 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     usage.prompt_tokens += r.usage.prompt_tokens;
     usage.completion_tokens += r.usage.completion_tokens;
     usage.total_tokens += r.usage.total_tokens;
+    let classificationKind: unknown = null;
+    let extractedImageProductQuery = "";
+    let imageReviewNeeded = false;
     if (images.length > 0 && iter === 0) {
       const classifications = r.toolCalls.filter((call) => call.name === "classify_inbound_image");
-      const classificationKind = classifications.some(call => call.args.kind === "payment_receipt") ? "payment_receipt"
-        : classifications.length > 1 ? "other" : classifications[0]?.args.kind;
+      classificationKind = classifications.some(call => call.args.kind === "payment_receipt") ? "payment_receipt"
+        : classifications.some(call => call.args.kind === "salary_or_financial_doc") ? "salary_or_financial_doc"
+        : classifications.length > 1 ? "other"
+        : classifications[0]?.args.kind;
       const imageTurn = inspectImageTurn(iterText, classificationKind);
+      imageReviewNeeded = imageTurn.review;
       if (imageTurn.review) {
         // No tool from this completion has run. Slips and ambiguous images
         // create only a review task; never a sales lead, quote or OCR readback.
@@ -4121,25 +4136,39 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         break;
       }
       iterText = imageTurn.answer;
+      if (classificationKind === "product_with_text") {
+        extractedImageProductQuery = sanitizeImageProductQuery(classifications[0]?.args?.product_search_query);
+      }
     }
-    if (hasCriticalClaim(iterText, { customerQuery: query, allowedNumbers: getCriticalAllowedNumbers() })) {
+    if (hasCriticalClaim(iterText, { customerQuery: query, allowedNumbers: getCriticalAllowedNumbers(), allowedImageUrls: getCriticalAllowedImageUrls() })) {
       const reviewed = await resolveCriticalReply(admin, {
-        query, answer: iterText, images, conversationId, channel, lang, readOnly, allowedNumbers: getCriticalAllowedNumbers(),
+        query, answer: iterText, images, conversationId, channel, lang, readOnly, allowedNumbers: getCriticalAllowedNumbers(), allowedImageUrls: getCriticalAllowedImageUrls(),
       });
       fullAnswer = reviewed.answer;
       criticalAnswer = true;
       break;
     }
-    if (r.toolCalls.length === 0) {
+    const effectiveToolCalls = [...r.toolCalls];
+    const modelTurnParts = [...r.allParts];
+    if (
+      images.length > 0 && iter === 0 && !imageReviewNeeded && classificationKind === "product_with_text"
+      && extractedImageProductQuery
+      && !effectiveToolCalls.some((call) => call.name === "find_products" || call.name === "get_product_detail")
+    ) {
+      const injectedCall = { name: "find_products", args: { query: extractedImageProductQuery } };
+      effectiveToolCalls.push(injectedCall);
+      modelTurnParts.push({ functionCall: injectedCall });
+    }
+    if (effectiveToolCalls.length === 0) {
       appendDistinctAnswer(iterText);
       break;
     }
     toolIterations += 1;
-    contents.push({ role: "model", parts: r.allParts });
+    contents.push({ role: "model", parts: modelTurnParts });
     const toolsStartedAt = Date.now();
-    const responseParts: Array<{ functionResponse: { name: string; response: unknown } }> = new Array(r.toolCalls.length);
+    const responseParts: Array<{ functionResponse: { name: string; response: unknown } }> = new Array(effectiveToolCalls.length);
       let forcedSelectionQuestion: string | null = null;
-    for (const { call, index } of prioritizeProductToolCalls(r.toolCalls)) {
+    for (const { call, index } of prioritizeProductToolCalls(effectiveToolCalls)) {
       const effectiveArgs = call.name === "find_products" && hasContextualProductQuery
         ? { ...call.args, query: contextualProductQuery }
         : call.args;
@@ -4523,12 +4552,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   // persistence. An unsolicited generated critical claim is never repaired
   // by matching a few fields; the entire answer is replaced safely.
   const criticalAllowedNumbers = getCriticalAllowedNumbers();
+  const criticalAllowedImageUrls = getCriticalAllowedImageUrls();
   const finalCriticalReply = criticalAnswer ? { handled: true, answer: fullAnswer } : await resolveCriticalReply(admin, {
-    query, answer: fullAnswer, images, conversationId, channel, lang, readOnly, allowedNumbers: criticalAllowedNumbers,
+    query, answer: fullAnswer, images, conversationId, channel, lang, readOnly, allowedNumbers: criticalAllowedNumbers, allowedImageUrls: criticalAllowedImageUrls,
   });
   fullAnswer = finalCriticalReply.answer.replace(/\[\[IMAGE:[a-z_]+\]\]\s*/giu, "").trim();
   criticalAnswer ||= finalCriticalReply.handled;
-  send({ type: "_internal_critical_allowlist", allowed_numbers: criticalAllowedNumbers });
+  send({ type: "_internal_critical_allowlist", allowed_numbers: criticalAllowedNumbers, allowed_image_urls: criticalAllowedImageUrls });
   if (!nextGreetingSentAt && hasLeadingGreeting(fullAnswer)) {
     nextGreetingSentAt = new Date().toISOString();
   }
