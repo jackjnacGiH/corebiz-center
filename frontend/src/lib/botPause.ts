@@ -1,6 +1,6 @@
 /** Shared staff-reply bot pause and auto-resume timing helpers for OmniChat UI. */
 
-export const STAFF_REPLY_AUTO_RESUME_MS = 10 * 60 * 1000;
+export const STAFF_REPLY_AUTO_RESUME_MS = 5 * 60 * 1000;
 
 export interface BotPauseFields {
   bot_enabled?: boolean | null;
