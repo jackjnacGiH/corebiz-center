@@ -37,6 +37,12 @@ type SortKey = 'updated' | 'name' | 'sku' | 'stock' | 'price' | 'value';
 type StockFilter = 'all' | 'in_stock' | 'low' | 'out';
 type ViewDensity = 'comfortable' | 'compact';
 
+function storefrontShowcaseUrl(p: ProductWithInventory): string {
+  const gid = p.group_id ?? p.group?.id;
+  if (gid) return `https://www.jnac.online/g/${encodeURIComponent(gid)}`;
+  return `https://www.jnac.online/p/${encodeURIComponent(p.sku.trim())}`;
+}
+
 function deriveStatus(p: ProductWithInventory): StockStatus {
   if (p.total_quantity === 0) return 'out';
   if (p.low_stock) return 'low';
@@ -541,6 +547,16 @@ export default function Inventory() {
 
                       <td className={`${rowPad} px-4`}>
                         <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition">
+                          <a
+                            href={storefrontShowcaseUrl(p)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={e => e.stopPropagation()}
+                            className="px-1.5 py-1 rounded text-[11px] font-medium text-sky-700 hover:bg-sky-50 whitespace-nowrap transition"
+                            title="เปิดหน้าสินค้าบนเว็บ jnac.online"
+                          >
+                            ดูหน้าเว็บ ↗
+                          </a>
                           <button
                             onClick={e => { e.stopPropagation(); setEditingProduct(p); setCopyFromProduct(null); setIsModalOpen(true); }}
                             className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition"

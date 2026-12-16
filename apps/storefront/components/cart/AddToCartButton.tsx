@@ -12,6 +12,7 @@ export default function AddToCartButton(props: {
   unit: string | null;
   image: string | null;
   moq: number;
+  note?: string;
 }) {
   const { add } = useCartActions();
   const [added, setAdded] = useState(false);
@@ -20,7 +21,15 @@ export default function AddToCartButton(props: {
     <button
       type="button"
       onClick={() => {
-        add({ sku: props.sku, name: props.name, price: props.price, unit: props.unit, image: props.image, moq: props.moq });
+        add({
+          sku: props.sku,
+          name: props.name,
+          price: props.price,
+          unit: props.unit,
+          image: props.image,
+          moq: props.moq,
+          ...(props.note?.trim() ? { note: props.note.trim() } : {}),
+        });
         setAdded(true);
         setTimeout(() => setAdded(false), 1600);
       }}
