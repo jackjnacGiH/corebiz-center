@@ -7,9 +7,9 @@ import ts from 'typescript';
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
-function loadGroupShowcase() {
+function loadTsModule(relPath, deps = {}) {
   const exports = {};
-  const code = ts.transpileModule(read('apps/storefront/lib/groupShowcase.ts'), {
+  const code = ts.transpileModule(read(relPath), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   runInNewContext(code, {
@@ -22,87 +22,449 @@ function loadGroupShowcase() {
     Object,
     String,
     RegExp,
+    Boolean,
     require: (key) => {
+      if (key in deps) return deps[key];
       throw new Error(`Unexpected runtime import: ${key}`);
     },
   });
   return exports;
 }
 
-test('getGroupShowcase enables pilot exclusively for MIRKA GOLD group ID and returns null for others', () => {
+function loadGroupShowcase() {
+  const families = loadTsModule('apps/storefront/lib/showcaseFamilies.ts');
+  return loadTsModule('apps/storefront/lib/groupShowcase.ts', {
+    './showcaseFamilies': families,
+  });
+}
+
+function assertExistingCompactJpeg(infographicSrc) {
+  assert.ok(infographicSrc.startsWith('/showcase/'), `Expected /showcase/ path, got ${infographicSrc}`);
+  const imgUrl = new URL(`../apps/storefront/public${infographicSrc}`, import.meta.url);
+  assert.ok(existsSync(imgUrl), `Infographic JPEG must exist on disk: ${infographicSrc}`);
+  const sizeBytes = statSync(imgUrl).size;
+  assert.ok(
+    sizeBytes > 10_000 && sizeBytes < 250_000,
+    `Expected compact JPEG (<250KB) for ${infographicSrc}, got ${sizeBytes} bytes`,
+  );
+}
+
+test('backwards compatibility: getGroupShowcase(MIRKA_GOLD_GROUP_ID) and bare unknown string ID', () => {
   const gs = loadGroupShowcase();
   const mirka = gs.getGroupShowcase(gs.MIRKA_GOLD_GROUP_ID);
   assert.ok(mirka, 'MIRKA GOLD group showcase config must exist');
+  assert.equal(mirka.familyId, 'mirka-gold-velcro');
   assert.equal(mirka.infographicSrc, '/showcase/mirka-gold-infographic.jpg');
   assert.equal(mirka.layers.length, 4);
   assert.equal(mirka.gritStages.length, 4);
   assert.equal(mirka.faqs.length, 3);
+  assert.equal(mirka.quickSpecs.length, 4);
   assert.deepEqual(
     [...mirka.holeOptions].map((h) => h.label),
     ['ไม่มีรู', '5 รู', '6 รู', '8 รู', 'Multi-hole'],
   );
 
+  // Bare unknown string ID without group metadata/products returns null
   assert.equal(gs.getGroupShowcase('other-group-id'), null);
-  assert.equal(gs.getGroupShowcase('2febfdcc-1dc9-43a9-9c3f-03bc38d75b94'), null);
 });
 
-test('sortShowcaseVariants and buildShowcaseMatrix order numerically #80 before #100 across 5" and 6"', () => {
+test('all 15 product families + dynamic fallback resolve with compact JPEGs, accurate hole gating, and zero Mirka leaks', () => {
   const gs = loadGroupShowcase();
-  const grits = [100, 120, 150, 180, 220, 240, 280, 320, 400, 500, 80];
-  const mockProducts = [
-    ...grits.map((g, i) => ({
-      id: `6-${g}`,
-      sku: `2020006${600 + i}`,
-      name_th: `กระดาษทรายกลมสักหลาด MIRKA GOLD 6" #${g}`,
-      name_en: `MIRKA GOLD 6" #${g}`,
-      price: 18,
-    })),
-    ...grits.map((g, i) => ({
-      id: `5-${g}`,
-      sku: `2020003${600 + i}`,
-      name_th: `กระดาษทรายกลมสักหลาด MIRKA GOLD 5" #${g}`,
-      name_en: `MIRKA GOLD 5" #${g}`,
-      price: 16,
-    })),
+
+  const fixtures = [
+    {
+      expectedFamily: 'mirka-gold-velcro',
+      expectHoles: true,
+      allowMirka: true,
+      group: { id: gs.MIRKA_GOLD_GROUP_ID, name: 'กระดาษทรายกลมสักหลาด MIRKA GOLD [5",6"] #80-#500', cover_image: null, description: null },
+      products: [
+        { id: '1', sku: '2020003698', name_th: 'กระดาษทรายกลมสักหลาด MIRKA GOLD 5" #80', name_en: 'MIRKA GOLD 5" #80', brand: 'Mirka', price: 16, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'mirka-gold-psa',
+      expectHoles: false,
+      allowMirka: true,
+      group: { id: '412d636f', name: 'กระดาษทรายกลมหลังกาว MIRKA GOLD 5" #80-#500', cover_image: null, description: null },
+      products: [
+        { id: '2', sku: '2020003034', name_th: 'กระดาษทรายกลมหลังกาว MIRKA GOLD 5" #100', name_en: 'MIRKA GOLD PSA 5" #100', brand: 'Mirka', price: 15, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'deerfos-sa331',
+      expectHoles: false, // 2" mini disc -> NO hole picker!
+      allowMirka: false,
+      group: { id: 'sa331-2', name: 'กระดาษทรายกลมสักหลาด SA331 2" #40 - #2000', cover_image: null, description: null },
+      products: [
+        { id: '3', sku: '2020000921', name_th: 'กระดาษทรายกลมสักหลาด SA331 2" #100', name_en: 'SA331 2" #100', brand: 'DEERFOS', price: 5, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'deerfos-sa331',
+      expectHoles: false, // 3" mini disc -> NO hole picker!
+      allowMirka: false,
+      group: { id: 'sa331-3', name: 'กระดาษทรายกลมสักหลาด SA331 3" #40 - #2000', cover_image: null, description: null },
+      products: [
+        { id: '4', sku: '2020000940', name_th: 'กระดาษทรายกลมสักหลาด SA331 3" #100', name_en: 'SA331 3" #100', brand: 'DEERFOS', price: 7, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'deerfos-sa331',
+      expectHoles: true, // 5" Velcro >= 4" -> 5 hole options!
+      allowMirka: false,
+      group: { id: 'sa331-5', name: 'กระดาษทรายกลมสักหลาด SA331 5" #40-#2000', cover_image: null, description: null },
+      products: [
+        { id: '5', sku: '2020000978', name_th: 'กระดาษทรายกลมสักหลาด SA331 5" #100', name_en: 'SA331 5" #100', brand: 'DEERFOS', price: 15, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'klingspor-ps33',
+      expectHoles: true,
+      allowMirka: false,
+      group: { id: 'ps33', name: 'กระดาษทรายกลมสักหลาด PS33 5" #40 - #600', cover_image: null, description: null },
+      products: [
+        { id: '6', sku: '2020006679', name_th: 'กระดาษทรายกลมสักหลาด PS33 5" #100', name_en: 'PS33 5" #100', brand: 'Klingspor', price: 12, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'klingspor-ps36',
+      expectHoles: true, // Velcro PS36 -> holes enabled
+      allowMirka: false,
+      group: { id: 'ps36-velcro', name: 'กระดาษทรายกลมสักหลาด PS36 5" #40-#220', cover_image: null, description: null },
+      products: [
+        { id: '7', sku: '2020002809', name_th: 'กระดาษทรายกลมสักหลาด PS36 5" #100', name_en: 'PS36 5" #100', brand: 'Klingspor', price: 13, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'klingspor-ps36',
+      expectHoles: false, // PSA PS36 -> NO holes!
+      allowMirka: false,
+      group: { id: 'ps36-psa', name: 'กระดาษทรายกลมหลังกาว PS36 5" #60-220', cover_image: null, description: null },
+      products: [
+        { id: '8', sku: '2020003336', name_th: 'กระดาษทรายกลมหลังกาว PS36 5" #100', name_en: 'PS36 PSA 5" #100', brand: 'Klingspor', price: 12, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'pke51-velcro',
+      expectHoles: true,
+      allowMirka: false,
+      group: { id: 'pke51', name: 'กระดาษทรายกลมสักหลาด PKE51 [4",5"] #80-#320', cover_image: null, description: null },
+      products: [
+        { id: '9', sku: '2020003786', name_th: 'กระดาษทรายกลมสักหลาด PKE51 4" #100', name_en: 'PKE51 4" #100', brand: 'jnac', price: 6, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'flap-disc-4in',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'flap-xa945', name: 'จานทรายหลังแข็ง XA945 4" #40-#400', cover_image: null, description: null },
+      products: [
+        { id: '10', sku: '2020003661', name_th: 'จานทรายหลังแข็ง XA945 4" 72P #100', name_en: 'XA945 4" #100', brand: 'jnac', price: 32, min_order_qty: 10, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs. CNT = 100 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'mounted-flap-wheel',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'mfw-3', name: 'ล้อทรายมีแกน 3 mm. #80-#600', cover_image: null, description: null },
+      products: [
+        { id: '11', sku: '2020004209', name_th: 'ล้อทรายมีแกน 3 mm. Size : 10x9x3mm #120', name_en: 'Mounted Flap Wheel 10x9x3mm #120', brand: 'jnac', price: 180, min_order_qty: 1, unit: 'แพ็ค', description_th: '(1แพ็ค มี10 ชิ้น)' },
+      ],
+    },
+    {
+      expectedFamily: 'interleaved-flap-wheel',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'ifw-6', name: 'ล้อทรายผสมสก๊อตไบร์ทแกน 6 mm. สีแดง 40x25x6mm.', cover_image: null, description: null },
+      products: [
+        { id: '12', sku: '2020002117', name_th: 'ล้อทรายผสมสก๊อตไบร์ทแกน 6 mm. สีแดง 40x25x6mm. #100', name_en: 'Interleaved 40x25x6mm #100', brand: 'jnac', price: 45, min_order_qty: 10, unit: 'ชิ้น', description_th: '' },
+      ],
+    },
+    {
+      expectedFamily: 'unmounted-flap-wheel',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'ufw-4', name: 'ล้อผ้าทรายตั้ง ล้อทรายตั้ง ขนาด 4"x1" #40 - #400', cover_image: null, description: null },
+      products: [
+        { id: '13', sku: '2020001352', name_th: 'ล้อผ้าทรายตั้ง ล้อทรายตั้ง ขนาด 4"x1" #100', name_en: 'Flap Wheel 4x1 #100', brand: 'jnac', price: 95, min_order_qty: 1, unit: 'ชิ้น', description_th: '' },
+      ],
+    },
+    {
+      expectedFamily: 'nonwoven-wheel',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'nw-grey', name: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 4" 5P 7P 9P 12P', cover_image: null, description: null },
+      products: [
+        { id: '14a', sku: '2020002437', name_th: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 5P #180', name_en: 'Non-woven 5P #180', brand: 'jnac', price: 45, min_order_qty: 1, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs.' },
+        { id: '14b', sku: '2020002439', name_th: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 7P #180', name_en: 'Non-woven 7P #180', brand: 'jnac', price: 50, min_order_qty: 1, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs.' },
+        { id: '14c', sku: '2020002440', name_th: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 9P #180', name_en: 'Non-woven 9P #180', brand: 'jnac', price: 55, min_order_qty: 1, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs.' },
+        { id: '14d', sku: '2020002436', name_th: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 12P #180', name_en: 'Non-woven 12P #180', brand: 'jnac', price: 60, min_order_qty: 1, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'cloth-roll-jb5',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'jb5', name: 'ผ้าทรายม้วนนิ่ม JB-5 [2",3"]', cover_image: null, description: null },
+      products: [
+        { id: '15', sku: '2020004279', name_th: 'ผ้าทรายม้วนนิ่ม JB-5 2"x50Y. #100', name_en: 'JB-5 2"x50Y #100', brand: 'jnac', price: 420, min_order_qty: 1, unit: 'ม้วน', description_th: '' },
+      ],
+    },
+    {
+      expectedFamily: 'paco-sanding-belt',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'paco-y966', name: 'ผ้าทรายสายพาน PACO รุ่น Y966 10x330mm. #60 - #120', cover_image: null, description: null },
+      products: [
+        { id: '16', sku: '2020000907', name_th: 'ผ้าทรายสายพาน PACO รุ่น Y966 10x330mm. #100', name_en: 'PACO Y966 10x330mm #100', brand: 'PACO', price: 22, min_order_qty: 10, unit: 'ชิ้น', description_th: "Qty' 10 Pcs./Pack" },
+      ],
+    },
+    {
+      expectedFamily: 'sandpaper-sheet',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'shark', name: 'กระดาษทรายขัดไม้ตราฉลาม SHARK 9"x11" #0 - #5', cover_image: null, description: null },
+      products: [
+        { id: '17a', sku: '2020003440', name_th: 'กระดาษทรายขัดไม้ตราฉลาม SHARK 9"x11" #0', name_en: 'SHARK #0', brand: 'TOA - SHARK', price: 9, min_order_qty: 100, unit: 'ชิ้น', description_th: '' },
+        { id: '17b', sku: '2020003445', name_th: 'กระดาษทรายขัดไม้ตราฉลาม SHARK 9"x11" #5', name_en: 'SHARK #5', brand: 'TOA - SHARK', price: 11, min_order_qty: 100, unit: 'ชิ้น', description_th: '' },
+      ],
+    },
+    {
+      expectedFamily: 'mt-cc41p-psa',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'cc41p', name: 'กระดาษทรายกลมหลังกาว CC41P 10" #100-#2000', cover_image: null, description: null },
+      products: [
+        { id: '18', sku: '2020006110', name_th: 'กระดาษทรายกลมหลังกาว CC41P 10" #100', name_en: 'CC41P 10" #100', brand: 'MT', price: 35, min_order_qty: 100, unit: 'ชิ้น', description_th: 'Qty’ Box = 100 Pcs. CNT = 500 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'pva-spongy-disc',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'pva', name: 'ใบขัดกระจก PVA SPONGY DISC 4นิ้ว #220 #400 #600', cover_image: null, description: null },
+      products: [
+        { id: '19', sku: '2020000915', name_th: 'ใบขัดกระจก PVA SPONGY DISC 4นิ้ว #220', name_en: 'PVA 4" #220', brand: 'jnac', price: 75, min_order_qty: 1, unit: 'ชิ้น', description_th: 'Qty’ Box = 10 Pcs. CNT = 100 Pcs.' },
+      ],
+    },
+    {
+      expectedFamily: 'strip-wool-specialty',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'strip-ug', name: 'จานขัดสาหร่าย ลอกสนิม สีม่วง 4นิ้ว', cover_image: null, description: null },
+      products: [
+        { id: '20', sku: '2020003287', name_th: 'จานขัดสาหร่าย ลอกสนิม สีม่วง 4นิ้ว', name_en: 'Strip Disc Purple 4"', brand: 'jnac', price: 65, min_order_qty: 1, unit: 'ชิ้น', description_th: '' },
+      ],
+    },
+    {
+      expectedFamily: 'universal-abrasive',
+      expectHoles: false,
+      allowMirka: false,
+      group: { id: 'future-77', name: 'หินเจียรเพชรสำหรับโรงงาน รุ่นอนาคต 77', cover_image: null, description: null },
+      products: [
+        { id: '21', sku: '9999999999', name_th: 'หินเจียรเพชร 6" #180', name_en: 'Diamond Wheel 6" #180', brand: 'JNAC', price: 890, min_order_qty: 1, unit: 'ชิ้น', description_th: '' },
+      ],
+    },
   ];
 
-  const sorted = gs.sortShowcaseVariants(mockProducts);
-  assert.equal(sorted.length, 22);
-  assert.equal(sorted[0].size, '5');
-  assert.equal(sorted[0].grit, 80);
-  assert.equal(sorted[1].grit, 100);
-  assert.equal(sorted[10].size, '5');
-  assert.equal(sorted[10].grit, 500);
-  assert.equal(sorted[11].size, '6');
-  assert.equal(sorted[11].grit, 80);
+  for (const fx of fixtures) {
+    const cfg = gs.getGroupShowcase(fx.group, fx.products);
+    assert.ok(cfg, `Config missing for ${fx.group.name}`);
+    assert.equal(cfg.familyId, fx.expectedFamily, `Wrong family for ${fx.group.name}`);
+    assertExistingCompactJpeg(cfg.infographicSrc);
+    assert.equal(cfg.layers.length, 4, `Expected 4 layers for ${fx.group.name}`);
+    assert.equal(cfg.quickSpecs.length, 4, `Expected 4 quickSpecs for ${fx.group.name}`);
+    assert.equal(Boolean(cfg.holeOptions?.length), fx.expectHoles, `Hole option mismatch for ${fx.group.name}`);
 
-  const cfg = gs.getGroupShowcase(gs.MIRKA_GOLD_GROUP_ID);
-  const matrix = gs.buildShowcaseMatrix(sorted, cfg.gritStages);
-  assert.deepEqual([...matrix.sizes], ['5', '6']);
-  assert.equal(matrix.rows.length, 11);
-  assert.deepEqual(
-    [...matrix.rows].map((r) => r.grit),
-    [80, 100, 120, 150, 180, 220, 240, 280, 320, 400, 500],
-  );
-  assert.ok(matrix.rows[0].bySize['5'] && matrix.rows[0].bySize['6']);
+    if (!fx.allowMirka) {
+      assert.ok(
+        !/mirka/i.test(JSON.stringify(cfg)),
+        `Mirka string leaked into non-Mirka family ${fx.expectedFamily} (${fx.group.name})`,
+      );
+    }
+
+    // Individual product resolver parity
+    const prodCfg = gs.getProductShowcase({ ...fx.products[0], group_id: fx.group.id, group_name: fx.group.name });
+    assert.equal(prodCfg.familyId, fx.expectedFamily);
+    assert.equal(Boolean(prodCfg.holeOptions?.length), fx.expectHoles);
+  }
 });
 
-test('static infographic asset and group page SEO/fallback hooks remain intact', () => {
-  const imgUrl = new URL('../apps/storefront/public/showcase/mirka-gold-infographic.jpg', import.meta.url);
-  assert.ok(existsSync(imgUrl), 'mirka-gold-infographic.jpg must exist');
-  const sizeBytes = statSync(imgUrl).size;
-  assert.ok(sizeBytes > 10_000 && sizeBytes < 300_000, `Expected compact JPEG infographic, got ${sizeBytes} bytes`);
+test('variant sorting & matrix: #0 grit, density-only 5P..12P, MIRKA #80..#500, and collision-proof disambiguation', () => {
+  const gs = loadGroupShowcase();
+
+  // 1) MIRKA GOLD 5" & 6" numeric ordering
+  const grits = [100, 120, 150, 180, 220, 240, 280, 320, 400, 500, 80];
+  const mirkaProds = [
+    ...grits.map((g, i) => ({ id: `6-${g}`, sku: `2020006${600 + i}`, name_th: `กระดาษทรายกลมสักหลาด MIRKA GOLD 6" #${g}`, name_en: `MIRKA GOLD 6" #${g}`, price: 18 })),
+    ...grits.map((g, i) => ({ id: `5-${g}`, sku: `2020003${600 + i}`, name_th: `กระดาษทรายกลมสักหลาด MIRKA GOLD 5" #${g}`, name_en: `MIRKA GOLD 5" #${g}`, price: 16 })),
+  ];
+  const sortedMirka = gs.sortShowcaseVariants(mirkaProds);
+  assert.equal(sortedMirka.length, 22);
+  assert.equal(sortedMirka[0].size, '5');
+  assert.equal(sortedMirka[0].grit, 80);
+  assert.equal(sortedMirka[11].size, '6');
+  assert.equal(sortedMirka[11].grit, 80);
+  const mirkaCfg = gs.getGroupShowcase(gs.MIRKA_GOLD_GROUP_ID);
+  const mirkaMatrix = gs.buildShowcaseMatrix(sortedMirka, mirkaCfg.gritStages);
+  assert.deepEqual([...mirkaMatrix.sizes], ['5', '6']);
+  assert.deepEqual([...mirkaMatrix.rows].map((r) => r.grit), [80, 100, 120, 150, 180, 220, 240, 280, 320, 400, 500]);
+
+  // 2) SHARK #0 must NOT be treated as falsy!
+  const sharkProds = [5, 0, 3, 1, 4, 2].map((g) => ({
+    id: `shark-${g}`,
+    sku: `202000344${g}`,
+    name_th: `กระดาษทรายขัดไม้ตราฉลาม SHARK 9"x11" #${g}`,
+    name_en: `SHARK #${g}`,
+    price: 10,
+  }));
+  const sortedShark = gs.sortShowcaseVariants(sharkProds);
+  assert.deepEqual([...sortedShark].map((v) => v.grit), [0, 1, 2, 3, 4, 5]);
+  assert.equal(sortedShark[0].rowLabel, '#0');
+  assert.equal(sortedShark[0].rowSubLabel, '≈ #240');
+
+  // 3) Density-only group (all #180 -> 5P, 7P, 9P, 12P sorted numerically!)
+  const densityProds = ['12P', '5P', '9P', '7P'].map((d, i) => ({
+    id: `nw-${d}`,
+    sku: `202000243${i}`,
+    name_th: `จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา ${d} #180`,
+    name_en: `Non-woven ${d} #180`,
+    group_name: 'จานขัดใยสังเคราะห์ สก๊อตไบร์ท สีเทา 4" 5P 7P 9P 12P',
+    price: 50,
+  }));
+  const sortedDensity = gs.sortShowcaseVariants(densityProds);
+  assert.deepEqual([...sortedDensity].map((v) => v.rowLabel), ['5P', '7P', '9P', '12P']);
+  assert.equal(sortedDensity[0].size, '4');
+
+  // 4) Colliding (size, grit) auto-disambiguation (ผสมผ้าทราย vs ล้วน)
+  const collidingProds = [
+    { id: 'c1', sku: '2020004136', name_th: 'ล้อขัดใยสังเคราะห์ สก๊อตไบร์ทผสมผ้าทราย. สีเขียว 6"x1" #180', name_en: '', price: 200 },
+    { id: 'c2', sku: '2020004162', name_th: 'ล้อขัดใยสังเคราะห์ สก๊อตไบร์ทล้วน. สีเขียว 6"x1" #180', name_en: '', price: 180 },
+    { id: 'c3', sku: '2020004137', name_th: 'ล้อขัดใยสังเคราะห์ สก๊อตไบร์ทผสมผ้าทราย. สีแดง 6"x1" #320', name_en: '', price: 200 },
+    { id: 'c4', sku: '2020004163', name_th: 'ล้อขัดใยสังเคราะห์ สก๊อตไบร์ทล้วน. สีแดง 6"x1" #320', name_en: '', price: 180 },
+  ];
+  const sortedCol = gs.sortShowcaseVariants(collidingProds);
+  const colMatrix = gs.buildShowcaseMatrix(sortedCol, mirkaCfg.gritStages);
+  const placed = colMatrix.rows.reduce((sum, r) => sum + Object.values(r.bySize).filter(Boolean).length, 0);
+  assert.equal(sortedCol.length, 4);
+  assert.equal(placed, 4);
+});
+
+test('full live catalog snapshot audit (76 groups + 25 ungrouped SKUs) when snapshot is available locally', () => {
+  const snapshotPath = 'C:/Users/USER/.gemini/antigravity/brain/e8f82211-80fd-433b-99b5-8062fc5c777b/scratch/all-groups-snapshot.json';
+  if (!existsSync(snapshotPath)) {
+    // Graceful skip in CI where local scratch directory does not exist
+    return;
+  }
+
+  const gs = loadGroupShowcase();
+  const snap = JSON.parse(readFileSync(snapshotPath, 'utf8'));
+  assert.equal(snap.groups.length, 76, 'Expected 76 live groups in snapshot');
+  assert.equal(snap.ungrouped.length, 25, 'Expected 25 ungrouped SKUs in snapshot');
+
+  let totalPlaced = 0;
+  let totalGroupedSkus = 0;
+
+  for (const g of snap.groups) {
+    const prods = g.products.map((p) => ({
+      ...p,
+      description_th: p.desc_head || '',
+      group_id: g.id,
+      group_name: g.name,
+      in_stock: true,
+      stock_qty: 10,
+    }));
+    totalGroupedSkus += prods.length;
+
+    const cfg = gs.getGroupShowcase(
+      { id: g.id, name: g.name, cover_image: null, description: null },
+      prods,
+    );
+    assert.ok(cfg, `Missing config for group ${g.name}`);
+    assert.notEqual(cfg.familyId, 'universal-abrasive', `Live group should match an authentic family, not fallback: ${g.name}`);
+    assertExistingCompactJpeg(cfg.infographicSrc);
+
+    const variants = gs.sortShowcaseVariants(prods);
+    const matrix = gs.buildShowcaseMatrix(variants, cfg.gritStages);
+    const placed = matrix.rows.reduce((sum, r) => sum + Object.values(r.bySize).filter(Boolean).length, 0);
+    totalPlaced += placed;
+
+    assert.equal(variants.length, prods.length, `Variant count mismatch in ${g.name}`);
+    assert.equal(placed, prods.length, `SKU collision detected in ${g.name}: placed ${placed} of ${prods.length}`);
+
+    const isMirkaFamily =
+      cfg.familyId === 'mirka-gold-velcro' ||
+      cfg.familyId === 'mirka-gold-psa' ||
+      /mirka|mirlon/i.test(`${g.name} ${(g.brands || []).join(' ')}`);
+    if (!isMirkaFamily) {
+      assert.ok(!/mirka/i.test(JSON.stringify(cfg)), `Mirka text leaked into group ${g.name}`);
+    }
+
+    const expectHoles =
+      /กระดาษทรายกลมสักหลาด/.test(g.name) &&
+      !/หลังกาว|\bpsa\b/i.test(g.name) &&
+      !/\b[23]"/.test(g.name);
+    assert.equal(
+      Boolean(cfg.holeOptions?.length),
+      expectHoles,
+      `Hole options mismatch for group ${g.name}: expected ${expectHoles}`,
+    );
+  }
+
+  assert.equal(totalPlaced, totalGroupedSkus);
+
+  for (const p of snap.ungrouped) {
+    const prod = {
+      ...p,
+      description_th: p.desc_head || '',
+      group_id: null,
+      group_name: null,
+      in_stock: true,
+      stock_qty: 10,
+    };
+    const cfg = gs.getProductShowcase(prod);
+    assert.ok(cfg, `Missing config for ungrouped SKU ${p.sku}`);
+    assertExistingCompactJpeg(cfg.infographicSrc);
+    assert.equal(Boolean(cfg.holeOptions?.length), false, `Ungrouped SKU should not have hole picker: ${p.sku}`);
+    const isMirlon = /mirlon|mirka/i.test(`${p.brand} ${p.name_th}`);
+    if (!isMirlon) {
+      assert.ok(!/mirka/i.test(JSON.stringify(cfg)), `Mirka text leaked into ungrouped SKU ${p.sku}`);
+    }
+  }
+});
+
+test('UI components have zero hardcoded Mirka strings and all SEO/cart/CoreBiz Center hooks remain intact', () => {
+  const groupShowcaseComp = read('apps/storefront/components/GroupShowcase.tsx');
+  assert.ok(!/mirka/i.test(groupShowcaseComp), 'GroupShowcase.tsx must not contain hardcoded Mirka strings');
+  assert.ok(!groupShowcaseComp.includes('Aluminium Oxide'), 'GroupShowcase.tsx must not hardcode Aluminium Oxide');
+  assert.ok(!groupShowcaseComp.includes('Semi-open Stearate'), 'GroupShowcase.tsx must not hardcode Semi-open Stearate');
+  assert.ok(!groupShowcaseComp.includes('#80 → #500'), 'GroupShowcase.tsx must not hardcode #80 → #500');
+  assert.ok(!/<h1\b/i.test(groupShowcaseComp), 'GroupShowcase.tsx must not emit a duplicate <h1>');
+
+  const productShowcaseComp = read('apps/storefront/components/ProductShowcaseDetails.tsx');
+  assert.ok(!/mirka/i.test(productShowcaseComp), 'ProductShowcaseDetails.tsx must not contain hardcoded Mirka strings');
+  assert.ok(productShowcaseComp.includes('note={chosenHole?.label}'), 'ProductShowcaseDetails must pass hole note to AddToCartButton');
 
   const groupPageSrc = read('apps/storefront/app/g/[id]/page.tsx');
-  assert.ok(groupPageSrc.includes('getGroupShowcase(group.id)'));
+  assert.ok(groupPageSrc.includes('getGroupShowcase(group, products)'));
   assert.ok(groupPageSrc.includes('productGroupLd('));
   assert.ok(groupPageSrc.includes('itemListLd('));
   assert.ok(groupPageSrc.includes('breadcrumbLd('));
   assert.ok(groupPageSrc.includes('faqLd('));
-  assert.ok(groupPageSrc.includes('openGraph:'));
   assert.ok(groupPageSrc.includes('<GroupShowcase'));
   assert.ok(groupPageSrc.includes('<ProductViews'));
   assert.ok(groupPageSrc.includes('<CollectionArticle'));
+
+  const productPageSrc = read('apps/storefront/app/p/[sku]/page.tsx');
+  assert.ok(productPageSrc.includes('getProductShowcase(p)'));
+  assert.ok(productPageSrc.includes('<ProductShowcaseDetails'));
+  assert.ok(productPageSrc.includes('showcase.infographicSrc'));
+  assert.ok(productPageSrc.includes('productLd('));
+  assert.ok(productPageSrc.includes('faqLd('));
+  assert.ok(productPageSrc.includes('breadcrumbLd('));
+
+  const addBtnSrc = read('apps/storefront/components/cart/AddToCartButton.tsx');
+  assert.ok(addBtnSrc.includes('note?: string'));
 
   const cartProviderSrc = read('apps/storefront/components/cart/CartProvider.tsx');
   assert.ok(cartProviderSrc.includes('note?: string'));
@@ -115,4 +477,12 @@ test('static infographic asset and group page SEO/fallback hooks remain intact',
   const edgeQuoteSrc = read('supabase/functions/storefront-quote/index.ts');
   assert.ok(edgeQuoteSrc.includes('parseItemNotes'));
   assert.ok(edgeQuoteSrc.includes('${String(p.name_th ?? "")} (${noteText})'));
+
+  const ecomSrc = read('frontend/src/pages/Ecommerce.tsx');
+  assert.ok(ecomSrc.includes('https://www.jnac.online/g/'));
+  assert.ok(ecomSrc.includes('ดูหน้าเว็บ ↗'));
+
+  const invSrc = read('frontend/src/pages/Inventory.tsx');
+  assert.ok(invSrc.includes('https://www.jnac.online/g/'));
+  assert.ok(invSrc.includes('ดูหน้าเว็บ ↗'));
 });

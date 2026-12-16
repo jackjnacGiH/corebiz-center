@@ -1,341 +1,605 @@
-import type { SProduct } from "./products";
+import type { SGroup, SProduct } from "./products";
+import {
+  buildFamilyShowcase,
+  detectShowcaseFamily,
+  MIRKA_GOLD_GROUP_ID,
+  MIRKA_GOLD_SHOWCASE,
+  type FamilyBuildContext,
+  type GroupShowcaseConfig,
+  type ShowcaseGritStage,
+} from "./showcaseFamilies";
 
-export interface ShowcaseLayer {
-  title: string;
-  sub: string;
-  shortSvgLabel: string;
-  desc: string;
-}
-
-export interface ShowcaseGritStage {
-  id: string;
-  range: [number, number];
-  label: string;
-  shortLabel: string;
-  title: string;
-  desc: string;
-  badgeClass: string;
-}
-
-export interface ShowcaseSubstrate {
-  icon: string;
-  title: string;
-  desc: string;
-  accent?: boolean;
-}
-
-export interface ShowcaseSizeSpec {
-  size: string;
-  label: string;
-  mmLabel: string;
-  hint: string;
-}
-
-export interface ShowcaseHoleOption {
-  id: string;
-  label: string;
-  recommendedFor: string;
-  pattern: "none" | "5" | "6" | "8" | "multi";
-  desc: string;
-}
-
-export interface ShowcaseSpecRow {
-  label: string;
-  value: string;
-}
-
-export interface ShowcaseFaqItem {
-  q: string;
-  a: string;
-}
-
-export interface GroupShowcaseConfig {
-  groupId: string;
-  brandBadge: string;
-  highlightBadge: string;
-  subtitleNote: string;
-  infographicSrc: string;
-  infographicAlt: string;
-  infographicCaption: string;
-  boxQty: number;
-  cartonQty: number;
-  layers: ShowcaseLayer[];
-  gritStages: ShowcaseGritStage[];
-  substrates: ShowcaseSubstrate[];
-  sizeSpecs: ShowcaseSizeSpec[];
-  holeOptions?: ShowcaseHoleOption[];
-  specRows: ShowcaseSpecRow[];
-  faqs: ShowcaseFaqItem[];
-}
+export {
+  MIRKA_GOLD_GROUP_ID,
+  MIRKA_GOLD_SHOWCASE,
+  VELCRO_HOLE_OPTIONS,
+  detectShowcaseFamily,
+  type GroupShowcaseConfig,
+  type ShowcaseFamilyId,
+  type ShowcaseFaqItem,
+  type ShowcaseGritStage,
+  type ShowcaseHoleOption,
+  type ShowcaseLayer,
+  type ShowcaseQuickSpec,
+  type ShowcaseSizeSpec,
+  type ShowcaseSpecRow,
+  type ShowcaseSubstrate,
+  type ShowcaseTip,
+} from "./showcaseFamilies";
 
 export interface ParsedGroupVariant {
   product: SProduct;
   size: string;
+  sizeLabel: string;
   grit: number;
+  hasGrit: boolean;
+  rowKey: string;
+  rowLabel: string;
+  rowSubLabel?: string;
+  rowSortValue: number;
+  density?: string;
+  color?: string;
+  variantType?: string;
 }
 
 export interface MatrixRow {
+  rowKey: string;
+  rowLabel: string;
+  rowSubLabel?: string;
   grit: number;
+  hasGrit: boolean;
+  rowSortValue: number;
   stage: ShowcaseGritStage | null;
   bySize: Record<string, ParsedGroupVariant | undefined>;
 }
 
-export const MIRKA_GOLD_GROUP_ID = "a0698188-b36f-4abd-bf19-a599aa956075";
-
-const MIRKA_GOLD_SHOWCASE: GroupShowcaseConfig = {
-  groupId: MIRKA_GOLD_GROUP_ID,
-  brandBadge: "MIRKA® FINLAND",
-  highlightBadge: "ลดปัญหาอุดตัน 2x",
-  subtitleNote: "เลือกขนาดและเบอร์ด้านล่าง หรือเทียบตารางรหัส SKU ครบ 22 รายการด้านล่าง",
-  infographicSrc: "/showcase/mirka-gold-infographic.jpg",
-  infographicAlt: "อินโฟกราฟิกสเปกและโครงสร้าง 4 ชั้น MIRKA GOLD ขนาด 5 นิ้ว และ 6 นิ้ว เบอร์ #80 ถึง #500",
-  infographicCaption: "อินโฟกราฟิกโครงสร้าง 4 ชั้น & วัสดุที่รองรับ (Mirka® Gold)",
-  boxQty: 100,
-  cartonQty: 500,
-  layers: [
-    {
-      title: "1. Stearate Coating",
-      sub: "ชั้นสารเคลือบกันอุดตัน",
-      shortSvgLabel: "1. ชั้นเคลือบ Stearate (กันอุดตัน)",
-      desc: "ลดฝุ่นสีและผงสีโป๊วเกาะติดเป็นก้อนบนหน้ากระดาษทราย ช่วยให้ใบขัดทำงานต่อเนื่องได้นานกว่ากระดาษทรายทั่วไป",
-    },
-    {
-      title: "2. Aluminium Oxide Grain",
-      sub: "เม็ดทรายแบบกึ่งเปิด (Semi-open)",
-      shortSvgLabel: "2. เม็ดทราย Aluminium Oxide",
-      desc: "เม็ดทรายอลูมิเนียมออกไซด์ความแข็งสูง วางระยะแบบกึ่งเปิดให้มีช่องระบายฝุ่น เศษสีหลุดออกง่ายและคมสม่ำเสมอ",
-    },
-    {
-      title: "3. Resin over Resin Bond",
-      sub: "กาวเรซินประสาน 2 ชั้น",
-      shortSvgLabel: "3. กาว Resin over Resin 2 ชั้น",
-      desc: "ยึดเม็ดทรายแน่นเข้ากับแผ่นรองด้วยเรซินสองชั้น ทนความร้อนและแรงเฉือนจากเครื่องขัดลมและเครื่องขัดไฟฟ้าความเร็วสูง",
-    },
-    {
-      title: "4. Latex Paper + Velcro",
-      sub: "กระดาษลาเท็กซ์ + หลังสักหลาด",
-      shortSvgLabel: "4. กระดาษลาเท็กซ์ + สักหลาด Velcro",
-      desc: "กระดาษ D-paper / C-paper ยืดหยุ่นรับส่วนโค้ง ไม่ฉีกขาดง่าย พร้อมหน้าสักหลาดตีนตุ๊กแกถอดเปลี่ยนแผ่นได้ทันที",
-    },
-  ],
-  gritStages: [
-    {
-      id: "coarse",
-      range: [80, 100],
-      label: "#80 – #100",
-      shortLabel: "หยาบ",
-      title: "ลอกสี / ขัดเปิดผิว",
-      desc: "เหมาะสำหรับลอกสีเก่า ขัดปรับหน้าไม้ดิบ และกัดเปิดผิวชิ้นงานที่ต้องการอัตราการกินเนื้อสูง",
-      badgeClass: "bg-red-600 text-white",
-    },
-    {
-      id: "medium",
-      range: [120, 180],
-      label: "#120 – #180",
-      shortLabel: "กลาง",
-      title: "ขัดสีโป๊ว / ลบรอยเดิม",
-      desc: "เหมาะสำหรับปั่นแต่งแนวสีโป๊วรถยนต์ เฟอร์นิเจอร์ และเตรียมผิวก่อนพ่นสีรองพื้น",
-      badgeClass: "bg-amber-600 text-white",
-    },
-    {
-      id: "fine",
-      range: [220, 320],
-      label: "#220 – #320",
-      shortLabel: "ละเอียด",
-      title: "ขัดสีรองพื้นให้เรียบเนียน",
-      desc: "เหมาะสำหรับลูบปรับผิวสีรองพื้น (Primer) และไม้ก่อนเคลือบผิว ลดความเสี่ยงรอยขีดข่วนลึก",
-      badgeClass: "bg-[#0879BD] text-white",
-    },
-    {
-      id: "finish",
-      range: [400, 500],
-      label: "#400 – #500",
-      shortLabel: "เนียนมาก",
-      title: "เก็บละเอียดก่อนพ่นสีจริง",
-      desc: "เหมาะสำหรับขัดเก็บผิวละเอียดบนสีรองพื้นและแลกเกอร์ เตรียมพร้อมก่อนพ่นสีทับหน้า",
-      badgeClass: "bg-emerald-600 text-white",
-    },
-  ],
-  substrates: [
-    {
-      icon: "🚗",
-      title: "งานสีรถยนต์ / แลกเกอร์",
-      desc: "ขัดปรับผิวสีเก่า ขัดเปิดผิว และขัดก่อนพ่นสีทับหน้า",
-    },
-    {
-      icon: "🪣",
-      title: "สีโป๊ว / สีรองพื้น",
-      desc: "ขัดแต่งแนวสีโป๊วและรองพื้นโดยไม่ทำให้เม็ดสีเกาะก้อน",
-    },
-    {
-      icon: "🪵",
-      title: "ไม้และเฟอร์นิเจอร์",
-      desc: "ขัดไม้เนื้อแข็ง ไม้เนื้ออ่อน ไม้อัด และงานเตรียมผิวไม้",
-    },
-    {
-      icon: "⚙️",
-      title: "เหล็กและโลหะ",
-      desc: "ขัดตกแต่งผิวเหล็ก โลหะ และโลหะนอกกลุ่มเหล็ก",
-    },
-    {
-      icon: "🧪",
-      title: "พลาสติก / ไฟเบอร์กลาส",
-      desc: "ขัดปรับผิวชิ้นส่วนพลาสติกและงานไฟเบอร์กลาสคอมโพสิต",
-    },
-    {
-      icon: "🌀",
-      title: "เครื่องขัดสั่นโรตารี่",
-      desc: "ระบบตีนตุ๊กแก (Hook & Loop) เปลี่ยนใบไว ยึดแน่น",
-      accent: true,
-    },
-  ],
-  sizeSpecs: [
-    { size: "5", label: "5 นิ้ว", mmLabel: "125 มม.", hint: "คล่องตัว เข้ามุมแคบ" },
-    { size: "6", label: "6 นิ้ว", mmLabel: "150 มม.", hint: "หน้ากว้าง เก็บผิวไวขึ้น" },
-  ],
-  holeOptions: [
-    {
-      id: "no-hole",
-      label: "ไม่มีรู",
-      recommendedFor: "ทุกขนาด · หลังเรียบ",
-      pattern: "none",
-      desc: "แผ่นทึบไม่เจาะรู เหมาะกับแป้นขัดไม่ต่อดูดฝุ่น หรือขัดมือ/เก็บขอบมุม",
-    },
-    {
-      id: "5-hole",
-      label: "5 รู",
-      recommendedFor: 'มาตรฐาน 5"',
-      pattern: "5",
-      desc: "เจาะ 5 รูดูดฝุ่น สำหรับเครื่องขัดกระดาษทรายกลมแป้นขนาด 5 นิ้ว (5 รู)",
-    },
-    {
-      id: "6-hole",
-      label: "6 รู",
-      recommendedFor: 'มาตรฐาน 6"',
-      pattern: "6",
-      desc: "เจาะ 6 รูดูดฝุ่น สำหรับเครื่องขัดกระดาษทรายกลมแป้นขนาด 6 นิ้ว (6 รู)",
-    },
-    {
-      id: "8-hole",
-      label: "8 รู",
-      recommendedFor: 'มาตรฐาน 5"',
-      pattern: "8",
-      desc: "เจาะ 8 รูดูดฝุ่น ระบายฝุ่นไว สำหรับแป้นขัดขนาด 5 นิ้ว แบบ 8 รู",
-    },
-    {
-      id: "multi-hole",
-      label: "Multi-hole",
-      recommendedFor: "หลายรู · อเนกประสงค์",
-      pattern: "multi",
-      desc: "เจาะหลายรูเต็มแผ่น ดูดฝุ่นรอบทิศทางและวางตรงกับแป้นขัดได้หลายรุ่น",
-    },
-  ],
-  specRows: [
-    { label: "แบรนด์ / แหล่งผู้ผลิต", value: "Mirka (ประเทศฟินแลนด์) — รุ่น Gold" },
-    { label: "ขนาดจำหน่ายบน JNAC", value: "5 นิ้ว (125 มม.) และ 6 นิ้ว (150 มม.)" },
-    { label: "ช่วงเบอร์เม็ดทราย", value: "#80, #100, #120, #150, #180, #220, #240, #280, #320, #400, #500 (ครบ 11 เบอร์/ขนาด)" },
-    { label: "ชนิดเม็ดทราย (Grain)", value: "Aluminium Oxide เกรดพรีเมียม" },
-    { label: "กาวประสาน (Bonding)", value: "Resin over Resin (กาวเรซิน 2 ชั้น ทนแรงเฉือนรอบสูง)" },
-    { label: "การเคลือบผิว (Coating)", value: "Semi-open พร้อมชั้นเคลือบพิเศษ Stearate ลดฝุ่นสีอุดตัน" },
-    { label: "วัสดุรองหลัง (Backing)", value: "กระดาษลาเท็กซ์ D-paper / C-paper พร้อมสักหลาด Hook & Loop (Velcro)" },
-    { label: "สีแผ่นขัด", value: "สีเหลืองทอง (Gold)" },
-    { label: "รูปแบบรูดูดฝุ่น (ระบุเป็นหมายเหตุ)", value: "ไม่มีรู (หลังเรียบ), 5 รู, 6 รู, 8 รู และ Multi-hole (หลายรู)" },
-    { label: "ขนาดบรรจุมาตรฐาน", value: "100 ชิ้น / กล่อง (Box), 500 ชิ้น / ลัง (CNT)" },
-    { label: "วัสดุที่รองรับ", value: "งานสี / แลกเกอร์, สีโป๊ว / รองพื้น, ไม้ / เฟอร์นิเจอร์, โลหะ / เหล็ก, พลาสติก / ไฟเบอร์กลาส" },
-  ],
-  faqs: [
-    {
-      q: "MIRKA GOLD ต่างจากกระดาษทรายกลมทั่วไปอย่างไร?",
-      a: "ใช้เม็ดทราย Aluminium Oxide คู่กับชั้นเคลือบ Stearate แบบ Semi-open ช่วยให้ฝุ่นสีและผงโป๊วหลุดร่อนออกง่าย ไม่เกาะเป็นก้อนระหว่างขัดด้วยเครื่องขัดรอบสูง จึงคงความคมได้นานและเกิดรอยขัดสม่ำเสมอ",
-    },
-    {
-      q: "ควรเลือกขนาด 5 นิ้ว หรือ 6 นิ้ว และบรรจุกล่องละกี่ชิ้น?",
-      a: "เลือกตามขนาดแป้นขัดตีนตุ๊กแกของเครื่องที่ใช้งาน (125 มม. = 5 นิ้ว และ 150 มม. = 6 นิ้ว) โดยแผ่นขนาด 6 นิ้วมีพื้นที่หน้าสัมผัสมากกว่า 5 นิ้วประมาณ 44% บรรจุมาตรฐานกล่องละ 100 ชิ้น และ 500 ชิ้นต่อลัง",
-    },
-    {
-      q: "สามารถสั่งซื้อหรือขอใบเสนอราคาหลายเบอร์พร้อมกันได้หรือไม่?",
-      a: "ได้ทันทีครับ สามารถเลือกขนาดและเบอร์ที่ต้องการเพิ่มเข้าตะกร้าทีละรายการ หรือกดสั่งจากตารางรหัส SKU รวมด้านล่าง แล้วกดสร้างใบเสนอราคา PDF ได้ทันทีตลอด 24 ชม.",
-    },
-  ],
+const SHARK_WOOD_EQUIV: Record<number, string> = {
+  0: "≈ #240",
+  1: "≈ #180",
+  2: "≈ #150",
+  3: "≈ #120",
+  4: "≈ #100",
+  5: "≈ #80",
 };
 
-const REGISTRY: Record<string, GroupShowcaseConfig> = {
-  [MIRKA_GOLD_GROUP_ID]: MIRKA_GOLD_SHOWCASE,
+const DENSITY_SHORT_LABEL: Record<string, string> = {
+  "5P": "นิ่ม Soft",
+  "7P": "กลาง Med",
+  "9P": "แน่น Firm",
+  "12P": "แข็ง Hard",
 };
 
-/**
- * Returns the visual-first showcase configuration for pilot product groups,
- * or null when a group should render the standard ProductViews grid.
- */
-export function getGroupShowcase(groupId: string): GroupShowcaseConfig | null {
-  return REGISTRY[groupId] ?? null;
+function normalizeRawText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(/[”″]/g, '"')
+    .replace(/''/g, '"')
+    .replace(/[×*]/g, "x")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseFractionOrFloat(token: string): number {
+  const clean = token.trim();
+  if (clean.includes("/")) {
+    const [num, den] = clean.split("/").map(Number);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) return num / den;
+  }
+  const n = Number(clean);
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+function extractSizeFromText(raw: string): { size: string; sizeLabel: string } | null {
+  if (!raw) return null;
+
+  // 1. 3D metric (e.g. 10x9x3mm, 15x13.5x3mm, 40x25x6mm.)
+  const m3d = raw.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(?:mm\.?|มม\.?)/i);
+  if (m3d) {
+    const size = `${m3d[1]}x${m3d[2]}x${m3d[3]}mm`;
+    return { size, sizeLabel: `${m3d[1]}×${m3d[2]}×${m3d[3]} มม.` };
+  }
+
+  // 2. Yard roll (e.g. 2"x50Y., 4" x 50Y, 12"x50Y)
+  const mYard = raw.match(/(\d+(?:\.\d+)?)\s*(?:"|นิ้ว)\s*x\s*(\d+)\s*(?:y\.?|หลา)/i);
+  if (mYard) {
+    const size = `${mYard[1]}"x${mYard[2]}Y`;
+    return { size, sizeLabel: `${mYard[1]}" × ${mYard[2]} หลา` };
+  }
+
+  // 3. Roll in meters (e.g. 140mm.x10M., 6นิ้วx10M.)
+  const mMeterMm = raw.match(/(\d+(?:\.\d+)?)\s*mm\.?\s*x\s*(\d+(?:\.\d+)?)\s*m\.?/i);
+  if (mMeterMm) {
+    const size = `${mMeterMm[1]}mmx${mMeterMm[2]}M`;
+    return { size, sizeLabel: `${mMeterMm[1]} มม. × ${mMeterMm[2]} ม.` };
+  }
+  const mMeterInch = raw.match(/(\d+(?:\.\d+)?)\s*(?:"|นิ้ว)\s*x\s*(\d+(?:\.\d+)?)\s*m\.?/i);
+  if (mMeterInch) {
+    const size = `${mMeterInch[1]}"x${mMeterInch[2]}M`;
+    return { size, sizeLabel: `${mMeterInch[1]}" × ${mMeterInch[2]} ม.` };
+  }
+
+  // 4. Compound inch x inch (e.g. 6"x1", 4"x1/2", 9"x11", 6" x 9")
+  const mInch2d = raw.match(/(\d+(?:\.\d+)?)\s*(?:"|นิ้ว)\s*x\s*(\d+(?:\/\d+|\.\d+)?)\s*(?:"|นิ้ว)/i);
+  if (mInch2d) {
+    const size = `${mInch2d[1]}"x${mInch2d[2]}"`;
+    return { size, sizeLabel: `${mInch2d[1]}" × ${mInch2d[2]}"` };
+  }
+
+  // 5. 2D metric NOT parenthetical after an inch size (e.g. 10x330mm., 20x520mm.)
+  const withoutParen = raw.replace(/\([^)]*\)/g, " ");
+  const m2d = withoutParen.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(?:mm\.?|มม\.?)/i);
+  if (m2d) {
+    const size = `${m2d[1]}x${m2d[2]}mm`;
+    return { size, sizeLabel: `${m2d[1]}×${m2d[2]} มม.` };
+  }
+
+  // 6. Single inch size (e.g. 5", 6", 4นิ้ว, 12")
+  const mInch = raw.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:"|นิ้ว)/i);
+  if (mInch) {
+    const size = mInch[1];
+    return { size, sizeLabel: `${size}"` };
+  }
+
+  // 7. Single metric diameter (e.g. 100mm, 125mm)
+  const mMm = raw.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:mm\.?|มม\.?)/i);
+  if (mMm) {
+    const size = `${mMm[1]}mm`;
+    return { size, sizeLabel: `${mMm[1]} มม.` };
+  }
+
+  return null;
+}
+
+function extractGritFromText(raw: string): number | null {
+  if (!raw) return null;
+  const m = raw.match(/#\s*(\d{1,4})\b/);
+  if (m) return Number(m[1]);
+  const mThai = raw.match(/เบอร์\s*(\d{1,4})\b/);
+  if (mThai) return Number(mThai[1]);
+  return null;
+}
+
+function extractDensityFromText(raw: string): string | undefined {
+  // Only match non-woven fiber densities (5P, 7P, 9P, 12P), never flap counts (46P, 48P, 72P).
+  const m = raw.match(/(?:^|[^\dA-Za-z])(5|7|9|12)\s*P(?![A-Za-z0-9])/i);
+  return m ? `${m[1]}P` : undefined;
+}
+
+function extractColorFromText(raw: string): string | undefined {
+  if (/สีเขียว|\bgreen\b/i.test(raw)) return "สีเขียว";
+  if (/สีแดง|\bred\b|\bmaroon\b/i.test(raw)) return "สีแดง";
+  if (/สีเทา|\bgr[ae]y\b/i.test(raw)) return "สีเทา";
+  if (/สีดำ|\bblack\b/i.test(raw)) return "สีดำ";
+  if (/สีน้ำเงิน|น้ำเงิน|\bblue\b/i.test(raw)) return "สีน้ำเงิน";
+  if (/สีม่วง|\bpurple\b/i.test(raw)) return "สีม่วง";
+  if (/สีครีม|\bcream\b/i.test(raw)) return "สีครีม";
+  if (/สีน้ำตาล|\bbrown\b/i.test(raw)) return "สีน้ำตาล";
+  if (/สีเหลือง|\byellow\b/i.test(raw)) return "สีเหลือง";
+  if (/สีขาว|\bwhite\b/i.test(raw)) return "สีขาว";
+  return undefined;
+}
+
+function extractVariantTypeFromText(raw: string): string | undefined {
+  if (/ผสมผ้าทราย/.test(raw)) return "ผสมผ้าทราย";
+  if (/สก๊อตไบร์ทล้วน|ใยสังเคราะห์ล้วน|ใยล้วน/.test(raw)) return "ใยล้วน";
+  if (/ผ้าทรายล้วน/.test(raw)) return "ผ้าทรายล้วน";
+  if (/หลังแข็ง/.test(raw)) return "หลังแข็ง";
+  if (/หลังอ่อน/.test(raw)) return "หลังอ่อน";
+  if (/หลังกาว|\bpsa\b/i.test(raw)) return "หลังกาว PSA";
+  if (/สักหลาด|velcro/i.test(raw)) return "หลังสักหลาด";
+  return undefined;
 }
 
 /**
- * Extracts disc diameter ("5" | "6") and numeric grit (#80..#500) from a product's title/description.
+ * Extracts normalized size, numeric grit (including #0!), density (5P/7P/9P/12P),
+ * color, and variant type. Always prioritizes `name_th` over `name_en` to avoid
+ * upstream English translation typos in catalog metadata.
  */
-export function parseVariantAttributes(p: Pick<SProduct, "name_th" | "name_en">): { size: string; grit: number } {
-  const source = `${p.name_th || ""} ${p.name_en || ""}`;
-  const sizeMatch = source.match(/(?:^|[^\d])(5|6)\s*"/);
-  const gritMatch = source.match(/#(\d+)/);
+export function parseVariantAttributes(
+  p: Pick<SProduct, "name_th" | "name_en"> & { group_name?: string | null },
+): {
+  size: string;
+  sizeLabel: string;
+  grit: number;
+  hasGrit: boolean;
+  density?: string;
+  color?: string;
+  variantType?: string;
+} {
+  const th = normalizeRawText(p.name_th);
+  const en = normalizeRawText(p.name_en);
+  const grp = normalizeRawText(p.group_name);
+  const grpSingleSize = grp && !/\d\s*"\s*-\s*\d/.test(grp) && !/\[.*,.*\]/.test(grp) ? extractSizeFromText(grp) : null;
+
+  const sizeInfo =
+    extractSizeFromText(th) ??
+    extractSizeFromText(en) ??
+    grpSingleSize ?? { size: "มาตรฐาน", sizeLabel: "มาตรฐาน" };
+  const rawGrit = extractGritFromText(th) ?? extractGritFromText(en);
+  const density = extractDensityFromText(th) ?? extractDensityFromText(en);
+  const color = extractColorFromText(th) ?? extractColorFromText(en);
+  const variantType = extractVariantTypeFromText(th) ?? extractVariantTypeFromText(en);
+
   return {
-    size: sizeMatch ? sizeMatch[1] : "อื่นๆ",
-    grit: gritMatch ? Number(gritMatch[1]) : 9999,
+    size: sizeInfo.size,
+    sizeLabel: sizeInfo.sizeLabel,
+    grit: rawGrit !== null ? rawGrit : 9999,
+    hasGrit: rawGrit !== null,
+    density,
+    color,
+    variantType,
   };
 }
 
-/**
- * Sorts group variants by numeric size ascending ("5" before "6") and numeric grit ascending (#80 before #100).
- */
-export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[] {
-  return products
-    .map((product) => ({
-      product,
-      ...parseVariantAttributes(product),
-    }))
-    .sort((a, b) => {
-      const aNum = /^\d+$/.test(a.size) ? Number(a.size) : Number.MAX_SAFE_INTEGER;
-      const bNum = /^\d+$/.test(b.size) ? Number(b.size) : Number.MAX_SAFE_INTEGER;
-      if (aNum !== bNum) return aNum - bNum;
-      if (a.size !== b.size) return a.size.localeCompare(b.size);
-      if (a.grit !== b.grit) return a.grit - b.grit;
-      return a.product.sku.localeCompare(b.product.sku);
-    });
+function sizeSortTuple(size: string): number[] {
+  // Pure numeric inch ("2", "5", "6", "12")
+  if (/^\d+(?:\.\d+)?$/.test(size)) {
+    return [0, Number(size), 0, 0];
+  }
+  // Yard roll (2"x50Y)
+  const yard = size.match(/^(\d+(?:\.\d+)?)"x(\d+)Y/i);
+  if (yard) {
+    return [1, Number(yard[1]), Number(yard[2]), 0];
+  }
+  // Compound inch (4"x1/2", 6"x1", 6"x2", 12"x2")
+  const inch2d = size.match(/^(\d+(?:\.\d+)?)"x(\d+(?:\/\d+|\.\d+)?)"/i);
+  if (inch2d) {
+    return [2, Number(inch2d[1]), parseFractionOrFloat(inch2d[2]), 0];
+  }
+  // 3D metric (10x9x3mm, 20x25x6mm)
+  const m3d = size.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm/i);
+  if (m3d) {
+    return [3, Number(m3d[3]), Number(m3d[1]), Number(m3d[2])];
+  }
+  // 2D metric (10x330mm, 20x520mm)
+  const m2d = size.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm/i);
+  if (m2d) {
+    return [4, Number(m2d[1]), Number(m2d[2]), 0];
+  }
+  const firstNum = size.match(/(\d+(?:\.\d+)?)/);
+  if (firstNum) {
+    return [5, Number(firstNum[1]), 0, 0];
+  }
+  return [9, Number.MAX_SAFE_INTEGER, 0, 0];
+}
+
+export function compareSizeKeys(a: string, b: string): number {
+  const ta = sizeSortTuple(a);
+  const tb = sizeSortTuple(b);
+  for (let i = 0; i < ta.length; i += 1) {
+    if (ta[i] !== tb[i]) return ta[i] - tb[i];
+  }
+  return a.localeCompare(b, "th");
+}
+
+function hasMatrixCollisions(items: ParsedGroupVariant[]): boolean {
+  const seen = new Set<string>();
+  for (const v of items) {
+    const k = `${v.size}::${v.rowKey}`;
+    if (seen.has(k)) return true;
+    seen.add(k);
+  }
+  return false;
 }
 
 /**
- * Pivots sorted variants by numeric grit so buyers can scan sizes (e.g. 5" and 6") side-by-side.
+ * Sorts group variants cleanly across all 76 product groups and guarantees ZERO
+ * `(size, rowKey)` collisions so every SKU is always selectable and placed in the matrix.
+ */
+export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[] {
+  const parsed = products.map((product) => ({
+    product,
+    ...parseVariantAttributes(product),
+  }));
+
+  const distinctGrits = new Set<number>();
+  const distinctDensities = new Set<string>();
+  let isSharkWoodScale = false;
+
+  for (const p of parsed) {
+    if (p.hasGrit) distinctGrits.add(p.grit);
+    if (p.density) distinctDensities.add(p.density);
+  }
+
+  if (
+    distinctGrits.size >= 2 &&
+    Math.max(...distinctGrits) <= 5 &&
+    parsed.some((p) => /shark|ตราฉลาม/i.test(`${p.product.name_th} ${p.product.name_en ?? ""}`))
+  ) {
+    isSharkWoodScale = true;
+  }
+
+  // Row dimension mode:
+  // 1) All SKUs share the same grit (or none) & differ by density (5P/7P/9P/12P) -> density rows!
+  // 2) Multiple densities AND multiple grits (e.g. 33-SKU grey nonwoven group) -> composite density + grit rows!
+  // 3) Standard grit rows (#0..#5000).
+  const densityOnlyMode = distinctGrits.size <= 1 && distinctDensities.size >= 2;
+  const densityGritMode = distinctGrits.size >= 2 && distinctDensities.size >= 2;
+
+  const variants: ParsedGroupVariant[] = parsed.map((item) => {
+    let rowKey: string;
+    let rowLabel: string;
+    let rowSubLabel: string | undefined;
+    let rowSortValue: number;
+
+    if (densityOnlyMode && item.density) {
+      const dNum = Number(item.density.replace(/\D/g, "")) || 99;
+      rowKey = `density:${item.density}`;
+      rowLabel = item.density;
+      rowSubLabel = DENSITY_SHORT_LABEL[item.density] ?? (item.hasGrit ? `#${item.grit}` : undefined);
+      rowSortValue = dNum;
+    } else if (densityGritMode && item.density) {
+      const dNum = Number(item.density.replace(/\D/g, "")) || 99;
+      rowKey = item.hasGrit ? `dg:${item.density}:${item.grit}` : `density:${item.density}`;
+      rowLabel = item.hasGrit ? `${item.density} #${item.grit}` : item.density;
+      rowSubLabel = DENSITY_SHORT_LABEL[item.density];
+      rowSortValue = dNum * 10000 + (item.hasGrit ? item.grit : 9999);
+    } else if (item.hasGrit) {
+      rowKey = `grit:${item.grit}`;
+      rowLabel = `#${item.grit}`;
+      rowSubLabel = isSharkWoodScale ? SHARK_WOOD_EQUIV[item.grit] : undefined;
+      rowSortValue = item.grit;
+    } else {
+      const fallback = item.color ?? item.variantType ?? item.density ?? item.product.sku;
+      rowKey = `attr:${fallback}`;
+      rowLabel = fallback;
+      rowSortValue = 9999;
+    }
+
+    return {
+      ...item,
+      rowKey,
+      rowLabel,
+      rowSubLabel,
+      rowSortValue,
+    };
+  });
+
+  // Collision-proof pass 1: disambiguate `size` with semantic attributes when needed
+  if (hasMatrixCollisions(variants)) {
+    const disambiguators: Array<(v: ParsedGroupVariant) => string | undefined> = [
+      (v) => v.variantType,
+      (v) => v.color,
+      (v) => v.density,
+      (v) => v.product.brand?.trim() || undefined,
+    ];
+
+    for (const getter of disambiguators) {
+      if (!hasMatrixCollisions(variants)) break;
+      // Check if this attribute distinguishes at least one colliding pair
+      const buckets = new Map<string, ParsedGroupVariant[]>();
+      for (const v of variants) {
+        const key = `${v.size}::${v.rowKey}`;
+        const list = buckets.get(key) ?? [];
+        list.push(v);
+        buckets.set(key, list);
+      }
+      let helpsCollision = false;
+      for (const group of buckets.values()) {
+        if (group.length > 1) {
+          const vals = new Set(group.map((x) => getter(x) ?? ""));
+          if (vals.size > 1) {
+            helpsCollision = true;
+            break;
+          }
+        }
+      }
+      if (helpsCollision) {
+        for (const v of variants) {
+          const tag = getter(v);
+          if (tag && !v.size.includes(tag)) {
+            v.size = `${v.size} ${tag}`;
+            v.sizeLabel = `${v.sizeLabel} · ${tag}`;
+          }
+        }
+      }
+    }
+  }
+
+  // Collision-proof pass 2: guarantee 100% uniqueness via SKU suffix if identical names ever exist
+  if (hasMatrixCollisions(variants)) {
+    const buckets = new Map<string, ParsedGroupVariant[]>();
+    for (const v of variants) {
+      const key = `${v.size}::${v.rowKey}`;
+      const list = buckets.get(key) ?? [];
+      list.push(v);
+      buckets.set(key, list);
+    }
+    for (const group of buckets.values()) {
+      if (group.length <= 1) continue;
+      const usedSuffixes = new Set<string>();
+      for (const v of group) {
+        const skuClean = v.product.sku.trim();
+        let suffix = skuClean.slice(-4) || skuClean;
+        if (usedSuffixes.has(suffix)) suffix = skuClean;
+        usedSuffixes.add(suffix);
+        v.size = `${v.size} (${suffix})`;
+        v.sizeLabel = `${v.sizeLabel} (${suffix})`;
+      }
+    }
+  }
+
+  return variants.sort((a, b) => {
+    const szCmp = compareSizeKeys(a.size, b.size);
+    if (szCmp !== 0) return szCmp;
+    if (a.rowSortValue !== b.rowSortValue) return a.rowSortValue - b.rowSortValue;
+    if (a.grit !== b.grit) return a.grit - b.grit;
+    return a.product.sku.localeCompare(b.product.sku);
+  });
+}
+
+/**
+ * Pivots sorted variants by rowKey (grit, density, or composite density+grit) so buyers
+ * can scan all sizes side-by-side. Guarantees total placed cells === variants.length.
  */
 export function buildShowcaseMatrix(
   variants: ParsedGroupVariant[],
   stages: ShowcaseGritStage[],
-): { sizes: string[]; rows: MatrixRow[] } {
-  const sizeOrder = new Map<string, number>();
+): { sizes: string[]; sizeLabels: Record<string, string>; rows: MatrixRow[] } {
+  const sizeLabels: Record<string, string> = {};
   for (const v of variants) {
-    if (!sizeOrder.has(v.size)) {
-      sizeOrder.set(v.size, /^\d+$/.test(v.size) ? Number(v.size) : Number.MAX_SAFE_INTEGER);
+    if (!(v.size in sizeLabels)) {
+      sizeLabels[v.size] = v.sizeLabel || v.size;
     }
   }
-  const sizes = [...sizeOrder.keys()].sort((a, b) => {
-    const da = sizeOrder.get(a) ?? Number.MAX_SAFE_INTEGER;
-    const db = sizeOrder.get(b) ?? Number.MAX_SAFE_INTEGER;
-    return da !== db ? da - db : a.localeCompare(b);
-  });
+  const sizes = Object.keys(sizeLabels).sort(compareSizeKeys);
 
-  const byGrit = new Map<number, Record<string, ParsedGroupVariant | undefined>>();
+  const byRow = new Map<string, MatrixRow>();
   for (const v of variants) {
-    const existing = byGrit.get(v.grit) ?? {};
-    if (!existing[v.size]) existing[v.size] = v;
-    byGrit.set(v.grit, existing);
+    let row = byRow.get(v.rowKey);
+    if (!row) {
+      const matchedStage = v.hasGrit
+        ? stages.find((s) => v.grit >= s.range[0] && v.grit <= s.range[1]) ?? null
+        : stages[0] ?? null;
+      row = {
+        rowKey: v.rowKey,
+        rowLabel: v.rowLabel,
+        rowSubLabel: v.rowSubLabel,
+        grit: v.grit,
+        hasGrit: v.hasGrit,
+        rowSortValue: v.rowSortValue,
+        stage: matchedStage,
+        bySize: {},
+      };
+      byRow.set(v.rowKey, row);
+    }
+    row.bySize[v.size] = v;
   }
 
-  const rows: MatrixRow[] = [...byGrit.keys()]
-    .sort((a, b) => a - b)
-    .map((grit) => ({
-      grit,
-      stage: stages.find((s) => grit >= s.range[0] && grit <= s.range[1]) ?? null,
-      bySize: byGrit.get(grit) ?? {},
-    }));
+  const rows = [...byRow.values()].sort((a, b) => {
+    if (a.rowSortValue !== b.rowSortValue) return a.rowSortValue - b.rowSortValue;
+    return a.rowLabel.localeCompare(b.rowLabel, "th");
+  });
 
-  return { sizes, rows };
+  return { sizes, sizeLabels, rows };
+}
+
+function inferPackagingFromProducts(products: SProduct[]): { boxQty: number; cartonQty: number } {
+  let boxQty = 0;
+  let cartonQty = 0;
+  for (const p of products.slice(0, 8)) {
+    const desc = p.description_th || "";
+    if (!boxQty) {
+      const mBox =
+        desc.match(/Qty[’'\s]*Box\s*[:=]?\s*(\d+)/i) ??
+        desc.match(/Qty[’'\s]*(\d+)\s*(?:Pcs\.?|ชิ้น|แผ่น|เส้น|ใบ)\s*\/\s*(?:Pack|Box|กล่อง|แพ็ค)/i) ??
+        desc.match(/1\s*แพ็ค\s*(?:มี|บรรจุ)\s*(\d+)\s*(?:ชิ้น|แผ่น|ใบ)/i) ??
+        desc.match(/(?:กล่องละ|แพ็คละ)\s*(\d+)/i);
+      if (mBox) boxQty = Number(mBox[1]);
+    }
+    if (!cartonQty) {
+      const mCtn =
+        desc.match(/(?:CNT|CTN|Carton)\s*[:=]?\s*(\d+)/i) ??
+        desc.match(/ลังละ\s*(\d+)/i);
+      if (mCtn) cartonQty = Number(mCtn[1]);
+    }
+    if (boxQty && cartonQty) break;
+  }
+  return { boxQty, cartonQty };
+}
+
+function inferDiscInches(title: string, sizes: string[]): number | null {
+  const numericSizes = sizes
+    .map((s) => {
+      const m = s.match(/^(\d+(?:\.\d+)?)$/);
+      return m ? Number(m[1]) : null;
+    })
+    .filter((n): n is number => n !== null);
+  if (numericSizes.length > 0) {
+    return Math.min(...numericSizes);
+  }
+  const mTitle = normalizeRawText(title).match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:"|นิ้ว)/i);
+  return mTitle ? Number(mTitle[1]) : null;
+}
+
+function buildContext(group: SGroup, products: SProduct[]): { ctx: FamilyBuildContext; sizes: string[] } {
+  const variants = sortShowcaseVariants(products);
+  const sizes = Array.from(new Set(variants.map((v) => v.size))).sort(compareSizeKeys);
+  const sizeLabels = Array.from(new Set(variants.map((v) => v.sizeLabel || v.size)));
+  const grits = Array.from(new Set(variants.filter((v) => v.hasGrit).map((v) => v.grit))).sort((a, b) => a - b);
+  const brands = Array.from(new Set(products.map((p) => (p.brand || "").trim()).filter(Boolean)));
+  const { boxQty, cartonQty } = inferPackagingFromProducts(products);
+  const unitLabel = products.find((p) => p.unit?.trim())?.unit?.trim() || "ชิ้น";
+
+  const gritListText =
+    grits.length > 0
+      ? grits.length <= 12
+        ? grits.map((g) => `#${g}`).join(", ")
+        : `#${grits[0]} – #${grits[grits.length - 1]} (ครบ ${grits.length} เบอร์)`
+      : "";
+
+  const ctx: FamilyBuildContext = {
+    groupId: group.id,
+    title: group.name,
+    description: group.description ?? "",
+    products,
+    brands,
+    discSizeInches: inferDiscInches(group.name, sizes),
+    boxQty,
+    cartonQty,
+    gritMin: grits.length > 0 ? grits[0] : null,
+    gritMax: grits.length > 0 ? grits[grits.length - 1] : null,
+    gritListText,
+    sizeListText: sizeLabels.filter((s) => s !== "มาตรฐาน").join(", "),
+    unitLabel,
+  };
+
+  return { ctx, sizes };
+}
+
+/**
+ * Resolves the Visual-First White-Theme Showcase configuration for ANY product group.
+ * Backwards-compatible when called with a bare `string` ID (`MIRKA_GOLD_GROUP_ID`).
+ */
+export function getGroupShowcase(group: SGroup, products?: SProduct[]): GroupShowcaseConfig;
+export function getGroupShowcase(groupId: string, products?: SProduct[]): GroupShowcaseConfig | null;
+export function getGroupShowcase(
+  groupOrId: string | SGroup,
+  products: SProduct[] = [],
+): GroupShowcaseConfig | null {
+  if (typeof groupOrId === "string") {
+    if (groupOrId === MIRKA_GOLD_GROUP_ID) {
+      return MIRKA_GOLD_SHOWCASE;
+    }
+    if (products.length === 0) {
+      return null;
+    }
+    const inferredGroup: SGroup = {
+      id: groupOrId,
+      name: products[0]?.group_name || products[0]?.name_th || groupOrId,
+      cover_image: null,
+      description: null,
+    };
+    const { ctx, sizes } = buildContext(inferredGroup, products);
+    const familyId = detectShowcaseFamily(inferredGroup.name, ctx.brands, products);
+    return buildFamilyShowcase(familyId, ctx, sizes);
+  }
+
+  if (groupOrId.id === MIRKA_GOLD_GROUP_ID && products.length === 0) {
+    return MIRKA_GOLD_SHOWCASE;
+  }
+
+  const { ctx, sizes } = buildContext(groupOrId, products);
+  const familyId = detectShowcaseFamily(groupOrId.name, ctx.brands, products);
+  return buildFamilyShowcase(familyId, ctx, sizes);
+}
+
+/**
+ * Resolves the Visual-First Showcase configuration for ANY individual product `/p/[sku]`
+ * (covers all 880 active SKUs including all 25 ungrouped products!).
+ */
+export function getProductShowcase(product: SProduct): GroupShowcaseConfig {
+  const syntheticGroup: SGroup = {
+    id: product.group_id || `sku-${product.sku}`,
+    name: product.group_name || product.name_th,
+    cover_image: product.images?.[0] ?? null,
+    description: product.description_th,
+  };
+  const { ctx, sizes } = buildContext(syntheticGroup, [product]);
+  const familyId = detectShowcaseFamily(
+    `${product.group_name || ""} ${product.name_th}`.trim(),
+    ctx.brands,
+    [product],
+  );
+  return buildFamilyShowcase(familyId, ctx, sizes);
 }

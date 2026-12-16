@@ -194,12 +194,22 @@ export function websiteLd() {
   };
 }
 
-export function productLd(p: SProduct, org: OrgInfo, specs?: [string, string][]) {
+export function productLd(
+  p: SProduct,
+  org: OrgInfo,
+  specs?: [string, string][],
+  extraImages: string[] = [],
+) {
   const price = effectivePrice(p);
   const url = productUrl(p.sku);
-  const images = Array.isArray(p.images)
-    ? (p.images.filter((x) => typeof x === "string") as string[])
-    : [];
+  const images = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(p.images) ? p.images : []),
+        ...extraImages,
+      ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
+    ),
+  );
   const additionalProperty = (specs ?? [])
     .filter(([k, v]) => k !== "รหัสสินค้า (SKU)" && v.trim() !== "")
     .map(([name, value]) => ({

@@ -26,8 +26,9 @@ type GallerySlide = {
 
 type MatrixMode = "compact" | "detailed";
 
-function stageForGrit(stages: ShowcaseGritStage[], grit: number): ShowcaseGritStage | null {
-  return stages.find((s) => grit >= s.range[0] && grit <= s.range[1]) ?? null;
+function stageForVariant(stages: ShowcaseGritStage[], v: ParsedGroupVariant): ShowcaseGritStage | null {
+  if (!v.hasGrit) return stages[0] ?? null;
+  return stages.find((s) => v.grit >= s.range[0] && v.grit <= s.range[1]) ?? null;
 }
 
 function VariantStockBadge({ inStock }: { inStock: boolean }) {
@@ -42,7 +43,7 @@ function VariantStockBadge({ inStock }: { inStock: boolean }) {
   );
 }
 
-function HolePatternIcon({
+export function HolePatternIcon({
   pattern,
   active = false,
 }: {
@@ -89,8 +90,8 @@ function HolePatternIcon({
 
 /**
  * Interactive visual-first product group showcase (white storefront theme).
- * Connects directly to live product data, CartProvider, and TierPrice while keeping
- * all SKU links and guide/FAQ content in initial SSR HTML.
+ * Powers all 76+ catalog groups dynamically while keeping all SKU links and
+ * guide/FAQ content in initial SSR HTML.
  */
 export default function GroupShowcase({
   group,
@@ -114,14 +115,14 @@ export default function GroupShowcase({
 
   const defaultVariant = variants[0];
   const holeOptions = showcase.holeOptions ?? [];
-  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant?.size ?? matrix.sizes[0] ?? "5");
-  const [selectedGrit, setSelectedGrit] = useState<number>(defaultVariant?.grit ?? 80);
+  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant?.size ?? matrix.sizes[0] ?? "มาตรฐาน");
+  const [selectedRowKey, setSelectedRowKey] = useState<string>(defaultVariant?.rowKey ?? "");
   const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "no-hole");
   const [activeSlideIndex, setActiveSlideIndex] = useState<number>(0);
   const [activeLayerIndex, setActiveLayerIndex] = useState<number>(0);
   const [stageFilterId, setStageFilterId] = useState<string | null>(null);
   const [matrixMode, setMatrixMode] = useState<MatrixMode>("compact");
-  const [qty, setQty] = useState<number>(defaultVariant?.product.min_order_qty ?? showcase.boxQty);
+  const [qty, setQty] = useState<number>(defaultVariant?.product.min_order_qty ?? 1);
   const [addedHero, setAddedHero] = useState<boolean>(false);
   const [addedRowSku, setAddedRowSku] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
@@ -133,15 +134,16 @@ export default function GroupShowcase({
 
   const activeVariant: ParsedGroupVariant = useMemo(() => {
     return (
-      sizeVariants.find((v) => v.grit === selectedGrit) ??
+      sizeVariants.find((v) => v.rowKey === selectedRowKey) ??
       sizeVariants[0] ??
       variants[0]
     );
-  }, [sizeVariants, selectedGrit, variants]);
+  }, [sizeVariants, selectedRowKey, variants]);
 
   const slides: GallerySlide[] = useMemo(() => {
     const out: GallerySlide[] = [];
     const seenSrc = new Set<string>();
+    const selectedLabel = matrix.sizeLabels[selectedSize] ?? selectedSize;
 
     const primarySizeRep = variants.find((v) => v.size === selectedSize && v.product.images?.[0]);
     if (primarySizeRep?.product.images?.[0]) {
@@ -149,8 +151,11 @@ export default function GroupShowcase({
       seenSrc.add(src);
       out.push({
         id: `size-${selectedSize}`,
-        label: `${selectedSize}" จริง`,
-        title: `รูปสินค้าจริงขนาด ${selectedSize}"`,
+        label: matrix.sizes.length > 1 ? `${selectedLabel} จริง` : "รูปสินค้าจริง",
+        title:
+          matrix.sizes.length > 1
+            ? `รูปสินค้าจริงขนาด ${selectedLabel}`
+            : `รูปสินค้าจริง ${group.name}`,
         source: "ภาพจริงจากคลัง JNAC",
         src,
         variant: primarySizeRep.product.card_image,
@@ -161,7 +166,7 @@ export default function GroupShowcase({
       id: "infographic",
       label: "อินโฟกราฟิก",
       title: showcase.infographicCaption,
-      source: "สเปกทางการ Mirka",
+      source: showcase.infographicSourceLabel,
       src: showcase.infographicSrc,
     });
     seenSrc.add(showcase.infographicSrc);
@@ -170,17 +175,19 @@ export default function GroupShowcase({
       if (sz === selectedSize) continue;
       const rep = variants.find((v) => v.size === sz && v.product.images?.[0]);
       const src = rep?.product.images?.[0];
+      const lbl = matrix.sizeLabels[sz] ?? sz;
       if (rep && src && !seenSrc.has(src)) {
         seenSrc.add(src);
         out.push({
           id: `size-${sz}`,
-          label: `${sz}" จริง`,
-          title: `รูปสินค้าจริงขนาด ${sz}"`,
+          label: `${lbl} จริง`,
+          title: `รูปสินค้าจริงขนาด ${lbl}`,
           source: "ภาพจริงจากคลัง JNAC",
           src,
           variant: rep.product.card_image,
         });
       }
+      if (out.length >= 4) break;
     }
 
     let detailCount = 0;
@@ -196,55 +203,69 @@ export default function GroupShowcase({
           source: "ภาพประกอบจากคลัง JNAC",
           src: img,
         });
-        if (detailCount >= 3) break;
+        if (detailCount >= 3 || out.length >= 6) break;
       }
-      if (detailCount >= 3) break;
+      if (detailCount >= 3 || out.length >= 6) break;
     }
 
     return out;
-  }, [variants, matrix.sizes, selectedSize, showcase, group.name]);
+  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, showcase, group.name]);
 
   if (!activeVariant) return null;
 
   const p = activeVariant.product;
+  const unit = p.unit ?? "ชิ้น";
   const effPrice = effectivePrice(p);
   const listPrice = Number(p.price || 0);
   const hasDiscount = effPrice < listPrice && listPrice > 0;
   const savePct = hasDiscount ? Math.round(((listPrice - effPrice) / listPrice) * 100) : 0;
   const moq = p.min_order_qty ?? 1;
+  const qtyStep = moq >= 100 ? 100 : moq >= 10 ? 10 : 1;
   const effectiveQty = Math.max(moq, qty);
-  const activeStage = stageForGrit(showcase.gritStages, activeVariant.grit);
+  const activeStage = stageForVariant(showcase.gritStages, activeVariant);
   const currentSlide = slides[activeSlideIndex] ?? slides[0];
   const activeLayer = showcase.layers[activeLayerIndex] ?? showcase.layers[0];
   const skuHref = `/p/${encodeURIComponent(p.sku.trim())}`;
+  const activeSizeMeta = showcase.sizeSpecs.find((s) => s.size === activeVariant.size);
 
   const activeStageObj = stageFilterId
     ? showcase.gritStages.find((s) => s.id === stageFilterId) ?? null
     : null;
 
   const filteredMatrixRows = activeStageObj
-    ? matrix.rows.filter((r) => r.grit >= activeStageObj.range[0] && r.grit <= activeStageObj.range[1])
+    ? matrix.rows.filter((r) => r.hasGrit && r.grit >= activeStageObj.range[0] && r.grit <= activeStageObj.range[1])
     : matrix.rows;
 
   const filteredDetailedVariants = activeStageObj
-    ? variants.filter((v) => v.grit >= activeStageObj.range[0] && v.grit <= activeStageObj.range[1])
+    ? variants.filter((v) => v.hasGrit && v.grit >= activeStageObj.range[0] && v.grit <= activeStageObj.range[1])
     : variants;
+
+  const hasMultiSizes = matrix.sizes.length > 1;
+  const stepTwoNum = hasMultiSizes ? "2." : "1.";
+  const stepThreeNum = hasMultiSizes ? "3." : "2.";
+  const sizeSummaryText = matrix.sizes
+    .slice(0, 6)
+    .map((s) => matrix.sizeLabels[s] ?? s)
+    .join(", ") + (matrix.sizes.length > 6 ? ` (+${matrix.sizes.length - 6} ขนาด)` : "");
+
+  const showSizeComparison = showcase.sizeSpecs.length >= 2 && showcase.sizeSpecs.length <= 3;
 
   function handleSelectSize(nextSize: string) {
     setSelectedSize(nextSize);
     setActiveSlideIndex(0);
     const candidate =
-      variants.find((v) => v.size === nextSize && v.grit === selectedGrit) ??
+      variants.find((v) => v.size === nextSize && v.rowKey === selectedRowKey) ??
+      variants.find((v) => v.size === nextSize && v.hasGrit && activeVariant.hasGrit && v.grit === activeVariant.grit) ??
       variants.find((v) => v.size === nextSize);
     if (candidate) {
-      setSelectedGrit(candidate.grit);
+      setSelectedRowKey(candidate.rowKey);
       setQty((prev) => Math.max(candidate.product.min_order_qty ?? 1, prev));
     }
   }
 
-  function handleSelectGrit(nextGrit: number) {
-    setSelectedGrit(nextGrit);
-    const candidate = variants.find((v) => v.size === selectedSize && v.grit === nextGrit);
+  function handleSelectRow(nextRowKey: string) {
+    setSelectedRowKey(nextRowKey);
+    const candidate = variants.find((v) => v.size === selectedSize && v.rowKey === nextRowKey);
     if (candidate) {
       setQty((prev) => Math.max(candidate.product.min_order_qty ?? 1, prev));
     }
@@ -320,11 +341,13 @@ export default function GroupShowcase({
             )}
 
             <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-2">
-              <span className="rounded-full bg-[#0C3C63] text-white px-3 py-1 text-xs font-bold shadow">
-                {showcase.sizeSpecs.find((s) => s.size === activeVariant.size)?.mmLabel
-                  ? `ขนาด ${activeVariant.size}" (${showcase.sizeSpecs.find((s) => s.size === activeVariant.size)?.mmLabel})`
-                  : `ขนาด ${activeVariant.size}`}
-              </span>
+              {activeVariant.sizeLabel !== "มาตรฐาน" && (
+                <span className="rounded-full bg-[#0C3C63] text-white px-3 py-1 text-xs font-bold shadow">
+                  {activeSizeMeta
+                    ? `ขนาด ${activeSizeMeta.label} (${activeSizeMeta.mmLabel})`
+                    : `ขนาด ${activeVariant.sizeLabel}`}
+                </span>
+              )}
               <VariantStockBadge inStock={p.in_stock} />
             </div>
 
@@ -433,7 +456,7 @@ export default function GroupShowcase({
             <p className="text-xs font-medium">
               {p.in_stock ? (
                 <span className="text-green-700">
-                  ● พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
+                  ● พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {unit}
                 </span>
               ) : (
                 <span className="text-amber-700">
@@ -446,42 +469,76 @@ export default function GroupShowcase({
 
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-100 text-xs">
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
-                <div className="text-neutral-500">ยกกล่อง ({showcase.boxQty} ชิ้น)</div>
-                <div className="font-extrabold text-neutral-900 text-sm mt-0.5 tabular-nums">
-                  {formatTHB(effPrice * showcase.boxQty)}
-                </div>
+                {showcase.boxQty > 1 ? (
+                  <>
+                    <div className="text-neutral-500">ยกกล่อง ({showcase.boxQty} {unit})</div>
+                    <div className="font-extrabold text-neutral-900 text-sm mt-0.5 tabular-nums">
+                      {formatTHB(effPrice * showcase.boxQty)}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-neutral-500">หน่วยจำหน่าย</div>
+                    <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                      1 {unit} (ปลีก/ส่ง)
+                    </div>
+                  </>
+                )}
               </div>
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
                 <div className="text-neutral-500">สั่งขั้นต่ำ (MOQ)</div>
                 <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
-                  {moq.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
+                  {moq.toLocaleString("en-US")} {unit}
                 </div>
               </div>
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
-                <div className="text-neutral-500">บรรจุลัง / น้ำหนัก</div>
-                <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
-                  {showcase.cartonQty} ชิ้น/ลัง
-                  {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
-                </div>
+                {showcase.cartonQty > 1 ? (
+                  <>
+                    <div className="text-neutral-500">บรรจุลัง / น้ำหนัก</div>
+                    <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                      {showcase.cartonQty} {unit}/ลัง
+                      {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-neutral-500">ตัวเลือกทั้งหมด</div>
+                    <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                      {variants.length} SKU
+                      {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Step 1: Size Picker */}
-          {matrix.sizes.length > 1 && (
+          {/* Step 1: Size Picker OR Single-Size Spec Pill */}
+          {hasMultiSizes ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold uppercase tracking-wider text-neutral-600">
-                  1. เลือกขนาดใบขัด (เส้นผ่านศูนย์กลาง)
+                  1. {showcase.primaryDimLabel}
                 </span>
-                <span className="text-neutral-500">หลังสักหลาด Hook &amp; Loop มาตรฐาน</span>
+                <span className="text-neutral-500">มีทั้งหมด {matrix.sizes.length} ขนาด</span>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div
+                className={`grid gap-2.5 ${
+                  matrix.sizes.length <= 2
+                    ? "grid-cols-2"
+                    : matrix.sizes.length <= 4
+                      ? "grid-cols-2"
+                      : "grid-cols-2 sm:grid-cols-3"
+                }`}
+              >
                 {matrix.sizes.map((sz) => {
                   const sample = variants.find((v) => v.size === sz);
                   const szMeta = showcase.sizeSpecs.find((s) => s.size === sz);
                   const samplePrice = sample ? effectivePrice(sample.product) : 0;
                   const active = sz === selectedSize;
+                  const displayLabel = szMeta
+                    ? `${szMeta.label} (${szMeta.mmLabel})`
+                    : (matrix.sizeLabels[sz] ?? sz);
                   return (
                     <button
                       key={sz}
@@ -494,18 +551,18 @@ export default function GroupShowcase({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-extrabold text-neutral-900">
-                          {szMeta ? `${szMeta.label} (${szMeta.mmLabel})` : sz}
+                        <span className="text-sm font-extrabold text-neutral-900 truncate">
+                          {displayLabel}
                         </span>
                         {sample && (
-                          <span className="text-xs font-bold text-[#0879BD] tabular-nums">
-                            {formatTHB(samplePrice)} / {sample.product.unit ?? "ชิ้น"}
+                          <span className="text-xs font-bold text-[#0879BD] tabular-nums shrink-0">
+                            {formatTHB(samplePrice)}
                           </span>
                         )}
                       </div>
-                      {sample && (
+                      {sample && showcase.boxQty > 1 && (
                         <div className="mt-1 text-xs text-neutral-500 tabular-nums">
-                          ยกกล่อง ({showcase.boxQty} ชิ้น): {formatTHB(samplePrice * showcase.boxQty)}
+                          ยกกล่อง ({showcase.boxQty} {sample.product.unit ?? "ชิ้น"}): {formatTHB(samplePrice * showcase.boxQty)}
                         </div>
                       )}
                     </button>
@@ -513,13 +570,27 @@ export default function GroupShowcase({
                 })}
               </div>
             </div>
+          ) : (
+            activeVariant.sizeLabel !== "มาตรฐาน" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-neutral-600">{showcase.primaryDimLabel}:</span>
+                  <span className="rounded-md bg-white border border-neutral-200 px-2.5 py-0.5 font-extrabold text-[#0C3C63]">
+                    {activeSizeMeta
+                      ? `${activeSizeMeta.label} (${activeSizeMeta.mmLabel})`
+                      : activeVariant.sizeLabel}
+                  </span>
+                </div>
+                <span className="text-neutral-500">ครบ {variants.length} รายการในกลุ่มนี้</span>
+              </div>
+            )
           )}
 
-          {/* Step 2: Numeric Grit Picker */}
+          {/* Step 2: Numeric Grit / Density Picker */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold uppercase tracking-wider text-neutral-600">
-                2. เลือกเบอร์ความหยาบ (เรียง #80 → #500)
+                {stepTwoNum} {showcase.secondaryDimLabel} ({showcase.gritRangeLabel})
               </span>
               {activeStage && (
                 <span className="font-semibold text-[#0879BD]">
@@ -527,24 +598,24 @@ export default function GroupShowcase({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 gap-2">
               {sizeVariants.map((v) => {
-                const active = v.grit === activeVariant.grit;
-                const st = stageForGrit(showcase.gritStages, v.grit);
+                const active = v.rowKey === activeVariant.rowKey;
+                const st = stageForVariant(showcase.gritStages, v);
                 return (
                   <button
                     key={v.product.sku}
                     type="button"
-                    onClick={() => handleSelectGrit(v.grit)}
+                    onClick={() => handleSelectRow(v.rowKey)}
                     className={`rounded-xl border py-2 px-2 text-center transition ${
                       active
                         ? "border-[#0C3C63] bg-[#0C3C63] text-white font-extrabold shadow-sm"
                         : "border-neutral-200 bg-white text-neutral-800 font-semibold hover:border-[#1696F4] hover:bg-sky-50/40"
                     }`}
                   >
-                    <div className="text-sm">#{v.grit}</div>
-                    <div className={`text-xs ${active ? "text-sky-100" : "text-neutral-500"}`}>
-                      {st?.shortLabel ?? "ทั่วไป"}
+                    <div className="text-sm leading-tight">{v.rowLabel}</div>
+                    <div className={`text-[11px] mt-0.5 truncate ${active ? "text-sky-100" : "text-neutral-500"}`}>
+                      {v.rowSubLabel ?? st?.shortLabel ?? "ทั่วไป"}
                     </div>
                   </button>
                 );
@@ -552,14 +623,14 @@ export default function GroupShowcase({
             </div>
           </div>
 
-          {/* Step 3: Hole Pattern Order Note Picker */}
+          {/* Step 3: Hole Pattern Order Note Picker (Velcro sanding discs >= 4" only) */}
           {holeOptions.length > 0 && (() => {
             const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
             return (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold uppercase tracking-wider text-neutral-600">
-                    3. เลือกรูปแบบรูดูดฝุ่น (แสดงในวงเล็บต่อท้ายรายการ)
+                    {stepThreeNum} เลือกรูปแบบรูดูดฝุ่น (แสดงในวงเล็บต่อท้ายรายการ)
                   </span>
                   <span className="font-semibold text-[#0879BD]">
                     ที่เลือก: {chosenHole.label}
@@ -599,24 +670,14 @@ export default function GroupShowcase({
             );
           })()}
 
-          {/* Key 4-card Quick Specs */}
+          {/* Key 4-card Quick Specs (100% dynamic per product family) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
-              <div className="text-neutral-500">เม็ดทราย</div>
-              <div className="font-bold text-neutral-900 mt-0.5">Aluminium Oxide</div>
-            </div>
-            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
-              <div className="text-neutral-500">เคลือบผิว</div>
-              <div className="font-bold text-neutral-900 mt-0.5">Semi-open Stearate</div>
-            </div>
-            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
-              <div className="text-neutral-500">กาวประสาน</div>
-              <div className="font-bold text-neutral-900 mt-0.5">Resin over Resin</div>
-            </div>
-            <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
-              <div className="text-neutral-500">แผ่นหลัง</div>
-              <div className="font-bold text-neutral-900 mt-0.5">กระดาษ + ตีนตุ๊กแก</div>
-            </div>
+            {showcase.quickSpecs.map((qs) => (
+              <div key={qs.label} className="rounded-xl border border-neutral-200 bg-white p-2.5">
+                <div className="text-neutral-500">{qs.label}</div>
+                <div className="font-bold text-neutral-900 mt-0.5">{qs.value}</div>
+              </div>
+            ))}
           </div>
 
           {/* Quantity + Real Cart Action */}
@@ -629,7 +690,7 @@ export default function GroupShowcase({
                 <button
                   type="button"
                   aria-label="ลดจำนวน"
-                  onClick={() => setQty((prev) => Math.max(moq, prev - Math.max(moq, 100)))}
+                  onClick={() => setQty((prev) => Math.max(moq, prev - qtyStep))}
                   className="px-3 py-2 text-sm font-bold text-neutral-800 hover:bg-neutral-200 rounded-l-xl"
                 >
                   −
@@ -638,7 +699,7 @@ export default function GroupShowcase({
                   id="showcase-qty"
                   type="number"
                   min={moq}
-                  step={moq >= 100 ? 100 : 1}
+                  step={qtyStep}
                   value={effectiveQty}
                   onChange={(e) => setQty(Math.max(moq, Number(e.target.value) || moq))}
                   className="w-20 bg-transparent text-center text-sm font-bold text-neutral-900 focus:outline-none tabular-nums"
@@ -646,13 +707,13 @@ export default function GroupShowcase({
                 <button
                   type="button"
                   aria-label="เพิ่มจำนวน"
-                  onClick={() => setQty((prev) => Math.max(moq, prev) + Math.max(moq, 100))}
+                  onClick={() => setQty((prev) => Math.max(moq, prev) + qtyStep)}
                   className="px-3 py-2 text-sm font-bold text-neutral-800 hover:bg-neutral-200 rounded-r-xl"
                 >
                   +
                 </button>
               </div>
-              <span className="text-xs text-neutral-500">{p.unit ?? "ชิ้น"}</span>
+              <span className="text-xs text-neutral-500">{unit}</span>
             </div>
 
             <button
@@ -695,10 +756,8 @@ export default function GroupShowcase({
           <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-extrabold text-neutral-900">
-                  แผนภาพผ่าโครงสร้าง 4 ชั้น (คลิกดูคำอธิบายแต่ละชั้น)
-                </h3>
-                <p className="text-xs text-neutral-500">โครงสร้างมาตรฐานโรงงาน Mirka ประเทศฟินแลนด์</p>
+                <h3 className="text-base font-extrabold text-neutral-900">{showcase.cutawayTitle}</h3>
+                <p className="text-xs text-neutral-500">{showcase.cutawaySubtitle}</p>
               </div>
               <span className="rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-xs font-bold text-[#0879BD]">
                 4-Layer Structure
@@ -711,7 +770,7 @@ export default function GroupShowcase({
                   viewBox="0 0 320 265"
                   className="w-full max-w-[320px] mx-auto select-none"
                   role="img"
-                  aria-label="แผนภาพผ่าโครงสร้าง 4 ชั้น MIRKA GOLD"
+                  aria-label={`แผนภาพผ่าโครงสร้าง 4 ชั้น ${group.name}`}
                 >
                   {showcase.layers.map((layer, i) => {
                     const cy = 48 + i * 57;
@@ -736,7 +795,7 @@ export default function GroupShowcase({
                           y={cy + 4}
                           textAnchor="middle"
                           fill={textFills[i] ?? "#171717"}
-                          fontSize="13"
+                          fontSize="12.5"
                           fontWeight="700"
                         >
                           {layer.shortSvgLabel}
@@ -784,7 +843,7 @@ export default function GroupShowcase({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-extrabold text-neutral-900">อินโฟกราฟิกสรุปจุดเด่นสินค้า</h3>
-                <p className="text-xs text-neutral-500">ดูโครงสร้าง วัสดุที่รองรับ และบรรจุภัณฑ์ได้ในภาพเดียว</p>
+                <p className="text-xs text-neutral-500">{showcase.infographicSourceLabel}</p>
               </div>
               <button
                 type="button"
@@ -818,61 +877,73 @@ export default function GroupShowcase({
         </div>
 
         {/* Grit Spectrum Filter Cards */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-extrabold text-neutral-900">
-                เลือกเบอร์กระดาษทรายตามขั้นตอนงานขัด (คลิกเพื่อกรองตารางด้านล่าง)
-              </h3>
-              <p className="text-xs text-neutral-500">เรียงจากหยาบสุด #80 ไปจนถึงละเอียดเตรียมพ่นสีจริง #500</p>
-            </div>
-            {stageFilterId && (
-              <button
-                type="button"
-                onClick={() => setStageFilterId(null)}
-                className="text-xs font-bold text-[#0879BD] hover:underline"
-              >
-                แสดงครบทุกเบอร์ (#80–#500)
-              </button>
-            )}
-          </div>
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {showcase.gritStages.map((st) => {
-              const active = stageFilterId === st.id;
-              return (
+        {showcase.gritStages.length > 1 && (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">
+                  เลือกช่วงเบอร์ตามขั้นตอนงานขัด (คลิกเพื่อกรองตารางด้านล่าง)
+                </h3>
+                <p className="text-xs text-neutral-500">ช่วงเบอร์ในกลุ่มนี้: {showcase.gritRangeLabel}</p>
+              </div>
+              {stageFilterId && (
                 <button
-                  key={st.id}
                   type="button"
-                  onClick={() => handleFilterStage(st.id)}
-                  className={`text-left rounded-xl border p-4 space-y-2 transition ${
-                    active
-                      ? "border-[#1696F4] bg-sky-50 ring-2 ring-[#1696F4]/30"
-                      : "border-neutral-200 bg-neutral-50 hover:border-[#1696F4]/60"
-                  }`}
+                  onClick={() => setStageFilterId(null)}
+                  className="text-xs font-bold text-[#0879BD] hover:underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`rounded-md px-2 py-0.5 text-xs font-extrabold ${st.badgeClass}`}>
-                      {st.label}
-                    </span>
-                    <span className="text-xs font-bold text-[#0879BD]">
-                      {active ? "กำลังกรอง ✓" : "กรองดู SKU ↓"}
-                    </span>
-                  </div>
-                  <div className="font-bold text-sm text-neutral-900">{st.title}</div>
-                  <p className="text-xs text-neutral-600 leading-relaxed">{st.desc}</p>
+                  แสดงครบทุกเบอร์ ({showcase.gritRangeLabel})
                 </button>
-              );
-            })}
-          </div>
-        </div>
+              )}
+            </div>
 
-        {/* Substrates Grid + Scaled 5" vs 6" Size Comparison */}
+            <div className={`grid sm:grid-cols-2 ${showcase.gritStages.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"} gap-3`}>
+              {showcase.gritStages.map((st) => {
+                const active = stageFilterId === st.id;
+                const matchCount = variants.filter(
+                  (v) => v.hasGrit && v.grit >= st.range[0] && v.grit <= st.range[1],
+                ).length;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    disabled={matchCount === 0}
+                    onClick={() => matchCount > 0 && handleFilterStage(st.id)}
+                    className={`text-left rounded-xl border p-4 space-y-2 transition ${
+                      active
+                        ? "border-[#1696F4] bg-sky-50 ring-2 ring-[#1696F4]/30"
+                        : matchCount === 0
+                          ? "border-neutral-200 bg-neutral-50/50 opacity-65 cursor-default"
+                          : "border-neutral-200 bg-neutral-50 hover:border-[#1696F4]/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`rounded-md px-2 py-0.5 text-xs font-extrabold ${st.badgeClass}`}>
+                        {st.label}
+                      </span>
+                      <span className="text-xs font-bold text-[#0879BD]">
+                        {active
+                          ? "กำลังกรอง ✓"
+                          : matchCount > 0
+                            ? `ดู ${matchCount} SKU ↓`
+                            : "ช่วงอ้างอิง"}
+                      </span>
+                    </div>
+                    <div className="font-bold text-sm text-neutral-900">{st.title}</div>
+                    <p className="text-xs text-neutral-600 leading-relaxed">{st.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Substrates Grid + Dynamic Size Comparison OR Application Tips */}
         <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
             <div>
               <h3 className="text-base font-extrabold text-neutral-900">วัสดุและงานที่รองรับ</h3>
-              <p className="text-xs text-neutral-500">สรุปประเภทชิ้นงานที่ใช้งานได้จริงกับใบขัดรุ่นนี้</p>
+              <p className="text-xs text-neutral-500">สรุปประเภทชิ้นงานที่ใช้งานได้จริงกับสินค้ากลุ่มนี้</p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
               {showcase.substrates.map((sub) => (
@@ -894,62 +965,93 @@ export default function GroupShowcase({
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
-            <div>
-              <h3 className="text-base font-extrabold text-neutral-900">เทียบขนาดจริง 5 นิ้ว vs 6 นิ้ว</h3>
-              <p className="text-xs text-neutral-500">คลิกที่วงกลมเพื่อสลับขนาดในช่องสั่งซื้อด้านบน</p>
+          {showSizeComparison ? (
+            <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">
+                  เทียบขนาดจริง {showcase.sizeSpecs.map((s) => s.label).join(" vs ")}
+                </h3>
+                <p className="text-xs text-neutral-500">คลิกที่วงกลมเพื่อสลับขนาดในช่องสั่งซื้อด้านบน</p>
+              </div>
+              <div className="flex items-center justify-around gap-4 py-2">
+                {showcase.sizeSpecs.map((spec, idx) => {
+                  const rep = variants.find((v) => v.size === spec.size);
+                  const active = selectedSize === spec.size;
+                  const radius = idx === showcase.sizeSpecs.length - 1 ? 54 : 44;
+                  return (
+                    <button
+                      key={spec.size}
+                      type="button"
+                      onClick={() => handleSelectSize(spec.size)}
+                      className={`flex flex-col items-center gap-2 p-3 rounded-2xl border transition ${
+                        active
+                          ? "border-[#1696F4] bg-sky-50/70 ring-2 ring-[#1696F4]/25"
+                          : "border-neutral-200 bg-neutral-50/50 hover:border-[#1696F4]"
+                      }`}
+                    >
+                      <svg width="116" height="116" viewBox="0 0 128 128" role="img" aria-label={`ขนาด ${spec.label}`}>
+                        <circle
+                          cx="64"
+                          cy="64"
+                          r={radius}
+                          fill="#1696F4"
+                          fillOpacity={idx === showcase.sizeSpecs.length - 1 ? 0.25 : 0.16}
+                          stroke={idx === showcase.sizeSpecs.length - 1 ? "#0C3C63" : "#0879BD"}
+                          strokeWidth="3"
+                        />
+                        <text x="64" y="60" textAnchor="middle" fill="#171717" fontSize="16" fontWeight="800">
+                          {spec.size}&quot;
+                        </text>
+                        <text x="64" y="78" textAnchor="middle" fill="#525252" fontSize="12" fontWeight="600">
+                          {spec.mmLabel}
+                        </text>
+                      </svg>
+                      {rep && (
+                        <span className="text-sm font-extrabold text-[#1696F4] tabular-nums">
+                          {formatTHB(effectivePrice(rep.product))} / {rep.product.unit ?? "ชิ้น"}
+                        </span>
+                      )}
+                      <span className="text-xs text-neutral-500 text-center">{spec.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {showcase.sizeComparisonNote && (
+                <div className="rounded-xl bg-neutral-50 border border-neutral-100 px-3.5 py-2.5 text-xs text-neutral-600">
+                  {showcase.sizeComparisonNote}
+                </div>
+              )}
             </div>
-            <div className="flex items-center justify-around gap-4 py-2">
-              {showcase.sizeSpecs.map((spec) => {
-                const rep = variants.find((v) => v.size === spec.size);
-                const active = selectedSize === spec.size;
-                const radius = spec.size === "6" ? 54 : 44;
-                return (
-                  <button
-                    key={spec.size}
-                    type="button"
-                    onClick={() => handleSelectSize(spec.size)}
-                    className={`flex flex-col items-center gap-2 p-3 rounded-2xl border transition ${
-                      active
-                        ? "border-[#1696F4] bg-sky-50/70 ring-2 ring-[#1696F4]/25"
-                        : "border-neutral-200 bg-neutral-50/50 hover:border-[#1696F4]"
-                    }`}
+          ) : (
+            <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">
+                  ข้อแนะนำการใช้งานและจุดเด่นเชิงช่าง
+                </h3>
+                <p className="text-xs text-neutral-500">แนวทางเลือกและใช้งานจริงให้ได้ผิวสวยและอายุใบนานที่สุด</p>
+              </div>
+              <div className="space-y-2.5">
+                {showcase.applicationTips.map((tip, idx) => (
+                  <div
+                    key={tip.title}
+                    className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 space-y-1"
                   >
-                    <svg width="116" height="116" viewBox="0 0 128 128" role="img" aria-label={`ขนาด ${spec.label}`}>
-                      <circle
-                        cx="64"
-                        cy="64"
-                        r={radius}
-                        fill="#FBBF24"
-                        fillOpacity={spec.size === "6" ? 0.34 : 0.26}
-                        stroke={spec.size === "6" ? "#B45309" : "#D97706"}
-                        strokeWidth="3"
-                      />
-                      <text x="64" y="60" textAnchor="middle" fill="#171717" fontSize="16" fontWeight="800">
-                        {spec.size}&quot;
-                      </text>
-                      <text x="64" y="78" textAnchor="middle" fill="#525252" fontSize="12" fontWeight="600">
-                        {spec.mmLabel}
-                      </text>
-                    </svg>
-                    {rep && (
-                      <span className="text-sm font-extrabold text-[#1696F4] tabular-nums">
-                        {formatTHB(effectivePrice(rep.product))} / {rep.product.unit ?? "ชิ้น"}
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#0C3C63]">
+                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0C3C63] text-[11px] font-extrabold text-white">
+                        {idx + 1}
                       </span>
-                    )}
-                    <span className="text-xs text-neutral-500">{spec.hint}</span>
-                  </button>
-                );
-              })}
+                      <span>{tip.title}</span>
+                    </div>
+                    <p className="text-xs text-neutral-600 leading-relaxed pl-7">{tip.desc}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="rounded-xl bg-neutral-50 border border-neutral-100 px-3.5 py-2.5 text-xs text-neutral-600">
-              พื้นที่หน้าสัมผัสของใบ 6 นิ้ว (150 มม.) กว้างกว่าใบ 5 นิ้ว (125 มม.) ประมาณ 44% ช่วยเก็บงานพื้นที่ใหญ่ได้เร็วขึ้น
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
-      {/* SECTION 3: COMPACT SKU OVERVIEW MATRIX (SSR VISIBLE, ALL 22 SKU LINKS) */}
+      {/* SECTION 3: COMPACT SKU OVERVIEW MATRIX (SSR VISIBLE, ALL N SKU LINKS) */}
       <section
         id="sku-overview-section"
         className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs"
@@ -960,7 +1062,8 @@ export default function GroupShowcase({
               ตารางรหัสสินค้า {group.name} (ครบ {variants.length} SKU)
             </h2>
             <p className="text-xs text-neutral-500 mt-0.5">
-              แสดงขนาด {matrix.sizes.map((s) => `${s}"`).join(" และ ")} เรียงตามความหยาบ #80 → #500 กดที่รหัสเพื่อเปิดหน้า SKU เดี่ยว หรือกด + เพื่อใส่ตะกร้าทันที
+              {hasMultiSizes ? `ขนาด ${sizeSummaryText} · ` : ""}
+              เรียงตาม {showcase.gritRangeLabel} · กดที่รหัสเพื่อเปิดหน้า SKU เดี่ยว หรือกด + เพื่อใส่ตะกร้าทันที
               {holeOptions.length > 0 && (() => {
                 const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
                 return ` · แนบต่อท้ายชื่อรายการอัตโนมัติ: (${chosenHole.label})`;
@@ -978,42 +1081,45 @@ export default function GroupShowcase({
                 ล้างตัวกรองช่วงเบอร์ ✕
               </button>
             )}
-            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1">
-              <button
-                type="button"
-                onClick={() => setMatrixMode("compact")}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                  matrixMode === "compact" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
-                }`}
-              >
-                ภาพรวมกะทัดรัด ({filteredMatrixRows.length} แถว)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatrixMode("detailed")}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                  matrixMode === "detailed" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
-                }`}
-              >
-                แยกราย SKU ({filteredDetailedVariants.length})
-              </button>
-            </div>
+            {hasMultiSizes && (
+              <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setMatrixMode("compact")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                    matrixMode === "compact" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  ภาพรวมกะทัดรัด ({filteredMatrixRows.length} แถว)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMatrixMode("detailed")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                    matrixMode === "detailed" ? "bg-[#0C3C63] text-white" : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  แยกราย SKU ({filteredDetailedVariants.length})
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {matrixMode === "compact" ? (
+        {hasMultiSizes && matrixMode === "compact" ? (
           <div className="overflow-x-auto rounded-xl border border-neutral-200">
             <table className="min-w-full divide-y divide-neutral-200 text-xs sm:text-sm">
               <thead className="bg-neutral-50">
                 <tr className="text-left text-xs uppercase text-neutral-600">
-                  <th className="px-3 py-3 font-bold whitespace-nowrap">เบอร์</th>
+                  <th className="px-3 py-3 font-bold whitespace-nowrap">เบอร์ / ตัวเลือก</th>
                   <th className="px-3 py-3 font-bold">งานที่เหมาะสม</th>
                   {matrix.sizes.map((sz) => {
                     const spec = showcase.sizeSpecs.find((s) => s.size === sz);
                     const sample = variants.find((v) => v.size === sz);
+                    const lbl = spec ? `${spec.label} (${spec.mmLabel})` : (matrix.sizeLabels[sz] ?? sz);
                     return (
                       <th key={sz} className="px-3 py-3 font-bold whitespace-nowrap">
-                        ขนาด {sz}&quot; {spec ? `(${spec.mmLabel})` : ""}
+                        {lbl}
                         {sample ? ` · ${formatTHB(effectivePrice(sample.product))}` : ""}
                       </th>
                     );
@@ -1022,9 +1128,14 @@ export default function GroupShowcase({
               </thead>
               <tbody className="divide-y divide-neutral-200 bg-white">
                 {filteredMatrixRows.map((row) => (
-                  <tr key={row.grit} className="hover:bg-neutral-50">
+                  <tr key={row.rowKey} className="hover:bg-neutral-50">
                     <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">
-                      {row.grit < 9999 ? `#${row.grit}` : "—"}
+                      {row.rowLabel}
+                      {row.rowSubLabel && (
+                        <span className="ml-1.5 text-[11px] font-medium text-neutral-500">
+                          ({row.rowSubLabel})
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-neutral-600 whitespace-nowrap">
                       {row.stage?.title ?? "งานขัดทั่วไป"}
@@ -1075,11 +1186,11 @@ export default function GroupShowcase({
             <table className="min-w-full divide-y divide-neutral-200 text-xs sm:text-sm">
               <thead className="bg-neutral-50">
                 <tr className="text-left text-xs uppercase text-neutral-600">
-                  <th className="px-3 py-3 font-bold">ขนาด</th>
-                  <th className="px-3 py-3 font-bold">เบอร์</th>
+                  {hasMultiSizes && <th className="px-3 py-3 font-bold">ขนาด</th>}
+                  <th className="px-3 py-3 font-bold">เบอร์ / ตัวเลือก</th>
                   <th className="px-3 py-3 font-bold">รหัส SKU</th>
                   <th className="px-3 py-3 font-bold">งานที่เหมาะสม</th>
-                  <th className="px-3 py-3 font-bold text-right">ราคา/ชิ้น</th>
+                  <th className="px-3 py-3 font-bold text-right">ราคา/{unit}</th>
                   <th className="px-3 py-3 font-bold text-center">MOQ</th>
                   <th className="px-3 py-3 font-bold text-right">สั่งซื้อ</th>
                 </tr>
@@ -1087,12 +1198,23 @@ export default function GroupShowcase({
               <tbody className="divide-y divide-neutral-200 bg-white">
                 {filteredDetailedVariants.map((v) => {
                   const item = v.product;
-                  const st = stageForGrit(showcase.gritStages, v.grit);
+                  const st = stageForVariant(showcase.gritStages, v);
                   const isAdded = addedRowSku === item.sku;
                   return (
                     <tr key={item.sku} className="hover:bg-neutral-50">
-                      <td className="px-3 py-2.5 font-bold text-neutral-900 whitespace-nowrap">{v.size}&quot;</td>
-                      <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">#{v.grit}</td>
+                      {hasMultiSizes && (
+                        <td className="px-3 py-2.5 font-bold text-neutral-900 whitespace-nowrap">
+                          {v.sizeLabel}
+                        </td>
+                      )}
+                      <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">
+                        {v.rowLabel}
+                        {v.rowSubLabel && (
+                          <span className="ml-1.5 text-[11px] font-medium text-neutral-500">
+                            ({v.rowSubLabel})
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <Link
                           href={`/p/${encodeURIComponent(item.sku.trim())}`}

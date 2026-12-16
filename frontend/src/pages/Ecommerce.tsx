@@ -98,6 +98,16 @@ function getHeroImage(p: ProductWithInventory): string | null {
   return getImages(p)[0] ?? null;
 }
 
+function storefrontShowcaseUrl(p: ProductWithInventory): string {
+  const gid = p.group_id ?? p.group?.id;
+  if (gid) return `https://www.jnac.online/g/${encodeURIComponent(gid)}`;
+  return `https://www.jnac.online/p/${encodeURIComponent(p.sku.trim())}`;
+}
+
+function storefrontGroupUrl(groupId: string): string {
+  return `https://www.jnac.online/g/${encodeURIComponent(groupId)}`;
+}
+
 /**
  * Product thumbnail used in the List + Table views: shows the hero image with
  * a hover-zoom preview (same as the Inventory page). If the image fails to
@@ -502,6 +512,15 @@ export default function Ecommerce() {
             <span className="text-[10px] text-slate-500 tabular-nums">
               {formatNumber(p.total_quantity)} {p.unit} {ecom.available}
             </span>
+            <a
+              href={storefrontShowcaseUrl(p)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="text-[10px] font-medium text-sky-700 hover:underline self-start"
+            >
+              ดูหน้าเว็บ ↗
+            </a>
           </div>
           <div className="flex items-center justify-between pt-1 border-t border-slate-100 mt-1">
             <div className="flex flex-col leading-tight">
@@ -1009,6 +1028,15 @@ export default function Ecommerce() {
                       {ecom.stock[stockTone.labelKey]}
                     </span>
                     <span>{ecom.leadTimes[leadTime]}</span>
+                    <a
+                      href={storefrontShowcaseUrl(p)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-medium text-sky-700 hover:underline whitespace-nowrap"
+                    >
+                      ดูหน้าเว็บ ↗
+                    </a>
                   </div>
 
                   <div className="product-card-footer">
@@ -1253,6 +1281,15 @@ export default function Ecommerce() {
                     <span className="text-[11px] text-slate-500 tabular-nums">
                       {formatNumber(p.total_quantity)} {p.unit} {ecom.available}
                     </span>
+                    <a
+                      href={storefrontShowcaseUrl(p)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-medium text-sky-700 hover:underline whitespace-nowrap"
+                    >
+                      ดูหน้าเว็บ ↗
+                    </a>
                   </div>
                 </div>
                 <div className="flex flex-col justify-center gap-1.5">
@@ -1386,25 +1423,36 @@ export default function Ecommerce() {
                         {formatNumber(p.total_quantity)} {p.unit}
                       </td>
                       <td className="px-3 py-2 text-right">
-                        {p.total_quantity <= 0 ? (
-                          <button
-                            type="button"
-                            onClick={(e) => handleAddClick(e, p, true)}
-                            className="h-7 px-2 rounded-md bg-orange-500 text-white text-[11px] font-bold hover:bg-orange-600 inline-flex items-center gap-1 ml-auto whitespace-nowrap"
-                            title={`สั่งผลิต ${p.name_th}`}
+                        <div className="flex items-center justify-end gap-2">
+                          <a
+                            href={storefrontShowcaseUrl(p)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-[11px] font-medium text-sky-700 hover:underline whitespace-nowrap"
                           >
-                            <Plus size={11} /> สั่งผลิต
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) => handleAddClick(e, p, false)}
-                            className="h-7 w-7 grid place-items-center rounded-md bg-indigo-500 text-white hover:bg-indigo-600 ml-auto"
-                            title={`${ecom.addToQuote}: ${p.name_th}`}
-                          >
-                            <Plus size={14} />
-                          </button>
-                        )}
+                            ดูหน้าเว็บ ↗
+                          </a>
+                          {p.total_quantity <= 0 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => handleAddClick(e, p, true)}
+                              className="h-7 px-2 rounded-md bg-orange-500 text-white text-[11px] font-bold hover:bg-orange-600 inline-flex items-center gap-1 whitespace-nowrap"
+                              title={`สั่งผลิต ${p.name_th}`}
+                            >
+                              <Plus size={11} /> สั่งผลิต
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => handleAddClick(e, p, false)}
+                              className="h-7 w-7 grid place-items-center rounded-md bg-indigo-500 text-white hover:bg-indigo-600"
+                              title={`${ecom.addToQuote}: ${p.name_th}`}
+                            >
+                              <Plus size={14} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1812,6 +1860,15 @@ function GroupGridCard({
             <Boxes size={13} />
             กลุ่มสินค้า · ดูสินค้าทั้งหมด
           </span>
+          <a
+            href={storefrontGroupUrl(group.id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-[11px] font-medium text-sky-700 hover:underline whitespace-nowrap"
+          >
+            ดูหน้าเว็บ ↗
+          </a>
         </div>
 
         <div className="product-card-footer">
@@ -1984,10 +2041,19 @@ function SideBySideGroupExpansion({
                 </p>
               )}
             </div>
+            <a
+              href={storefrontGroupUrl(group.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 h-8 w-full rounded-md bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold inline-flex items-center justify-center gap-1 border border-sky-200 transition"
+              title="เปิดหน้าเว็บกลุ่มสินค้าบน jnac.online"
+            >
+              ดูหน้าเว็บ ↗
+            </a>
             <button
               type="button"
               onClick={onClose}
-              className="mt-2 h-8 w-full rounded-md bg-white hover:bg-indigo-100 text-indigo-700 text-xs font-semibold inline-flex items-center justify-center gap-1 border border-indigo-300 transition"
+              className="mt-1.5 h-8 w-full rounded-md bg-white hover:bg-indigo-100 text-indigo-700 text-xs font-semibold inline-flex items-center justify-center gap-1 border border-indigo-300 transition"
               title="ปิดรายการสินค้าในกลุ่ม"
             >
               <X size={12} /> ปิด

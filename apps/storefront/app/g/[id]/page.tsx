@@ -34,7 +34,7 @@ export async function generateMetadata({
     (group.description && group.description.trim()) ||
     `รวมสินค้ากลุ่ม ${group.name} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`;
   const title = compactSeoTitle(`${group.name} – กลุ่มสินค้า`);
-  const showcase = getGroupShowcase(group.id);
+  const showcase = products.length > 0 ? getGroupShowcase(group, products) : null;
   const ogImages = Array.from(
     new Set(
       [
@@ -65,7 +65,7 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
   const [group, products, org] = await Promise.all([getGroupById(groupId), getProductsByGroup(groupId), getOrg()]);
   if (!group) notFound();
   const crossSiteGuide = getGroupCrossSiteGuide(group.id, group.name);
-  const showcase = getGroupShowcase(group.id);
+  const showcase = products.length > 0 ? getGroupShowcase(group, products) : null;
   const productsWithCardImages = products.map((product) => ({
     ...product,
     card_image: catalogImageVariant(product.images?.[0]),
