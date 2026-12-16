@@ -4,12 +4,14 @@ import { notFound } from "next/navigation";
 import { keywordsFromProducts, collectionArticle } from "@/lib/products";
 import { getCatalogGroupById as getGroupById, getCatalogProductsByGroup as getProductsByGroup } from "@/lib/catalogPages";
 import { getPrerenderGroupParams } from "@/lib/buildCatalog";
-import { compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, SHOP, groupUrl } from "@/lib/seo";
+import { compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, faqLd, SHOP, groupUrl } from "@/lib/seo";
 import CollectionArticle from "@/components/CollectionArticle";
 import { Breadcrumb } from "@/components/ui";
 import ProductViews from "@/components/ProductViews";
+import GroupShowcase from "@/components/GroupShowcase";
 import SearchBox from "@/components/SearchBox";
 import { getGroupCrossSiteGuide } from "@/lib/crossSiteGuides";
+import { getGroupShowcase } from "@/lib/groupShowcase";
 import { catalogImageVariant } from "@/lib/catalogImages";
 
 export const revalidate = 1800;
@@ -31,11 +33,29 @@ export async function generateMetadata({
   const desc =
     (group.description && group.description.trim()) ||
     `รวมสินค้ากลุ่ม ${group.name} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`;
+  const title = compactSeoTitle(`${group.name} – กลุ่มสินค้า`);
+  const showcase = getGroupShowcase(group.id);
+  const ogImages = Array.from(
+    new Set(
+      [
+        showcase ? `${SHOP}${showcase.infographicSrc}` : null,
+        group.cover_image,
+        ...products.flatMap((p) => (Array.isArray(p.images) ? p.images : [])),
+      ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
+    ),
+  ).slice(0, 4);
   return {
-    title: compactSeoTitle(`${group.name} – กลุ่มสินค้า`),
+    title,
     description: desc.slice(0, 155),
     keywords: keywordsFromProducts(products, [group.name]),
     alternates: { canonical: `/g/${encodeURIComponent(group.id)}` },
+    openGraph: {
+      title,
+      description: desc.slice(0, 155),
+      url: groupUrl(group.id),
+      type: "website",
+      ...(ogImages.length ? { images: ogImages } : {}),
+    },
   };
 }
 
@@ -45,11 +65,37 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
   const [group, products, org] = await Promise.all([getGroupById(groupId), getProductsByGroup(groupId), getOrg()]);
   if (!group) notFound();
   const crossSiteGuide = getGroupCrossSiteGuide(group.id, group.name);
+  const showcase = getGroupShowcase(group.id);
+  const productsWithCardImages = products.map((product) => ({
+    ...product,
+    card_image: catalogImageVariant(product.images?.[0]),
+  }));
+  const articleNode =
+    products.length > 0 ? (
+      <CollectionArticle
+        title={group.name}
+        article={collectionArticle(group.name, "group", products, org)}
+        url={groupUrl(group.id)}
+        orgName={org.business_name}
+        logoUrl={org.logo_url}
+      />
+    ) : null;
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={ld(productGroupLd(group, products, org))} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={ld(
+          productGroupLd(
+            group,
+            products,
+            org,
+            showcase ? [`${SHOP}${showcase.infographicSrc}`] : [],
+          ),
+        )}
+      />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(itemListLd(products))} />
+      {showcase && <script type="application/ld+json" dangerouslySetInnerHTML={ld(faqLd(showcase.faqs))} />}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={ld(
@@ -102,23 +148,25 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
         <div className="mt-6 max-w-xl">
           <SearchBox variant="page" />
         </div>
-        {products.length > 0 && (
-          <div className="mt-8">
-            <ProductViews products={products.map(product => ({ ...product, card_image: catalogImageVariant(product.images?.[0]) }))} />
-          </div>
+        {products.length > 0 && showcase && (
+          <GroupShowcase
+            group={group}
+            products={productsWithCardImages}
+            showcase={showcase}
+            orgPhone={org.phone}
+            guideSlot={articleNode}
+          />
+        )}
+        {products.length > 0 && !showcase && (
+          <>
+            <div className="mt-8">
+              <ProductViews products={productsWithCardImages} />
+            </div>
+            {articleNode}
+          </>
         )}
         {products.length === 0 && (
           <p className="mt-10 text-center text-neutral-400">ยังไม่มีสินค้าในกลุ่มนี้</p>
-        )}
-
-        {products.length > 0 && (
-          <CollectionArticle
-            title={group.name}
-            article={collectionArticle(group.name, "group", products, org)}
-            url={groupUrl(group.id)}
-            orgName={org.business_name}
-            logoUrl={org.logo_url}
-          />
         )}
       </main>
     </>

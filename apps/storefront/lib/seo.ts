@@ -243,11 +243,26 @@ export function productLd(p: SProduct, org: OrgInfo, specs?: [string, string][])
   };
 }
 
-export function productGroupLd(group: SGroup, products: SProduct[], org: OrgInfo) {
+export function productGroupLd(
+  group: SGroup,
+  products: SProduct[],
+  org: OrgInfo,
+  extraImages: string[] = [],
+) {
   const url = groupUrl(group.id);
   const prices = products.map((p) => effectivePrice(p)).filter((n) => Number.isFinite(n) && n > 0);
   const brands = Array.from(new Set(products.map((p) => (p.brand || "").trim()).filter(Boolean)));
   const anyInStock = products.some((p) => p.in_stock);
+  const groupImages = Array.from(
+    new Set(
+      [
+        group.cover_image,
+        ...extraImages,
+        ...products.flatMap((p) => (Array.isArray(p.images) ? p.images : [])),
+      ]
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0),
+    ),
+  ).slice(0, 6);
 
   return {
     "@context": "https://schema.org",
@@ -258,7 +273,11 @@ export function productGroupLd(group: SGroup, products: SProduct[], org: OrgInfo
       `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
     url,
     productGroupID: group.id,
-    ...(group.cover_image ? { image: group.cover_image } : {}),
+    ...(groupImages.length === 1
+      ? { image: groupImages[0] }
+      : groupImages.length > 1
+        ? { image: groupImages }
+        : {}),
     ...(brands.length === 1 ? { brand: { "@type": "Brand", name: brands[0] } } : {}),
     ...(prices.length > 0
       ? {
@@ -274,12 +293,18 @@ export function productGroupLd(group: SGroup, products: SProduct[], org: OrgInfo
           },
         }
       : {}),
-    hasVariant: products.slice(0, 50).map((p) => ({
-      "@type": "Product",
-      sku: normalizeSku(p.sku),
-      name: p.name_th,
-      url: productUrl(p.sku),
-    })),
+    hasVariant: products.slice(0, 50).map((p) => {
+      const variantImages = Array.isArray(p.images)
+        ? (p.images.filter((x) => typeof x === "string") as string[])
+        : [];
+      return {
+        "@type": "Product",
+        sku: normalizeSku(p.sku),
+        name: p.name_th,
+        url: productUrl(p.sku),
+        ...(variantImages.length ? { image: variantImages.slice(0, 1) } : {}),
+      };
+    }),
   };
 }
 
