@@ -41,6 +41,21 @@ function json(body: unknown, status = 200) {
   });
 }
 
+function parseItemNotes(raw: unknown): string[] {
+  if (typeof raw !== "string") return [];
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const normalized = part
+      .replace(/[\r\n\t]+/g, " ")
+      .trim()
+      .replace(/^รูปแบบรู\s*:\s*/u, "")
+      .replace(/^\((.+)\)$/, "$1")
+      .trim();
+    if (normalized && !out.includes(normalized)) out.push(normalized);
+  }
+  return out;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
@@ -48,7 +63,7 @@ Deno.serve(async (req: Request) => {
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch { return json({ ok: false, error: "รูปแบบคำขอไม่ถูกต้อง" }, 400); }
 
-  const rawItems = Array.isArray(body.items) ? (body.items as Array<{ sku?: string; qty?: number }>) : [];
+  const rawItems = Array.isArray(body.items) ? (body.items as Array<{ sku?: string; qty?: number; note?: string }>) : [];
   const contact = (body.contact ?? {}) as { name?: string; phone?: string; email?: string; company?: string; note?: string };
 
   const name = String(contact.name ?? "").trim();
@@ -58,13 +73,18 @@ Deno.serve(async (req: Request) => {
   if (rawItems.length > MAX_ITEMS) return json({ ok: false, error: "รายการสินค้ามากเกินไป" }, 400);
 
   // Collapse duplicate SKUs, rejecting invalid quantities instead of inventing them.
-  const wanted = new Map<string, number>();
+  const wanted = new Map<string, { qty: number; notes: string[] }>();
   for (const it of rawItems) {
     const sku = String(it?.sku ?? "").trim();
     if (!sku) continue;
     const q = Number(it?.qty);
     if (!Number.isSafeInteger(q) || q < 1 || q > 1000000) return json({ ok: false, error: "จำนวนสินค้าไม่ถูกต้อง" }, 400);
-    wanted.set(sku, (wanted.get(sku) ?? 0) + q);
+    const prev = wanted.get(sku) ?? { qty: 0, notes: [] };
+    const nextNotes = [...prev.notes];
+    for (const label of parseItemNotes(it?.note)) {
+      if (!nextNotes.includes(label)) nextNotes.push(label);
+    }
+    wanted.set(sku, { qty: prev.qty + q, notes: nextNotes });
   }
   const skus = [...wanted.keys()];
   if (skus.length === 0) return json({ ok: false, error: "ตะกร้าว่างเปล่า" }, 400);
@@ -131,15 +151,18 @@ Deno.serve(async (req: Request) => {
   const rows: Array<Record<string, unknown>> = [];
   let subtotal = 0;
   for (const p of (products ?? []) as Array<Record<string, unknown>>) {
-    const qty = wanted.get(String(p.sku)) ?? 0;
+    const entry = wanted.get(String(p.sku));
+    const qty = entry?.qty ?? 0;
     if (qty <= 0) continue;
     const minimum = Math.max(1, Number(p.min_order_qty) || 1);
     if (qty < minimum) return json({ ok: false, error: `${p.name_th} ต้องสั่งขั้นต่ำ ${minimum} ${p.unit ?? "ชิ้น"}`, sku: p.sku, minimum_quantity: minimum }, 422);
     const unitPrice = effectivePrice(p.price, p.discount_value, p.discount_type);
     const lineTotal = r2(unitPrice * qty);
     subtotal += lineTotal;
+    const noteText = (entry?.notes ?? []).join(", ").slice(0, 80).trim();
+    const productName = noteText ? `${String(p.name_th ?? "")} (${noteText})` : p.name_th;
     rows.push({
-      product_id: p.id, sku: p.sku, product_name: p.name_th,
+      product_id: p.id, sku: p.sku, product_name: productName,
       quantity: qty, unit_price: unitPrice, unit: p.unit ?? null, discount: 0, total: lineTotal,
     });
   }

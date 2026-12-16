@@ -260,7 +260,7 @@ export default function GroupShowcase({
         unit: p.unit,
         image: p.images?.[0] ?? null,
         moq,
-        ...(chosenHole ? { note: `รูปแบบรู: ${chosenHole.label}` } : {}),
+        ...(chosenHole ? { note: chosenHole.label } : {}),
       },
       effectiveQty,
     );
@@ -279,7 +279,7 @@ export default function GroupShowcase({
         unit: target.unit,
         image: target.images?.[0] ?? null,
         moq: targetMoq,
-        ...(chosenHole ? { note: `รูปแบบรู: ${chosenHole.label}` } : {}),
+        ...(chosenHole ? { note: chosenHole.label } : {}),
       },
       targetMoq,
     );
@@ -559,7 +559,7 @@ export default function GroupShowcase({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold uppercase tracking-wider text-neutral-600">
-                    3. เลือกรูปแบบรูดูดฝุ่น (บันทึกเป็นหมายเหตุสั่งซื้อ)
+                    3. เลือกรูปแบบรูดูดฝุ่น (แสดงในวงเล็บต่อท้ายรายการ)
                   </span>
                   <span className="font-semibold text-[#0879BD]">
                     ที่เลือก: {chosenHole.label}
@@ -593,7 +593,7 @@ export default function GroupShowcase({
                   })}
                 </div>
                 <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-neutral-700">
-                  <strong>หมายเหตุที่จะแนบเข้าตะกร้าใบเสนอราคา:</strong> รูปแบบรู: {chosenHole.label} — {chosenHole.desc}
+                  <strong>ตัวเลือกที่จะต่อท้ายชื่อสินค้าในใบเสนอราคา:</strong> ({chosenHole.label}) — {chosenHole.desc}
                 </div>
               </div>
             );
@@ -963,7 +963,7 @@ export default function GroupShowcase({
               แสดงขนาด {matrix.sizes.map((s) => `${s}"`).join(" และ ")} เรียงตามความหยาบ #80 → #500 กดที่รหัสเพื่อเปิดหน้า SKU เดี่ยว หรือกด + เพื่อใส่ตะกร้าทันที
               {holeOptions.length > 0 && (() => {
                 const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
-                return ` · แนบหมายเหตุอัตโนมัติ: รูปแบบรู ${chosenHole.label}`;
+                return ` · แนบต่อท้ายชื่อรายการอัตโนมัติ: (${chosenHole.label})`;
               })()}
             </p>
           </div>

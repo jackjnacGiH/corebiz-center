@@ -109,6 +109,10 @@ test('static infographic asset and group page SEO/fallback hooks remain intact',
   assert.ok(cartProviderSrc.includes('mergeCartNote'));
 
   const cartDrawerSrc = read('apps/storefront/components/cart/CartDrawer.tsx');
-  assert.ok(cartDrawerSrc.includes('itemNotes'));
-  assert.ok(cartDrawerSrc.includes('combinedNote'));
+  assert.ok(!cartDrawerSrc.includes('[ตัวเลือกเพิ่มเติม]'));
+  assert.ok(cartDrawerSrc.includes('i.note?.trim() ? { note: i.note.trim() }'));
+
+  const edgeQuoteSrc = read('supabase/functions/storefront-quote/index.ts');
+  assert.ok(edgeQuoteSrc.includes('parseItemNotes'));
+  assert.ok(edgeQuoteSrc.includes('${String(p.name_th ?? "")} (${noteText})'));
 });
