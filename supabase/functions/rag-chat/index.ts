@@ -588,7 +588,7 @@ async function isConversationBotEnabled(admin: SupabaseClient, convId: string): 
           bot_paused_at: null,
           bot_pause_reason: null,
           bot_auto_resume_at: null,
-        }).eq("id", convId);
+        }).eq("id", convId).eq("bot_enabled", false).lte("bot_auto_resume_at", new Date().toISOString());
         return !resumeErr;
       }
       return false;

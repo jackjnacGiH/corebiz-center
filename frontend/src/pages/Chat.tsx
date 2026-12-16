@@ -86,6 +86,12 @@ import ProductCardButton from '../components/chat/ProductCardButton';
 import StickerButton from '../components/chat/StickerButton';
 import type { LayoutOutletContext } from '../components/layout/Layout';
 import BotMasterSwitch from '../components/chat/BotMasterSwitch';
+import {
+    STAFF_REPLY_AUTO_RESUME_MS,
+    formatBotPauseStatus,
+    isBotEffectivelyEnabled,
+    nextAutoResumeDelayMs,
+} from '../lib/botPause';
 
 const CHANNEL_LABEL: Record<ChatChannel, string> = {
     livechat: 'Web Chat',
@@ -153,22 +159,8 @@ const MAX_PERSISTENT_MESSAGE_PAGES = 30;
 const MAX_PERSISTENT_CONVERSATION_LISTS = 8;
 const STAFF_OVERRIDE_WINDOW_MS = 15 * 60 * 1000;
 
-function formatBotPauseLabel(conv: ChatConversation): string | null {
-    if (conv.bot_enabled !== false) return null;
-    const reason =
-        conv.bot_pause_reason === 'staff_reply'
-            ? 'แอดมินตอบ'
-            : conv.bot_pause_reason === 'escalation'
-                ? 'ส่งต่อทีมงาน'
-                : conv.bot_pause_reason === 'manual'
-                    ? 'ปิดเอง'
-                    : null;
-    const resumeAt = conv.bot_auto_resume_at ? Date.parse(conv.bot_auto_resume_at) : NaN;
-    const resumeLabel = Number.isFinite(resumeAt) && resumeAt > Date.now()
-        ? `เปิดอัตโนมัติ ${new Date(resumeAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`
-        : null;
-    const parts = [reason, resumeLabel].filter(Boolean);
-    return parts.length > 0 ? parts.join(' · ') : null;
+function formatBotPauseLabel(conv: ChatConversation, nowMs = Date.now()): string | null {
+    return formatBotPauseStatus(conv, nowMs, 'ปิดเอง');
 }
 
 interface CachedMessagePage extends ChatMessagePage {
@@ -622,6 +614,25 @@ export default function Chat() {
     const [msgErr, setMsgErr] = useState<string | null>(null);
     const [messageReloadKey, setMessageReloadKey] = useState(0);
     const [botToggleBusy, setBotToggleBusy] = useState(false);
+    const [botResumeNowMs, setBotResumeNowMs] = useState(() => Date.now());
+    useEffect(() => {
+        const delayMs = nextAutoResumeDelayMs([selectedConversation, ...conversations], botResumeNowMs);
+        if (delayMs == null) return;
+        const timer = window.setTimeout(() => {
+            const now = Date.now();
+            setBotResumeNowMs(now);
+            const clearIfExpired = (c: ChatConversation): ChatConversation => (
+                c.bot_enabled === false && isBotEffectivelyEnabled(c, now)
+                    ? { ...c, bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
+                    : c
+            );
+            setConversations((current) => current.some((c) => c.bot_enabled === false && isBotEffectivelyEnabled(c, now))
+                ? current.map(clearIfExpired)
+                : current);
+            setSelectedConversation((current) => current ? clearIfExpired(current) : current);
+        }, delayMs);
+        return () => window.clearTimeout(timer);
+    }, [selectedConversation, conversations, botResumeNowMs]);
     const [feedbackByMsg, setFeedbackByMsg] = useState<Record<string, ChatMessageFeedback>>({});
     const [queuedMsgIds, setQueuedMsgIds] = useState<Record<string, boolean>>({});
     const selectedIdRef = useRef(selectedId);
@@ -1578,7 +1589,7 @@ export default function Chat() {
     const applySentMessage = useCallback((message: ChatMessage) => {
         const isAgentMsg = message.sender_type === 'agent';
         const autoResumeAt = isAgentMsg
-            ? new Date(Date.parse(message.created_at) + 5 * 60 * 1000).toISOString()
+            ? new Date(Date.parse(message.created_at) + STAFF_REPLY_AUTO_RESUME_MS).toISOString()
             : undefined;
         const updateConversation = (conversation: ChatConversation): ChatConversation => ({
             ...conversation,
@@ -1807,7 +1818,7 @@ export default function Chat() {
             bot_pause_reason: selectedConv.bot_pause_reason,
             bot_auto_resume_at: selectedConv.bot_auto_resume_at,
         };
-        const nextEnabled = selectedConv.bot_enabled === false;
+        const nextEnabled = !isBotEffectivelyEnabled(selectedConv, Date.now());
         const optimisticPatch: Partial<ChatConversation> = nextEnabled
             ? { bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
             : { bot_enabled: false, bot_paused_at: new Date().toISOString(), bot_pause_reason: 'manual', bot_auto_resume_at: null };
@@ -1871,7 +1882,7 @@ export default function Chat() {
                                     >
                                         {CHANNEL_ICON[c.channel]} {CHANNEL_LABEL[c.channel]}
                                     </span>
-                                    {c.bot_enabled === false && (
+                                    {!isBotEffectivelyEnabled(c, botResumeNowMs) && (
                                         <span
                                             className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-700"
                                             title="บอทถูกปิดสำหรับแชทนี้ — แอดมินตอบเอง"
@@ -1917,7 +1928,7 @@ export default function Chat() {
                                     </div>
                                 </div>
                             </button>
-                        )), [visibleConversations, selectedId]);
+                        )), [visibleConversations, selectedId, botResumeNowMs]);
 
     return (
         <div
@@ -2076,29 +2087,32 @@ export default function Chat() {
                                             {quoteCustomerReady ? <BadgeCheck size={11} /> : <AlertCircle size={11} />}
                                             {quoteCustomerReady ? 'ผูก CRM แล้ว' : 'รอข้อมูลออกบิล'}
                                         </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => void handleToggleBot()}
-                                            disabled={botToggleBusy}
-                                            title={
-                                                selectedConv.bot_enabled !== false
-                                                    ? 'บอทกำลังตอบอัตโนมัติ — กดเพื่อพักบอท'
-                                                    : 'บอทถูกพักอยู่ — กดเพื่อเปิดให้บอทตอบอีกครั้ง'
-                                            }
-                                            className={cn(
-                                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60',
-                                                selectedConv.bot_enabled !== false
-                                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
-                                            )}
-                                        >
-                                            <Bot size={11} />
-                                            {selectedConv.bot_enabled !== false ? 'บอทเปิด' : 'บอทพัก'}
-                                            {(() => {
-                                                const hint = formatBotPauseLabel(selectedConv);
-                                                return hint ? <span className="font-normal text-amber-700">({hint})</span> : null;
-                                            })()}
-                                        </button>
+                                        {(() => {
+                                            const selectedBotEnabled = isBotEffectivelyEnabled(selectedConv, botResumeNowMs);
+                                            const hint = selectedBotEnabled ? null : formatBotPauseLabel(selectedConv, botResumeNowMs);
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleToggleBot()}
+                                                    disabled={botToggleBusy}
+                                                    title={
+                                                        selectedBotEnabled
+                                                            ? 'บอทกำลังตอบอัตโนมัติ — กดเพื่อพักบอท'
+                                                            : 'บอทถูกพักอยู่ — กดเพื่อเปิดให้บอทตอบอีกครั้ง'
+                                                    }
+                                                    className={cn(
+                                                        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60',
+                                                        selectedBotEnabled
+                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                                            : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+                                                    )}
+                                                >
+                                                    <Bot size={11} />
+                                                    {selectedBotEnabled ? 'บอทเปิด' : 'บอทพัก'}
+                                                    {hint ? <span className="font-normal text-amber-700">({hint})</span> : null}
+                                                </button>
+                                            );
+                                        })()}
                                     </div>
                                 </div>
                                 {/* Status toggle — any → any direction */}

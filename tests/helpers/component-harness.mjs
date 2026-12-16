@@ -23,6 +23,10 @@ export function mountComponent(path, initialProps, services = {}, sourceOverride
   const scopeSource = readFileSync(new URL('../../frontend/src/lib/useAsyncScope.ts', import.meta.url), 'utf8');
   runInNewContext(ts.transpileModule(scopeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { exports: scopeExports, require: name => name === 'react' ? react : { createAsyncScope } });
+  const botPauseExports = {};
+  const botPauseSource = readFileSync(new URL('../../frontend/src/lib/botPause.ts', import.meta.url), 'utf8');
+  runInNewContext(ts.transpileModule(botPauseSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { exports: botPauseExports, Date, Math, Number });
   const stub = new Proxy({ __esModule: true, default: 'stub' }, { get: (object, key) => object[key] ?? key });
   const translation = { chat: { title: 'Chat', subtitle: '', statusFilter: { inbox: 'Inbox', unread: 'Unread', inProgress: 'In progress', resolved: 'Resolved' } }, shipping: {}, orders: {}, common: {} };
   const alerts = [];
@@ -35,6 +39,7 @@ export function mountComponent(path, initialProps, services = {}, sourceOverride
       if (name === 'react/jsx-runtime') return { jsx: (type, values) => ({ type, props: values }), jsxs: (type, values) => ({ type, props: values }) };
       if (services[name]) return services[name];
       if (name.endsWith('useAsyncScope')) return scopeExports;
+      if (name.endsWith('botPause')) return botPauseExports;
       if (name === 'react-router-dom') return { useNavigate: () => () => {}, useOutletContext: () => ({ setTopBarContent() {} }), useSearchParams: () => [new URLSearchParams(), () => {}] };
       if (name.endsWith('i18n')) return { useLanguage: () => ({ t: translation }) };
       if (name.endsWith('AuthProvider')) return { useAuth: () => ({ profile: { id: 'staff', role: 'owner', is_active: true }, session: null }) };

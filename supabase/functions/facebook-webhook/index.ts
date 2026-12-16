@@ -82,14 +82,25 @@ async function botEnabled(admin: SupabaseClient, conversationId: string, event: 
     admin.from("org_settings").select("bot_enabled").eq("id", true).maybeSingle(),
     admin.from("ai_personas").select("bot_enabled").eq("channel", "messenger").maybeSingle(),
     conversationId
-      ? admin.from("chat_conversations").select("id,channel,external_id,metadata,bot_enabled").eq("id", conversationId).maybeSingle()
-      : Promise.resolve({ data: { bot_enabled: true }, error: null }),
+      ? admin.from("chat_conversations").select("id,channel,external_id,metadata,bot_enabled,bot_auto_resume_at").eq("id", conversationId).maybeSingle()
+      : Promise.resolve({ data: { bot_enabled: true, bot_auto_resume_at: null }, error: null }),
   ]);
   // A missing Messenger persona is not consent to enable a new channel.
   if (global.error || channel.error || conversation.error || !global.data || !channel.data || !conversation.data) return false;
+  let conversationEnabled = conversation.data.bot_enabled !== false;
+  const resumeAtMs = conversation.data.bot_auto_resume_at ? Date.parse(String(conversation.data.bot_auto_resume_at)) : NaN;
+  if (!conversationEnabled && conversationId && Number.isFinite(resumeAtMs) && resumeAtMs <= Date.now()) {
+    const { error: resumeErr } = await admin.from("chat_conversations").update({
+      bot_enabled: true,
+      bot_paused_at: null,
+      bot_pause_reason: null,
+      bot_auto_resume_at: null,
+    }).eq("id", conversationId).eq("bot_enabled", false).lte("bot_auto_resume_at", new Date().toISOString());
+    if (!resumeErr) conversationEnabled = true;
+  }
   return global.data.bot_enabled !== false
     && channel.data.bot_enabled === true
-    && conversation.data.bot_enabled !== false
+    && conversationEnabled
     && jnacRoomMatches(pageId, conversation.data, event)
     && (publicChannelEnabled || ownerTestAllowed(pageId, conversation.data, event, OWNER_TEST.commentAuthor, true));
 }

@@ -888,7 +888,7 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
         return value;
       })();
     // Always read per-room bot state fresh so staff takeover pauses immediately
-    // and short auto-resume windows (e.g. 5m) take effect without stale cache lag.
+    // and short auto-resume windows (e.g. 10m) take effect without stale cache lag.
     const conversationPromise: Promise<boolean | null> = (async () => {
       const result = await admin.from("chat_conversations")
         .select("bot_enabled, bot_auto_resume_at")
@@ -908,7 +908,7 @@ async function shouldBotReply(admin: SupabaseClient, conversationId: string, for
             bot_paused_at: null,
             bot_pause_reason: null,
             bot_auto_resume_at: null,
-          }).eq("id", conversationId);
+          }).eq("id", conversationId).eq("bot_enabled", false).lte("bot_auto_resume_at", new Date().toISOString());
           if (!resumeErr) value = true;
         }
       }

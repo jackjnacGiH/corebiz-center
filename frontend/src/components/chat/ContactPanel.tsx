@@ -54,6 +54,7 @@ import ChatAvatar from './ChatAvatar';
 import { useAsyncScope } from '../../lib/useAsyncScope';
 import { listChatDeliveryRecovery, resolveChatDeliveryRecovery, type ChatDeliveryRecovery } from '../../lib/chat-delivery-recovery';
 import { useAuth } from '../../lib/AuthProvider';
+import { formatBotPauseStatus, isBotEffectivelyEnabled, nextAutoResumeDelayMs } from '@/lib/botPause';
 
 interface Props {
   conversation: ChatConversation;
@@ -107,22 +108,8 @@ function memoryFactLabel(value: string): string {
   return match ? `${memoryLabel(match[1])} ${memoryLabel(match[2])}` : memoryLabel(value);
 }
 
-function formatBotPauseHint(conv: ChatConversation): string | null {
-  if (conv.bot_enabled !== false) return null;
-  const reasonLabel =
-    conv.bot_pause_reason === 'staff_reply'
-      ? 'แอดมินตอบ'
-      : conv.bot_pause_reason === 'escalation'
-        ? 'ส่งต่อทีมงาน'
-        : conv.bot_pause_reason === 'manual'
-          ? 'ปิดด้วยตนเอง'
-          : null;
-  const resumeAt = conv.bot_auto_resume_at ? Date.parse(conv.bot_auto_resume_at) : NaN;
-  const resumeLabel = Number.isFinite(resumeAt) && resumeAt > Date.now()
-    ? `เปิดอัตโนมัติ ${new Date(resumeAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`
-    : null;
-  const parts = [reasonLabel, resumeLabel].filter(Boolean);
-  return parts.length > 0 ? parts.join(' · ') : null;
+function formatBotPauseHint(conv: ChatConversation, nowMs = Date.now()): string | null {
+  return formatBotPauseStatus(conv, nowMs, 'ปิดด้วยตนเอง');
 }
 
 export default function ContactPanel({
@@ -176,10 +163,33 @@ export default function ContactPanel({
   const [linkBusy, setLinkBusy] = useState(false);
   const [botToggleBusy, setBotToggleBusy] = useState(false);
   const [optimisticBotEnabled, setOptimisticBotEnabled] = useState<boolean | null>(null);
+  const [botResumeNowMs, setBotResumeNowMs] = useState(() => Date.now());
+  const onConversationPatchedRef = useRef(onConversationPatched);
+  useLayoutEffect(() => {
+    onConversationPatchedRef.current = onConversationPatched;
+  }, [onConversationPatched]);
 
   useEffect(() => {
     setOptimisticBotEnabled(null);
-  }, [conversation.id, conversation.bot_enabled]);
+  }, [conversation.id, conversation.bot_enabled, conversation.bot_auto_resume_at]);
+
+  useEffect(() => {
+    const delayMs = nextAutoResumeDelayMs([conversation], botResumeNowMs);
+    if (delayMs == null) return;
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      setBotResumeNowMs(now);
+      if (conversation.bot_enabled === false && isBotEffectivelyEnabled(conversation, now)) {
+        onConversationPatchedRef.current?.({
+          bot_enabled: true,
+          bot_paused_at: null,
+          bot_pause_reason: null,
+          bot_auto_resume_at: null,
+        });
+      }
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [conversation, botResumeNowMs]);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryConversationId, setMemoryConversationId] = useState(conversation.id);
   const memoryScope = useAsyncScope(conversation.id);
@@ -506,11 +516,11 @@ export default function ContactPanel({
 
   // bot_enabled defaults to true if the column is missing (older conversations
   // created before migration 0014) or null.
-  const botEnabled = optimisticBotEnabled ?? (conversation.bot_enabled !== false);
+  const botEnabled = optimisticBotEnabled ?? isBotEffectivelyEnabled(conversation, botResumeNowMs);
   const botPauseHint = formatBotPauseHint({
     ...conversation,
     bot_enabled: botEnabled,
-  });
+  }, botResumeNowMs);
   const handleToggleBot = async () => {
     if (botToggleBusy) return;
     const nextEnabled = !botEnabled;
