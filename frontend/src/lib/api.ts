@@ -2814,6 +2814,13 @@ export function invalidateChatCompanyNotesCache(): void {
   chatCompanyNotesCache.clear();
 }
 
+function isMissingRpcError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === '42883'
+    || error.code === 'PGRST202'
+    || (typeof error.message === 'string' && /Could not find the function/i.test(error.message));
+}
+
 export const chatInboxApi = {
   /** List conversations, newest-first. Filters are AND-combined. */
   async listConversations(opts: {
@@ -2841,6 +2848,26 @@ export const chatInboxApi = {
       } catch { /* note search is best-effort — never break the inbox */ }
     }
 
+    let myUnreadCounts: Record<string, number> | null = null;
+    let unreadIdsFilter: string[] | null = null;
+    if (opts.status === 'open') {
+      try {
+        const { data: myUnreadPayload, error: myUnreadErr } = await db.rpc('get_my_chat_unread_counts');
+        if (!myUnreadErr && myUnreadPayload && (myUnreadPayload as { supported?: boolean }).supported === true) {
+          const counts = ((myUnreadPayload as { counts?: Record<string, number> }).counts ?? {});
+          myUnreadCounts = counts;
+          unreadIdsFilter = Object.keys(counts).filter((id) => Number(counts[id]) > 0);
+          if (unreadIdsFilter.length === 0) {
+            const emptyPage: ChatConversationPage = { conversations: [], hasMore: false, cursor: null };
+            onBaseRows?.(emptyPage);
+            return emptyPage;
+          }
+        }
+      } catch {
+        // Fallback to legacy status filter when RPC is unavailable.
+      }
+    }
+
     let q = supabase
       .from('chat_conversations')
       .select('*')
@@ -2849,7 +2876,11 @@ export const chatInboxApi = {
       .order('id', { ascending: false })
       .limit(limit + 1);
     if (opts.channel) q = q.eq('channel', opts.channel);
-    if (opts.status) q = q.eq('status', opts.status);
+    if (unreadIdsFilter) {
+      q = q.in('id', unreadIdsFilter);
+    } else if (opts.status) {
+      q = q.eq('status', opts.status);
+    }
     const filters: string[] = [];
     if (term) {
       const pat = inboxSearchPattern(term);
@@ -2867,6 +2898,28 @@ export const chatInboxApi = {
     if (error) throw error;
     let convos = ((data ?? []) as ChatConversation[]).slice(0, limit);
     const last = convos.at(-1);
+    if (convos.length > 0) {
+      let countsToApply = myUnreadCounts;
+      if (!countsToApply) {
+        try {
+          const { data: unreadPayload, error: unreadErr } = await db.rpc(
+            'get_my_chat_unread_counts',
+            { p_conversation_ids: convos.map((c) => c.id) },
+          );
+          if (!unreadErr && unreadPayload && (unreadPayload as { supported?: boolean }).supported === true) {
+            countsToApply = ((unreadPayload as { counts?: Record<string, number> }).counts ?? {});
+          }
+        } catch {
+          // Leave shared unread_count untouched if RPC is unavailable.
+        }
+      }
+      if (countsToApply) {
+        convos = convos.map((c) => ({
+          ...c,
+          unread_count: Number(countsToApply[c.id] ?? 0),
+        }));
+      }
+    }
     const page = {
       conversations: convos,
       hasMore: (data?.length ?? 0) > limit,
@@ -3117,6 +3170,15 @@ export const chatInboxApi = {
   },
 
   async setStatus(conversationId: string, status: ChatStatus): Promise<void> {
+    if (status === 'open') {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const db = supabase as any;
+      const { error: rpcError } = await db.rpc('mark_conversation_unread_for_me', {
+        p_conversation_id: conversationId,
+      });
+      if (!rpcError) return;
+      if (!isMissingRpcError(rpcError)) throw rpcError;
+    }
     const { error } = await supabase
       .from('chat_conversations')
       .update({ status })
@@ -3143,6 +3205,14 @@ export const chatInboxApi = {
     // `last_customer_message_at` predates the current generated DB types.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = supabase as any;
+    const { data: rpcMarked, error: rpcError } = await db.rpc('mark_conversation_read_for_me', {
+      p_conversation_id: conversationId,
+      p_last_seen_customer_at: lastSeenCustomerAt,
+      p_current_status: currentStatus ?? null,
+    });
+    if (!rpcError) return Boolean(rpcMarked);
+    if (!isMissingRpcError(rpcError)) throw rpcError;
+
     // The caller normally knows the current status, so use one guarded update
     // instead of trying `open` and then `assigned/resolved` sequentially.
     // Unknown status keeps the compatibility fallback below.
@@ -3193,8 +3263,14 @@ export const chatInboxApi = {
   },
 
   /** Clear the unread badge on every conversation at once ("อ่านแล้วทั้งหมด").
-   *  Also transitions their status to 'assigned' so they move out of the "ยังไม่อ่าน" tab. */
+   *  Per-admin RPC clears only the caller's unread counts; legacy fallback
+   *  transitions shared status to 'assigned'. */
   async markAllRead(): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { error: rpcError } = await db.rpc('mark_all_conversations_read_for_me');
+    if (!rpcError) return;
+    if (!isMissingRpcError(rpcError)) throw rpcError;
     const { error } = await supabase
       .from('chat_conversations')
       .update({ unread_count: 0, status: 'assigned' })

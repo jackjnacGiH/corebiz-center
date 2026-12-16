@@ -925,7 +925,7 @@ export default function Chat() {
         let disposed = false;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         convRealtimeStateRef.current = 'connecting';
-        const ch = supabase
+        let ch = supabase
             .channel('chat:conversations')
             .on(
                 'postgres_changes',
@@ -957,9 +957,32 @@ export default function Chat() {
                     ) {
                         const existing = conversationsRef.current.find((conversation) => conversation.id === row.id);
                         const filters = conversationFiltersRef.current;
-                        const merged = (existing ? { ...existing, ...row } : row) as ChatConversation;
+                        let merged: ChatConversation;
+                        if (existing) {
+                            const existingCustomerMs = existing.last_customer_message_at
+                                ? Date.parse(existing.last_customer_message_at)
+                                : 0;
+                            const incomingCustomerMs = row.last_customer_message_at
+                                ? Date.parse(row.last_customer_message_at)
+                                : 0;
+                            const customerAdvanced = Boolean(row.last_customer_message_at)
+                                && incomingCustomerMs > existingCustomerMs;
+                            const nextUnreadCount = customerAdvanced
+                                ? (existing.unread_count ?? 0) + 1
+                                : (existing.unread_count ?? 0);
+                            merged = {
+                                ...existing,
+                                ...row,
+                                unread_count: nextUnreadCount,
+                            } as ChatConversation;
+                        } else {
+                            merged = row as ChatConversation;
+                        }
+                        const statusMatches = filters.status === 'open'
+                            ? (merged.unread_count ?? 0) > 0
+                            : (!filters.status || merged.status === filters.status);
                         const matchesFilters = (!filters.channel || merged.channel === filters.channel)
-                            && (!filters.status || merged.status === filters.status);
+                            && statusMatches;
                         if (!matchesFilters) {
                             if (existing) {
                                 setConversations((current) => current.filter((conversation) => conversation.id !== row.id));
@@ -979,8 +1002,66 @@ export default function Chat() {
                     }
                     scheduleConversationRefreshRef.current();
                 },
-            )
-            .subscribe((subStatus) => {
+            );
+
+        if (chatCacheUserId) {
+            ch = ch.on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'chat_conversation_reads',
+                    filter: `user_id=eq.${chatCacheUserId}`,
+                },
+                (payload) => {
+                    const readRow = (payload.eventType === 'DELETE' ? payload.old : payload.new) as Partial<{
+                        conversation_id: string;
+                        user_id: string;
+                        unread_count: number;
+                    }> | null;
+                    if (!readRow?.conversation_id) return;
+                    if (readRow.user_id && readRow.user_id !== chatCacheUserId) return;
+                    const convId = readRow.conversation_id;
+                    const nextUnread = payload.eventType === 'DELETE'
+                        ? 0
+                        : Number(readRow.unread_count ?? 0);
+
+                    if (nextUnread > 0) {
+                        setReadThroughByConversation((current) => {
+                            if (!Object.prototype.hasOwnProperty.call(current, convId)) return current;
+                            const next = { ...current };
+                            delete next[convId];
+                            return next;
+                        });
+                    }
+                    setSelectedConversation((current) => (
+                        current?.id === convId
+                            ? { ...current, unread_count: nextUnread }
+                            : current
+                    ));
+
+                    const filters = conversationFiltersRef.current;
+                    const existing = conversationsRef.current.find((conversation) => conversation.id === convId);
+                    if (!existing) {
+                        if (filters.status === 'open' && nextUnread > 0) {
+                            scheduleConversationRefreshRef.current();
+                        }
+                        return;
+                    }
+                    if (filters.status === 'open' && nextUnread <= 0) {
+                        setConversations((current) => current.filter((conversation) => conversation.id !== convId));
+                        return;
+                    }
+                    setConversations((current) => current.map((conversation) => (
+                        conversation.id === convId
+                            ? { ...conversation, unread_count: nextUnread }
+                            : conversation
+                    )));
+                },
+            );
+        }
+
+        ch.subscribe((subStatus) => {
                 if (disposed) return;
                 if (subStatus === 'SUBSCRIBED') {
                     convRealtimeStateRef.current = 'subscribed';
@@ -1785,14 +1866,23 @@ export default function Chat() {
             setReadThroughByConversation((current) => {
                 const next = { ...current };
                 for (const conversation of conversations) {
-                    if (conversation.status === 'open') {
+                    if (conversation.status === 'open' || conversation.unread_count > 0) {
                         next[conversation.id] = conversation.last_customer_message_at ?? null;
                     }
                 }
                 return next;
             });
-            setSelectedConversation((current) => current?.status === 'open'
-                ? { ...current, unread_count: 0, status: 'assigned' }
+            setConversations((current) => (
+                status === 'open'
+                    ? []
+                    : current.map((conversation) => (
+                        conversation.unread_count > 0
+                            ? { ...conversation, unread_count: 0 }
+                            : conversation
+                    ))
+            ));
+            setSelectedConversation((current) => current
+                ? { ...current, unread_count: 0 }
                 : current);
             void loadConvs();
         } catch (e) {
@@ -1848,7 +1938,9 @@ export default function Chat() {
             }
             const resumePatch: Partial<ChatConversation> = s === 'resolved'
                 ? { status: s, bot_enabled: true, bot_paused_at: null, bot_pause_reason: null, bot_auto_resume_at: null }
-                : { status: s };
+                : s === 'open'
+                    ? { status: s, unread_count: Math.max(selectedConv?.unread_count ?? 0, 1) }
+                    : { status: s };
             patchSelectedConversation(selectedId, resumePatch);
             void loadConvs();
         } catch (e) {
