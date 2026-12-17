@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.110.2";
 import { buildCorsHeaders, requireStaff, timingSafeEqualStr } from "../_shared/staff-auth.mjs";
 import {
+  buildBilingualTitles,
   computeSupplierPrice,
   pickSupplierSourcePrice,
 } from "./pricing.ts";
@@ -207,13 +208,15 @@ async function loadCategoryMappings(admin: SupabaseClient, supplierId: string) {
 
   const { data: categoryRows, error: catErr } = await admin
     .from("categories")
-    .select("id, slug")
+    .select("id, slug, name_th")
     .eq("is_active", true);
   if (catErr) throw new Error(catErr.message);
 
   const categorySlugById = new Map<string, string>();
-  for (const c of (categoryRows ?? []) as Array<{ id: string; slug: string }>) {
+  const categoryNameThById = new Map<string, string>();
+  for (const c of (categoryRows ?? []) as Array<{ id: string; slug: string; name_th: string | null }>) {
     categorySlugById.set(c.id, c.slug);
+    if (c.name_th) categoryNameThById.set(c.id, c.name_th.trim());
   }
 
   const categoryMapByExtId = new Map<string, { targetCategoryId: string; targetSlug: string; priority: number }>();
@@ -227,7 +230,7 @@ async function loadCategoryMappings(admin: SupabaseClient, supplierId: string) {
     });
   }
 
-  return { categorySlugById, categoryMapByExtId };
+  return { categorySlugById, categoryNameThById, categoryMapByExtId };
 }
 
 function resolveBestCategory(
@@ -261,6 +264,7 @@ async function processSupplierItems(params: {
   admin: SupabaseClient;
   source: SupplierSourceConfig;
   categorySlugById: Map<string, string>;
+  categoryNameThById: Map<string, string>;
   candidateItems: CandidateItemWithMedia[];
   activeCategorySet: Set<string>;
   seenExternalIds: Set<string>;
@@ -276,6 +280,7 @@ async function processSupplierItems(params: {
     admin,
     source,
     categorySlugById,
+    categoryNameThById,
     candidateItems,
     activeCategorySet,
     seenExternalIds,
@@ -368,9 +373,14 @@ async function processSupplierItems(params: {
   }
 
   for (const c of candidateItems) {
+    const bilingual = buildBilingualTitles(
+      c.item.nameTh,
+      categoryNameThById.get(c.targetCategoryId),
+      c.item.nameEn,
+    );
     groupCandidates.set(c.item.sku, {
       sku: c.item.sku,
-      nameTh: c.item.nameTh,
+      nameTh: bilingual.nameTh,
       brand: c.item.brand,
       categorySlug: c.targetCategorySlug,
       primaryImageHash: c.primaryHash,
@@ -496,10 +506,16 @@ async function processSupplierItems(params: {
       ...(groupKey ? { supplier_group_key: groupKey } : {}),
     };
 
+    const bilingual = buildBilingualTitles(
+      item.nameTh,
+      categoryNameThById.get(targetCategoryId),
+      item.nameEn,
+    );
+
     const contentHash = await sha256Hex({
       sku: item.sku,
-      name_th: item.nameTh,
-      name_en: item.nameEn,
+      name_th: bilingual.nameTh,
+      name_en: bilingual.nameEn,
       description_th: item.descriptionTh,
       description_en: item.descriptionEn,
       category_id: targetCategoryId,
@@ -540,8 +556,8 @@ async function processSupplierItems(params: {
 
     const productPayload: Record<string, unknown> = {
       sku: item.sku,
-      name_th: item.nameTh,
-      name_en: item.nameEn,
+      name_th: bilingual.nameTh,
+      name_en: bilingual.nameEn,
       description_th: item.descriptionTh,
       description_en: item.descriptionEn,
       category_id: targetCategoryId,
@@ -764,7 +780,7 @@ async function handleIngestBatch(params: {
     return jsonResponse({ ok: false, error: "items_array_required" }, 400, cors);
   }
 
-  const { categorySlugById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
+  const { categorySlugById, categoryNameThById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
   const activeCategoryIds: number[] = Array.isArray(body.category_ids)
     ? body.category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
     : Array.isArray(source.config?.active_category_ids)
@@ -859,6 +875,7 @@ async function handleIngestBatch(params: {
       admin,
       source,
       categorySlugById,
+      categoryNameThById,
       candidateItems,
       activeCategorySet,
       seenExternalIds,
@@ -1046,7 +1063,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // Default pull mode
-  const { categorySlugById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
+  const { categorySlugById, categoryNameThById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
 
   const activeCategoryIds: number[] = Array.isArray(body.category_ids)
     ? body.category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
@@ -1295,6 +1312,7 @@ Deno.serve(async (req: Request) => {
       admin,
       source,
       categorySlugById,
+      categoryNameThById,
       candidateItems,
       activeCategorySet,
       seenExternalIds,
