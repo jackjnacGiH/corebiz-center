@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { PortalProfile } from "@/lib/supabase-browser";
 import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-browser-session";
+import { effectivePrice, effectiveTierPrice } from "@/lib/format";
 
 /**
  * Member price hint on product pages. For a logged-in customer linked to a
@@ -10,7 +11,17 @@ import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-b
  * after their member discount. Hidden for guests / general tier — the public
  * static price stays untouched (pages remain fully static/ISR).
  */
-export default function TierPrice({ price }: { price: number }) {
+export default function TierPrice({
+  price,
+  product,
+}: {
+  price?: number;
+  product?: {
+    price: number;
+    discount_value?: number | null;
+    discount_type?: string | null;
+  };
+}) {
   const [p, setP] = useState<PortalProfile | null>(null);
   const [identityVersion, setIdentityVersion] = useState(0);
   useEffect(() => {
@@ -57,10 +68,15 @@ export default function TierPrice({ price }: { price: number }) {
     return () => { mounted = false; };
   }, [identityVersion]);
 
-  if (!p || Number(p.discount_percent) <= 0 || price <= 0) return null;
+  const salePrice = product ? effectivePrice(product) : Number(price || 0);
+  if (!p || Number(p.discount_percent) <= 0 || salePrice <= 0) return null;
 
   const pct = Number(p.discount_percent);
-  const member = price * (1 - pct / 100);
+  const member = product
+    ? effectiveTierPrice(product, pct)
+    : Math.max(0, salePrice * (1 - pct / 100));
+  if (member >= salePrice) return null;
+
   const fmt = (n: number) =>
     "฿" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -70,7 +86,7 @@ export default function TierPrice({ price }: { price: number }) {
         ราคาสมาชิก {p.tier_label} (−{pct}%)
       </span>
       <span className="text-lg font-extrabold text-emerald-700 tabular-nums">{fmt(member)}</span>
-      <span className="text-[11px] text-emerald-600">ประหยัด {fmt(price - member)} · คำนวณในใบเสนอราคา</span>
+      <span className="text-[11px] text-emerald-600">ประหยัด {fmt(salePrice - member)} · คำนวณในใบเสนอราคา</span>
     </div>
   );
 }

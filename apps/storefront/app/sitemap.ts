@@ -18,7 +18,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (p.category_slug) categoryCounts.set(p.category_slug, (categoryCounts.get(p.category_slug) ?? 0) + 1);
   }
   const visibleGroups = groups.filter((g) => (groupCounts.get(g.id) ?? 0) > 0);
-  const visibleCategories = categories.filter((c) => (categoryCounts.get(c.slug) ?? 0) > 0);
+  const categoryById = new Map(categories.filter((c) => c.id).map((c) => [c.id!, c]));
+  const totalCategoryCounts = new Map(categoryCounts);
+  for (const c of categories) {
+    const direct = categoryCounts.get(c.slug) ?? 0;
+    if (direct === 0) continue;
+    let cur = c.parent_id ? categoryById.get(c.parent_id) : undefined;
+    const seen = new Set<string>([c.slug]);
+    while (cur && !seen.has(cur.slug)) {
+      seen.add(cur.slug);
+      totalCategoryCounts.set(cur.slug, (totalCategoryCounts.get(cur.slug) ?? 0) + direct);
+      cur = cur.parent_id ? categoryById.get(cur.parent_id) : undefined;
+    }
+  }
+  const visibleCategories = categories.filter((c) => (totalCategoryCounts.get(c.slug) ?? 0) > 0);
 
   return [
     { url: SHOP, changeFrequency: "daily", priority: 1 },

@@ -6,6 +6,7 @@ export interface CartItem {
   sku: string;
   name: string;
   price: number; // effective unit price
+  listPrice?: number; // original list price before product discount (for Max-Discount tier comparison)
   unit: string | null;
   image: string | null;
   moq: number;
@@ -84,7 +85,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (i >= 0) {
         const copy = [...prev];
         const mergedNote = mergeCartNote(copy[i].note, item.note);
-        copy[i] = { ...copy[i], qty: copy[i].qty + step, ...(mergedNote ? { note: mergedNote } : {}) };
+        copy[i] = {
+          ...copy[i],
+          price: item.price,
+          ...(item.listPrice !== undefined ? { listPrice: item.listPrice } : {}),
+          qty: copy[i].qty + step,
+          ...(mergedNote ? { note: mergedNote } : {}),
+        };
         return copy;
       }
       const cleanNote = mergeCartNote(undefined, item.note);

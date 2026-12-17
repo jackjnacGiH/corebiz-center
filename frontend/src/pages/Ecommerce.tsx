@@ -20,9 +20,20 @@ import {
   Table2,
   ChevronDown,
   Boxes,
+  Link2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useLanguage } from '../i18n';
+import { useAuth } from '../lib/AuthProvider';
+import { canWrite } from '../lib/permissions';
+import { isSupplierProduct } from '../lib/supplier-sync-api';
+import SupplierLinkCard from '../components/SupplierLinkCard';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   productsApi,
   categoriesApi,
@@ -178,6 +189,7 @@ function discountBadge(p: ProductWithInventory): string | null {
 // Extensible: add a new entry to VIEW_MODES + a matching render*() function.
 
 type ViewMode = 'grid' | 'compact' | 'list' | 'table';
+type SourceFilter = 'all' | 'jnac' | 'supplier';
 
 const VIEW_MODES: ReadonlyArray<{
   value: ViewMode;
@@ -210,6 +222,8 @@ function readSavedViewMode(): ViewMode {
 export default function Ecommerce() {
   const { t } = useLanguage();
   const ecom = t.ecommerce;
+  const { profile } = useAuth();
+  const canEditSupplier = canWrite(profile?.role);
 
   const [products, setProducts] = useState<ProductWithInventory[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -218,6 +232,9 @@ export default function Ecommerce() {
 
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<'all' | string>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [page, setPage] = useState(1);
+  const [inspectSupplierProduct, setInspectSupplierProduct] = useState<ProductWithInventory | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   // Refs for the add-to-cart fly animation: the cart button is the target,
@@ -308,6 +325,14 @@ export default function Ecommerce() {
     });
   }
 
+  const sourceCounts = useMemo(() => {
+    let supplier = 0;
+    for (const p of products) {
+      if (isSupplierProduct(p)) supplier += 1;
+    }
+    return { all: products.length, jnac: products.length - supplier, supplier };
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     // Tokenized AND search: split the query on any whitespace and require every
     // token to appear somewhere in the product's searchable text. This is robust
@@ -316,12 +341,26 @@ export default function Ecommerce() {
     // pasted full name like "ล้อทรายมีแกน 3 mm. Size : 15x13.5x3mm" still matches.
     const tokens = search.toLowerCase().split(/\s+/).filter(Boolean);
     return products.filter(p => {
+      if (sourceFilter === 'jnac' && isSupplierProduct(p)) return false;
+      if (sourceFilter === 'supplier' && !isSupplierProduct(p)) return false;
       if (selectedCategoryId !== 'all' && p.category_id !== selectedCategoryId) return false;
       if (tokens.length === 0) return true;
       const hay = `${p.name_th} ${p.name_en ?? ''} ${p.sku} ${p.brand ?? ''}`.toLowerCase();
       return tokens.every(t => hay.includes(t));
     });
-  }, [products, search, selectedCategoryId]);
+  }, [products, search, selectedCategoryId, sourceFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedCategoryId, sourceFilter, viewMode]);
+
+  const PAGE_SIZE = 60;
+  const flatTotalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+  const safePage = Math.min(page, flatTotalPages);
+  const pagedFlatProducts = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredProducts.slice(start, start + PAGE_SIZE);
+  }, [filteredProducts, safePage]);
 
   /**
    * Group filteredProducts by group_id for the customer-facing display.
@@ -364,7 +403,29 @@ export default function Ecommerce() {
       ),
       ungrouped,
     };
-  }, [filteredProducts, search, selectedCategoryId]);
+  }, [filteredProducts, search]);
+
+  const groupedPagination = useMemo(() => {
+    if (groupedDisplay.mode !== 'grouped') return null;
+    type Entry =
+      | { kind: 'group'; data: { group: NonNullable<ProductWithInventory['group']>; members: ProductWithInventory[] } }
+      | { kind: 'ungrouped'; data: ProductWithInventory };
+    const combined: Entry[] = [
+      ...groupedDisplay.groups.map((g) => ({ kind: 'group' as const, data: g })),
+      ...groupedDisplay.ungrouped.map((u) => ({ kind: 'ungrouped' as const, data: u })),
+    ];
+    const totalEntries = combined.length;
+    const totalPages = Math.max(1, Math.ceil(totalEntries / PAGE_SIZE));
+    const curPage = Math.min(page, totalPages);
+    const slice = combined.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
+    return {
+      totalEntries,
+      totalPages,
+      curPage,
+      groups: slice.filter((e): e is Extract<Entry, { kind: 'group' }> => e.kind === 'group').map((e) => e.data),
+      ungrouped: slice.filter((e): e is Extract<Entry, { kind: 'ungrouped' }> => e.kind === 'ungrouped').map((e) => e.data),
+    };
+  }, [groupedDisplay, page]);
 
   const stats = useMemo(() => {
     const inventoryValue = products.reduce((acc, p) => acc + Number(p.price) * p.total_quantity, 0);
@@ -494,11 +555,22 @@ export default function Ecommerce() {
     const effective = getEffectivePrice(p);
     const hasDiscount = effective < Number(p.price);
     const badge = discountBadge(p);
+    const supplierItem = isSupplierProduct(p);
     return (
       <article
         key={p.id}
         className="rounded-lg border border-slate-200 bg-white overflow-hidden flex flex-col hover:border-slate-300 hover:shadow-sm transition relative"
       >
+        {supplierItem && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setInspectSupplierProduct(p); }}
+            className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-violet-600/95 hover:bg-violet-700 text-white text-[9px] font-bold shadow-sm"
+            title="ดูข้อมูล/ลิงก์เว็บตัวแทน"
+          >
+            <Link2 size={9} /> ตัวแทน
+          </button>
+        )}
         {badge && (
           <span className="absolute top-1.5 right-1.5 z-10 inline-flex items-center px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold shadow-sm">
             {badge}
@@ -602,11 +674,22 @@ export default function Ecommerce() {
     const effective = getEffectivePrice(p);
     const hasDiscount = effective < Number(p.price);
     const badge = discountBadge(p);
+    const supplierItem = isSupplierProduct(p);
     return (
       <article
         key={p.id}
         className="rounded-lg border border-slate-200 bg-white overflow-hidden flex flex-col hover:border-indigo-300 hover:shadow-sm transition relative text-[11px]"
       >
+        {supplierItem && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setInspectSupplierProduct(p); }}
+            className="absolute top-1 left-1 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-violet-600/95 hover:bg-violet-700 text-white text-[9px] font-bold shadow-sm"
+            title="ดูข้อมูล/ลิงก์เว็บตัวแทน"
+          >
+            <Link2 size={9} /> ตัวแทน
+          </button>
+        )}
         {badge && (
           <span className="absolute top-1 right-1 z-10 inline-flex items-center px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shadow-sm">
             {badge}
@@ -971,6 +1054,49 @@ export default function Ecommerce() {
         </button>
       </section>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 -mt-2">
+        <div
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
+          role="group"
+          aria-label="แหล่งที่มาสินค้า"
+        >
+          {(
+            [
+              { id: 'all', label: 'ทั้งหมด', count: sourceCounts.all },
+              { id: 'jnac', label: 'คลัง JNAC', count: sourceCounts.jnac },
+              { id: 'supplier', label: 'สินค้าตัวแทน', count: sourceCounts.supplier },
+            ] as const
+          ).map((opt) => {
+            const active = sourceFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSourceFilter(opt.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition',
+                  active
+                    ? opt.id === 'supplier'
+                      ? 'bg-violet-600 text-white shadow-sm'
+                      : 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                )}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={cn(
+                    'tabular-nums text-[10px] px-1.5 py-0.5 rounded-full',
+                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500',
+                  )}
+                >
+                  {formatNumber(opt.count)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <section className="commerce-list-header">
         <div>
           <h2>{ecom.productShelf}</h2>
@@ -1024,8 +1150,19 @@ export default function Ecommerce() {
             const effective = getEffectivePrice(p);
             const hasDiscount = effective < Number(p.price);
             const badge = discountBadge(p);
+            const supplierItem = isSupplierProduct(p);
             return (
               <article key={p.id} className="commerce-product-card relative">
+                {supplierItem && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setInspectSupplierProduct(p); }}
+                    className="absolute top-2 left-2 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-600/95 hover:bg-violet-700 text-white text-[10px] font-bold shadow-sm transition"
+                    title="เปิดดูข้อมูลและลิงก์เว็บตัวแทน"
+                  >
+                    <Link2 size={10} /> สินค้าตัวแทน
+                  </button>
+                )}
                 {badge && (
                   <span className="absolute top-2 right-2 z-10 inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500 text-white text-[11px] font-bold shadow-sm">
                     {badge}
@@ -1143,7 +1280,7 @@ export default function Ecommerce() {
         if (groupedDisplay.mode === 'flat') {
           return (
             <section className={gridSectionCls}>
-              {filteredProducts.map(renderGridCard)}
+              {pagedFlatProducts.map(renderGridCard)}
             </section>
           );
         }
@@ -1160,9 +1297,11 @@ export default function Ecommerce() {
         //
         // grid-flow-row-dense lets ungrouped + closed-group cards backfill
         // the row that the open group started on.
+        const pagedGroups = groupedPagination?.groups ?? groupedDisplay.groups;
+        const pagedUngrouped = groupedPagination?.ungrouped ?? groupedDisplay.ungrouped;
         return (
           <section className={`${gridSectionCls} grid-flow-row-dense`}>
-            {groupedDisplay.groups.flatMap(({ group, members }) => {
+            {pagedGroups.flatMap(({ group, members }) => {
               const isOpen = expandedGroups.has(group.id);
               if (isOpen) {
                 return [
@@ -1207,7 +1346,7 @@ export default function Ecommerce() {
                 />,
               ];
             })}
-            {groupedDisplay.ungrouped.map(renderGridCard)}
+            {pagedUngrouped.map(renderGridCard)}
           </section>
         );
       })()}
@@ -1221,14 +1360,16 @@ export default function Ecommerce() {
           'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2';
 
         if (groupedDisplay.mode === 'flat') {
-          return <section className={compactSectionCls}>{filteredProducts.map(renderCompactCard)}</section>;
+          return <section className={compactSectionCls}>{pagedFlatProducts.map(renderCompactCard)}</section>;
         }
         // Same side-by-side pattern as Grid: open group's row puts the
         // group identity on the LEFT, member SKUs (also compact tiles)
         // on the RIGHT — more columns since cards are already small.
+        const pagedGroups = groupedPagination?.groups ?? groupedDisplay.groups;
+        const pagedUngrouped = groupedPagination?.ungrouped ?? groupedDisplay.ungrouped;
         return (
           <section className={`${compactSectionCls} grid-flow-row-dense`}>
-            {groupedDisplay.groups.flatMap(({ group, members }) => {
+            {pagedGroups.flatMap(({ group, members }) => {
               const isOpen = expandedGroups.has(group.id);
               if (isOpen) {
                 return [
@@ -1273,7 +1414,7 @@ export default function Ecommerce() {
                 />,
               ];
             })}
-            {groupedDisplay.ungrouped.map(renderCompactCard)}
+            {pagedUngrouped.map(renderCompactCard)}
           </section>
         );
       })()}
@@ -1291,6 +1432,7 @@ export default function Ecommerce() {
             const effective = getEffectivePrice(p);
             const hasDiscount = effective < Number(p.price);
             const badge = discountBadge(p);
+            const supplierItem = isSupplierProduct(p);
             return (
               <article
                 key={p.id}
@@ -1320,6 +1462,16 @@ export default function Ecommerce() {
                         {p.brand ?? '—'}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400">{p.sku}</span>
+                      {supplierItem && (
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); setInspectSupplierProduct(p); }}
+                          className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 font-semibold hover:bg-violet-100 transition"
+                          title="ดูข้อมูล/ลิงก์เว็บตัวแทน"
+                        >
+                          <Link2 size={10} /> สินค้าตัวแทน
+                        </button>
+                      )}
                       {p.category?.name_th && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                           {p.category.name_th}
@@ -1402,11 +1554,13 @@ export default function Ecommerce() {
         const listCompactSectionCls = 'flex flex-col gap-1.5';
 
         if (groupedDisplay.mode === 'flat') {
-          return <section className={listSectionCls}>{filteredProducts.map((p) => renderListCard(p, false))}</section>;
+          return <section className={listSectionCls}>{pagedFlatProducts.map((p) => renderListCard(p, false))}</section>;
         }
+        const pagedGroups = groupedPagination?.groups ?? groupedDisplay.groups;
+        const pagedUngrouped = groupedPagination?.ungrouped ?? groupedDisplay.ungrouped;
         return (
           <div className="space-y-4">
-            {groupedDisplay.groups.map(({ group, members }) => {
+            {pagedGroups.map(({ group, members }) => {
               const isOpen = expandedGroups.has(group.id);
               return (
                 <div key={group.id}>
@@ -1440,9 +1594,9 @@ export default function Ecommerce() {
                 </div>
               );
             })}
-            {groupedDisplay.ungrouped.length > 0 && (
+            {pagedUngrouped.length > 0 && (
               <section className={listSectionCls}>
-                {groupedDisplay.ungrouped.map((p) => renderListCard(p, false))}
+                {pagedUngrouped.map((p) => renderListCard(p, false))}
               </section>
             )}
           </div>
@@ -1468,12 +1622,13 @@ export default function Ecommerce() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredProducts.map((p) => {
+                {pagedFlatProducts.map((p) => {
                   const stockTone = deriveStockTone(p.total_quantity);
                   const hero = getHeroImage(p);
                   const effective = getEffectivePrice(p);
                   const hasDiscount = effective < Number(p.price);
                   const badge = discountBadge(p);
+                  const supplierItem = isSupplierProduct(p);
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70 transition">
                       <td className="px-3 py-2">
@@ -1494,6 +1649,16 @@ export default function Ecommerce() {
                         <div className="font-medium text-slate-900">{p.name_th}</div>
                         {p.name_en && (
                           <div className="text-[11px] italic text-slate-500 mt-0.5">{p.name_en}</div>
+                        )}
+                        {supplierItem && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setInspectSupplierProduct(p); }}
+                            className="mt-1 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 font-semibold hover:bg-violet-100 transition"
+                            title="ดูข้อมูล/ลิงก์เว็บตัวแทน"
+                          >
+                            <Link2 size={10} /> สินค้าตัวแทน
+                          </button>
                         )}
                       </td>
                       <td className="px-3 py-2 text-slate-700">{p.brand ?? '—'}</td>
@@ -1570,6 +1735,38 @@ export default function Ecommerce() {
           <span>{ecom.noProductsHint}</span>
         </div>
       )}
+
+      {!loading && filteredProducts.length > 0 && (() => {
+        const useFlatPager = viewMode === 'table' || groupedDisplay.mode === 'flat';
+        const totalPages = useFlatPager ? flatTotalPages : (groupedPagination?.totalPages ?? 1);
+        const curPage = useFlatPager ? safePage : (groupedPagination?.curPage ?? 1);
+        if (totalPages <= 1) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+            <span>
+              หน้า {curPage} / {totalPages} · ทั้งหมด {formatNumber(filteredProducts.length)} รายการ
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={curPage <= 1}
+                onClick={() => { setPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                className="px-3 py-1.5 rounded-md border border-slate-200 bg-white font-medium hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                {t.common.previous}
+              </button>
+              <button
+                type="button"
+                disabled={curPage >= totalPages}
+                onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                className="px-3 py-1.5 rounded-md border border-slate-200 bg-white font-medium hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                {t.common.next}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {isCartOpen && (
         <div className="cart-overlay">
@@ -1903,6 +2100,44 @@ export default function Ecommerce() {
         format={formatCurrency}
         onClose={() => setShowPreview(false)}
       /></DeferredContent>
+
+      <Dialog
+        open={!!inspectSupplierProduct}
+        onOpenChange={(open) => {
+          if (!open) setInspectSupplierProduct(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              ข้อมูลสินค้าตัวแทน
+            </DialogTitle>
+          </DialogHeader>
+          {inspectSupplierProduct && (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
+                <div className="text-xs font-mono font-semibold text-indigo-600">
+                  {inspectSupplierProduct.sku}
+                </div>
+                <div className="text-sm font-semibold text-slate-900">
+                  {inspectSupplierProduct.name_th}
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+                  <span>ราคาขายสุทธิ J-NaC</span>
+                  <strong className="text-rose-600 text-sm tabular-nums">
+                    {formatCurrency(getEffectivePrice(inspectSupplierProduct))}
+                  </strong>
+                </div>
+              </div>
+              <SupplierLinkCard
+                productId={inspectSupplierProduct.id}
+                spec={inspectSupplierProduct.spec}
+                canEdit={canEditSupplier}
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

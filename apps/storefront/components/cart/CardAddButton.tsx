@@ -10,6 +10,7 @@ export default function CardAddButton(props: {
   sku: string;
   name: string;
   price: number;
+  listPrice?: number;
   unit: string | null;
   image: string | null;
   moq: number;
@@ -29,6 +30,7 @@ export default function CardAddButton(props: {
           sku: props.sku,
           name: props.name,
           price: props.price,
+          ...(props.listPrice !== undefined ? { listPrice: props.listPrice } : {}),
           unit: props.unit,
           image: props.image,
           moq: props.moq,

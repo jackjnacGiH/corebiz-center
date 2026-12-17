@@ -22,6 +22,29 @@ export function pageHref(slug: string, page: number): string {
   return page <= 1 ? base : `${base}/page/${page}`;
 }
 
+export function getDescendantCategorySlugs(
+  cat: SCategory,
+  categories: SCategory[],
+): Set<string> {
+  const slugs = new Set<string>([cat.slug]);
+  if (!cat.id) return slugs;
+  const queue = [cat.id];
+  const seenIds = new Set<string>([cat.id]);
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const c of categories) {
+      if (c.parent_id === id) {
+        slugs.add(c.slug);
+        if (c.id && !seenIds.has(c.id)) {
+          seenIds.add(c.id);
+          queue.push(c.id);
+        }
+      }
+    }
+  }
+  return slugs;
+}
+
 export default function CategoryCatalogView({
   slug,
   currentPage,
@@ -34,10 +57,69 @@ export default function CategoryCatalogView({
   const cat = catalog.categories.find((c) => c.slug === slug);
   if (!cat) notFound();
 
-  const { groups, org } = catalog;
-  const products = catalog.products.filter((p) => p.category_slug === slug);
+  const { groups, org, categories } = catalog;
+  const parentCat = cat.parent_id
+    ? categories.find((c) => c.id && c.id === cat.parent_id) ?? null
+    : null;
+  const directChildren = cat.id
+    ? categories.filter((c) => c.parent_id === cat.id)
+    : [];
+  const siblingCategories = parentCat?.id
+    ? categories.filter((c) => c.parent_id === parentCat.id)
+    : [];
 
-  // Group-card merge (scoped to this category) — same UX as the catalog page.
+  const includedSlugs = getDescendantCategorySlugs(cat, categories);
+  const products = catalog.products.filter(
+    (p) => p.category_slug && includedSlugs.has(p.category_slug),
+  );
+
+  // Build subcategory cards (for parent pages) and sibling counts (for child pages).
+  const statsBySlug = new Map<
+    string,
+    { skuCount: number; groupIds: Set<string>; image: string | null }
+  >();
+  for (const p of catalog.products) {
+    if (!p.category_slug) continue;
+    let st = statsBySlug.get(p.category_slug);
+    if (!st) {
+      st = { skuCount: 0, groupIds: new Set<string>(), image: null };
+      statsBySlug.set(p.category_slug, st);
+    }
+    st.skuCount += 1;
+    if (p.group_id) st.groupIds.add(p.group_id);
+    if (!st.image) {
+      const img = imagesOf(p)[0];
+      if (img) st.image = img;
+    }
+  }
+
+  const childCards = directChildren
+    .map((child) => {
+      const descSlugs = getDescendantCategorySlugs(child, categories);
+      let skuCount = 0;
+      const groupIds = new Set<string>();
+      let image: string | null = null;
+      for (const s of descSlugs) {
+        const st = statsBySlug.get(s);
+        if (!st) continue;
+        skuCount += st.skuCount;
+        for (const gid of st.groupIds) groupIds.add(gid);
+        if (!image && st.image) image = st.image;
+      }
+      return {
+        category: child,
+        skuCount,
+        groupCount: groupIds.size,
+        image,
+      };
+    })
+    .filter((card) => card.skuCount > 0);
+
+  const visibleSiblings = siblingCategories.filter(
+    (sib) => sib.slug === cat.slug || (statsBySlug.get(sib.slug)?.skuCount ?? 0) > 0,
+  );
+
+  // Group-card merge (scoped to this category + its descendants) — same UX as the catalog page.
   const counts = new Map<string, number>();
   const coverFallback = new Map<string, string>();
   const priceMin = new Map<string, number>();
@@ -89,31 +171,112 @@ export default function CategoryCatalogView({
     currentPage * CATEGORY_PAGE_SIZE,
   );
 
+  const breadcrumbItems = [
+    { name: "หน้าแรก", href: "/" },
+    ...(parentCat ? [{ name: parentCat.name_th, href: `/c/${encodeURIComponent(parentCat.slug)}` }] : []),
+    { name: cat.name_th },
+  ];
+  const breadcrumbLdItems = [
+    { name: "หน้าแรก", url: SHOP },
+    ...(parentCat ? [{ name: parentCat.name_th, url: categoryUrl(parentCat.slug) }] : []),
+    { name: cat.name_th, url: categoryUrl(slug) },
+  ];
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(itemListLd(products))} />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={ld(
-          breadcrumbLd([
-            { name: "หน้าแรก", url: SHOP },
-            { name: cat.name_th, url: categoryUrl(slug) },
-          ]),
-        )}
+        dangerouslySetInnerHTML={ld(breadcrumbLd(breadcrumbLdItems))}
       />
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-12">
-        <Breadcrumb items={[{ name: "หน้าแรก", href: "/" }, { name: cat.name_th }]} />
+        <Breadcrumb items={breadcrumbItems} />
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-neutral-900">
           {cat.name_th}
           {currentPage > 1 ? ` — หน้า ${currentPage}` : ""}
         </h1>
         <p className="mt-3 max-w-3xl text-neutral-600">
           รวมสินค้าหมวด {cat.name_th} จาก {org.business_name} ทั้งหมด {products.length} รายการ
-          เลือกดูราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต พร้อมขอใบเสนอราคาได้ทันที
+          เลือกดูราคา สเปก และสถานะพร้อมส่ง/สั่งจอง พร้อมขอใบเสนอราคาได้ทันที
         </p>
         <div className="mt-6 max-w-xl">
           <SearchBox variant="page" />
         </div>
+
+        {parentCat && visibleSiblings.length > 0 && (
+          <nav className="mt-6 flex flex-wrap items-center gap-2" aria-label="หมวดหมู่ย่อยที่เกี่ยวข้อง">
+            <Link
+              href={`/c/${encodeURIComponent(parentCat.slug)}`}
+              className="rounded-full border border-sky-200 bg-sky-50 px-3.5 py-1.5 text-xs font-bold text-[#0C3C63] hover:bg-sky-100 transition"
+            >
+              ← ดูทั้งหมดใน {parentCat.name_th}
+            </Link>
+            {visibleSiblings.map((sib) => {
+              const isCurrent = sib.slug === cat.slug;
+              const cnt = statsBySlug.get(sib.slug)?.skuCount ?? 0;
+              return (
+                <Link
+                  key={sib.slug}
+                  href={`/c/${encodeURIComponent(sib.slug)}`}
+                  aria-current={isCurrent ? "page" : undefined}
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                    isCurrent
+                      ? "border-[#0C3C63] bg-[#0C3C63] text-white"
+                      : "border-neutral-200 bg-white text-neutral-700 hover:border-[#1696F4] hover:text-[#0879BD]"
+                  }`}
+                >
+                  {sib.name_th}
+                  {cnt > 0 ? ` (${cnt})` : ""}
+                </Link>
+              );
+            })}
+          </nav>
+        )}
+
+        {currentPage === 1 && childCards.length > 0 && (
+          <section className="mt-8" aria-labelledby="subcategories-heading">
+            <div className="flex items-baseline justify-between gap-2 mb-3">
+              <h2 id="subcategories-heading" className="text-base sm:text-lg font-extrabold text-[#0C3C63]">
+                หมวดหมู่ย่อยใน {cat.name_th}
+              </h2>
+              <span className="text-xs text-neutral-500">{childCards.length} หมวดย่อย</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+              {childCards.map(({ category: child, skuCount, groupCount, image }) => (
+                <Link
+                  key={child.slug}
+                  href={`/c/${encodeURIComponent(child.slug)}`}
+                  className="group flex items-center gap-3 rounded-xl border border-neutral-200 bg-white p-3 hover:border-[#1696F4] hover:shadow-md transition"
+                >
+                  <div className="w-14 h-14 flex-shrink-0 rounded-lg bg-neutral-50 border border-neutral-100 grid place-items-center overflow-hidden">
+                    {image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={image}
+                        alt={child.name_th}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-contain p-1 group-hover:scale-105 transition duration-300"
+                      />
+                    ) : (
+                      <span className="text-lg font-bold text-[#0C3C63]">{child.icon || "⚙️"}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-neutral-900 group-hover:text-[#0879BD] line-clamp-2 leading-snug">
+                      {child.name_th}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-neutral-500">
+                      {groupCount > 0 ? `${groupCount} กลุ่ม · ` : ""}
+                      {skuCount.toLocaleString("en-US")} รายการ
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
         <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {visibleEntries.map((entry, index) => cloneElement(entry.el, { priority: index < 2 }))}
         </div>

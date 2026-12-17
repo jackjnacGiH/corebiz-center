@@ -81,6 +81,7 @@ export interface ShowcaseTip {
 
 export interface GroupShowcaseConfig {
   familyId: ShowcaseFamilyId;
+  showInfographic?: boolean;
   groupId: string;
   brandBadge: string;
   highlightBadge: string;
@@ -380,11 +381,59 @@ function detectPsa(haystack: string): boolean {
   return /หลังกาว|\bpsa\b|self[\s-]*adhesive|link\s*roll/i.test(haystack);
 }
 
+export const NON_SANDPAPER_CATEGORY_SLUGS = new Set([
+  "tools",
+  "air-tools",
+  "ultrasonic-lapping-machines",
+  "engineering-plastics",
+  "grinding-wheels",
+  "diamond-files",
+  "polishing-stones",
+  "abrasive-points",
+  "grinding-wheel-dressers",
+  "carbide-burrs",
+  "abrasive-compounds",
+  "ceramic-fiber-polishing-brush",
+]);
+
+export const NON_SANDPAPER_TEXT_RE =
+  /เครื่องเจียร|เครื่องขัด|เครื่องมือลม|อัลตร้าโซนิค|ultrasonic|air\s*tool|micro\s*grinder|die\s*grinder|pencil\s*grinder|หินเจียร|หัวเจียร|คาร์ไบด์|carbide\s*burr|ตะไบเพชร|diamond\s*file|หินขัดแม่พิมพ์|polishing\s*stone|mounted\s*point|rubber\s*point|เพชรแต่งหิน|dresser|ครีมขัด|กากเพชร|diamond\s*paste|แปรงเซรามิก|ceramic\s*fiber|พลาสติกวิศวกรรม/i;
+
+export function isNonSandpaperProductLike(
+  title: string,
+  products: Array<
+    Pick<SProduct, "name_th" | "name_en" | "group_name"> &
+      Partial<Pick<SProduct, "category_slug" | "spec">>
+  >,
+): boolean {
+  if (products.some((p) => p.category_slug && NON_SANDPAPER_CATEGORY_SLUGS.has(p.category_slug))) {
+    return true;
+  }
+  const text = [
+    title,
+    ...products.slice(0, 6).flatMap((p) => [p.name_th, p.name_en ?? "", p.group_name ?? ""]),
+  ].join(" ");
+  if (
+    NON_SANDPAPER_TEXT_RE.test(text) &&
+    !/กระดาษทราย|ผ้าทราย|จานทราย|ล้อทราย|ใยขัด|สก๊อตไบร์ท|\bpva\b|สาหร่าย|ขนแกะ/i.test(text)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function detectShowcaseFamily(
   title: string,
   brands: string[],
-  products: Pick<SProduct, "name_th" | "name_en" | "brand" | "description_th" | "group_name">[],
+  products: Array<
+    Pick<SProduct, "name_th" | "name_en" | "brand" | "description_th" | "group_name"> &
+      Partial<Pick<SProduct, "category_slug" | "spec">>
+  >,
 ): ShowcaseFamilyId {
+  if (isNonSandpaperProductLike(title, products)) {
+    return "universal-abrasive";
+  }
+
   const joined = [
     title,
     ...brands,
@@ -3066,20 +3115,28 @@ export function buildFamilyShowcase(
     case "universal-abrasive":
     default: {
       const brandLabel = ctx.brands.length === 1 ? ctx.brands[0].toUpperCase() : "JNAC INDUSTRIAL";
-      const fallbackImg = /belt|สายพาน/i.test(hay)
-        ? "/showcase/paco-belt-infographic.jpg"
-        : /sheet|แผ่น|9"x11"/i.test(hay)
-          ? "/showcase/sandpaper-sheet-infographic.jpg"
-          : /แกน|mounted/i.test(hay)
-            ? "/showcase/mounted-flap-wheel-infographic.jpg"
-            : /ใย|สก๊อต|non[\s-]*woven/i.test(hay)
-              ? "/showcase/nonwoven-wheel-infographic.jpg"
-              : /จานทราย|flap/i.test(hay)
-                ? "/showcase/flap-disc-4in-infographic.jpg"
-                : "/showcase/strip-wool-specialty-infographic.jpg";
+      const nonSandpaper =
+        isNonSandpaperProductLike(ctx.title, ctx.products) ||
+        ctx.products.some((p) => p.spec?.is_supplier_item === true);
+      const fallbackImg = nonSandpaper
+        ? "/showcase/strip-wool-specialty-infographic.jpg"
+        : /belt|สายพาน/i.test(hay)
+          ? "/showcase/paco-belt-infographic.jpg"
+          : /sheet|แผ่น|9"x11"/i.test(hay)
+            ? "/showcase/sandpaper-sheet-infographic.jpg"
+            : /แกน|mounted/i.test(hay)
+              ? "/showcase/mounted-flap-wheel-infographic.jpg"
+              : /ใย|สก๊อต|non[\s-]*woven/i.test(hay)
+                ? "/showcase/nonwoven-wheel-infographic.jpg"
+                : /จานทราย|flap/i.test(hay)
+                  ? "/showcase/flap-disc-4in-infographic.jpg"
+                  : "/showcase/strip-wool-specialty-infographic.jpg";
+      const universalRangeLabel =
+        ctx.gritMin !== null ? rangeLabel : nonSandpaper ? "มาตรฐานอุตสาหกรรม" : rangeLabel;
 
       return {
         familyId: "universal-abrasive",
+        showInfographic: false,
         groupId: ctx.groupId,
         brandBadge: brandLabel,
         highlightBadge: "คัดเกรดอุตสาหกรรม · พร้อมใบเสนอราคา PDF",
@@ -3089,10 +3146,10 @@ export function buildFamilyShowcase(
         infographicCaption: `ภาพรวมสเปกและการใช้งาน ${ctx.title}`,
         infographicSourceLabel: `ข้อมูลสเปกจากคลัง ${brandLabel}`,
         cutawayTitle: `โครงสร้างและคุณสมบัติหลัก (${ctx.title})`,
-        cutawaySubtitle: "คัดสรรมาตรฐานงานขัด-เจียรอุตสาหกรรมโดย JNAC (Thailand)",
+        cutawaySubtitle: "คัดสรรมาตรฐานสินค้าอุตสาหกรรมโดย JNAC (Thailand)",
         primaryDimLabel: "เลือกขนาด / รุ่นย่อย",
-        secondaryDimLabel: "เลือกเบอร์ความหยาบ / ตัวเลือก",
-        gritRangeLabel: rangeLabel,
+        secondaryDimLabel: nonSandpaper ? "เลือกรุ่น / สเปก" : "เลือกเบอร์ความหยาบ / ตัวเลือก",
+        gritRangeLabel: universalRangeLabel,
         applicationTips: [
           {
             title: "เลือกเบอร์ให้ตรงกับขั้นตอนงาน",
@@ -3110,7 +3167,7 @@ export function buildFamilyShowcase(
         quickSpecs: [
           { label: "แบรนด์", value: brandLabel },
           { label: "ช่วงขนาด", value: ctx.sizeListText || "มาตรฐานอุตสาหกรรม" },
-          { label: "ช่วงเบอร์", value: rangeLabel },
+          { label: nonSandpaper ? "มาตรฐาน" : "ช่วงเบอร์", value: universalRangeLabel },
           { label: "หน่วยจำหน่าย", value: ctx.unitLabel },
         ],
         boxQty: ctx.boxQty || 1,
@@ -3193,7 +3250,7 @@ export function buildFamilyShowcase(
           { label: "กลุ่มสินค้า", value: ctx.title },
           { label: "แบรนด์", value: brandLabel },
           { label: "ขนาดที่มีจำหน่าย", value: ctx.sizeListText || "ดูรายการ SKU ด้านบน" },
-          { label: "ช่วงเบอร์ / สเปก", value: ctx.gritListText || rangeLabel },
+          { label: nonSandpaper ? "มาตรฐาน / สเปก" : "ช่วงเบอร์ / สเปก", value: ctx.gritListText || universalRangeLabel },
           { label: "หน่วย / ขนาดบรรจุ", value: pkg },
         ],
         faqs: [

@@ -1,0 +1,390 @@
+/**
+ * Local CLI runner for multi-supplier catalog sync (shares the exact Edge Function modules).
+ *
+ * Runs from a Thailand host so partner sites that block cloud datacenter IPs
+ * (e.g. Cloudflare HTTP 403 on Supabase Edge Functions) can be pulled locally and
+ * pushed cleanly into `sync-supplier-catalog` via Push/Ingest Mode.
+ *
+ * Usage:
+ *   node scripts/sync-supplier-local.mjs [--supplier=sunrise] [--category=115] [--mode=delta|full] [--dry-run] [--apply]
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  computeSupplierPrice,
+  pickSupplierSourcePrice,
+} from "../supabase/functions/sync-supplier-catalog/pricing.ts";
+import { woocommerceStoreApiAdapter } from "../supabase/functions/sync-supplier-catalog/adapters/woocommerce-store-api.ts";
+import { buildProductGroupPlans } from "../supabase/functions/sync-supplier-catalog/grouping.ts";
+import {
+  extractImageExtension,
+  normalizeExternalImageUrl,
+  sha1Hex,
+} from "../supabase/functions/sync-supplier-catalog/images.ts";
+
+function loadLocalEnv() {
+  for (const filename of [".env.local", ".env"]) {
+    const filePath = resolve(process.cwd(), filename);
+    if (!existsSync(filePath)) continue;
+    const text = readFileSync(filePath, "utf8");
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
+function parseArgs(argv) {
+  const args = {
+    supplier: "sunrise",
+    categoryIds: null,
+    mode: "delta",
+    dryRun: true,
+    batchSize: 100,
+    concurrency: 5,
+  };
+  for (const raw of argv) {
+    if (raw === "--apply") args.dryRun = false;
+    else if (raw === "--dry-run") args.dryRun = true;
+    else if (raw.startsWith("--supplier=")) args.supplier = raw.slice("--supplier=".length).trim();
+    else if (raw.startsWith("--mode=")) args.mode = raw.slice("--mode=".length) === "full" ? "full" : "delta";
+    else if (raw.startsWith("--batch-size=")) {
+      args.batchSize = Math.max(10, Math.min(200, Number(raw.slice("--batch-size=".length)) || 100));
+    } else if (raw.startsWith("--concurrency=")) {
+      args.concurrency = Math.max(1, Math.min(8, Number(raw.slice("--concurrency=".length)) || 5));
+    } else if (raw.startsWith("--category=")) {
+      const rawVal = raw.slice("--category=".length).trim();
+      if (rawVal === "all") {
+        args.categoryIds = [];
+      } else {
+        args.categoryIds = rawVal
+          .split(",")
+          .map((x) => Number(x.trim()))
+          .filter((n) => Number.isFinite(n) && n > 0);
+      }
+    }
+  }
+  return args;
+}
+
+const SUNRISE_DEFAULTS = {
+  id: "local-sunrise",
+  code: "sunrise",
+  name: "Sunrise Abrasive Tools",
+  adapter_type: "woocommerce_store_api",
+  base_url: "https://sunrise.co.th",
+  sku_prefix: "SR-",
+  warehouse_id: "SUP-SUNRISE",
+  price_basis: "list_price",
+  markup_percent: 80,
+  discount_percent: 15,
+  price_rounding_step: 10,
+  price_rounding_mode: "ceil",
+  cost_discount_percent: 0,
+  schedule_cron: "0 17 * * 0",
+  is_active: true,
+  config: { root_category_id: 29, active_category_ids: [115], include_gallery: true, concurrency: 5, per_page: 100 },
+};
+
+const CATEGORY_SLUG_BY_EXT_ID = {
+  "114": "grinding-wheel-dressers",
+  "115": "grinding-wheels",
+  "116": "diamond-files",
+  "117": "polishing-stones",
+  "118": "abrasive-points",
+  "119": "abrasive-sheets",
+  "120": "carbide-burrs",
+  "121": "abrasive-compounds",
+  "449": "ceramic-fiber-polishing-brush",
+  "123": "air-tools",
+  "124": "ultrasonic-lapping-machines",
+};
+
+async function fetchAllSupplierPages(categoryIds, concurrency = 5) {
+  const queryCategoryId = categoryIds.length === 1 ? categoryIds[0] : SUNRISE_DEFAULTS.config.root_category_id;
+  const first = await woocommerceStoreApiAdapter.fetchPage({
+    source: SUNRISE_DEFAULTS,
+    page: 1,
+    perPage: 100,
+    categoryId: queryCategoryId,
+    includeGallery: true,
+  });
+
+  const totalPages = first.totalPages ?? 1;
+  const allItems = [...first.items];
+  let skipped = first.skippedCount;
+
+  const remaining = [];
+  for (let p = 2; p <= totalPages; p++) remaining.push(p);
+
+  for (let i = 0; i < remaining.length; i += concurrency) {
+    const slice = remaining.slice(i, i + concurrency);
+    const pages = await Promise.all(
+      slice.map((p) =>
+        woocommerceStoreApiAdapter.fetchPage({
+          source: SUNRISE_DEFAULTS,
+          page: p,
+          perPage: 100,
+          categoryId: queryCategoryId,
+          includeGallery: true,
+        }),
+      ),
+    );
+    for (const res of pages) {
+      allItems.push(...res.items);
+      skipped += res.skippedCount;
+    }
+  }
+
+  const activeSet = new Set(categoryIds.map(String));
+  const filtered = activeSet.size > 0
+    ? allItems.filter((item) => item.externalCategoryIds.some((cid) => activeSet.has(cid)))
+    : allItems;
+
+  return { totalPages, filtered, skipped, fetchedTotal: allItems.length + skipped };
+}
+
+function buildEdgeCaller() {
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const syncSecret = (process.env.SUPPLIER_SYNC_SECRET || process.env.INVENTORY_SYNC_SECRET || "").trim();
+  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+  if (!supabaseUrl || (!serviceKey && !syncSecret)) {
+    throw new Error(
+      "Missing credentials: set SUPABASE_URL and SUPPLIER_SYNC_SECRET (or SUPABASE_SERVICE_ROLE_KEY) in env/.env.local.",
+    );
+  }
+  const endpoint = `${supabaseUrl}/functions/v1/sync-supplier-catalog`;
+  const callEdge = async (payload) => {
+    const headers = { "Content-Type": "application/json" };
+    if (syncSecret) {
+      headers["x-sync-secret"] = syncSecret;
+      if (anonKey) {
+        headers.apikey = anonKey;
+        headers.Authorization = `Bearer ${anonKey}`;
+      }
+    } else {
+      headers.apikey = serviceKey;
+      headers.Authorization = `Bearer ${serviceKey}`;
+    }
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(`Edge HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+    if (!res.ok || !json.ok) {
+      throw new Error(`Edge HTTP ${res.status}: ${json.error || text.slice(0, 300)}`);
+    }
+    return json;
+  };
+  return { supabaseUrl, callEdge };
+}
+
+async function runPushApply(opts) {
+  const { supabaseUrl, callEdge } = buildEdgeCaller();
+
+  // 1. Check already-mirrored images & remote source config
+  const listRes = await callEdge({
+    action: "list_mirrored_images",
+    supplier_code: opts.supplier,
+  });
+  const existingFilenames = new Set(Array.isArray(listRes.existing) ? listRes.existing : []);
+  const remoteActiveIds = Array.isArray(listRes.config?.active_category_ids)
+    ? listRes.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+    : [115];
+  const categoryIds = opts.categoryIds !== null ? opts.categoryIds : remoteActiveIds;
+
+  console.log(
+    `[sync-local] Push/Ingest mode | supplier=${opts.supplier} | categories=${categoryIds.length ? categoryIds.join(",") : "ALL"} | existing_images=${existingFilenames.size}`,
+  );
+
+  // 2. Pull catalog pages locally from partner API
+  const { totalPages, filtered, fetchedTotal } = await fetchAllSupplierPages(categoryIds, opts.concurrency);
+  console.log(`[sync-local] Fetched ${filtered.length} sellable items (${totalPages} pages). Mirroring missing images...`);
+
+  // 3. Deduplicate & mirror missing images locally -> upload_image
+  const uniqueRawUrls = new Set();
+  for (const item of filtered) {
+    for (const rawUrl of item.imageUrls) uniqueRawUrls.add(rawUrl);
+  }
+
+  const imageMetaByRaw = new Map();
+  const missingToUpload = [];
+  for (const rawUrl of uniqueRawUrls) {
+    try {
+      const normalized = normalizeExternalImageUrl(rawUrl);
+      const hash = await sha1Hex(normalized);
+      const ext = extractImageExtension(normalized);
+      const filename = `${hash}.${ext}`;
+      const publicUrl = `${supabaseUrl}/storage/v1/object/public/products/suppliers/${opts.supplier}/${filename}`;
+      imageMetaByRaw.set(rawUrl, { normalized, hash, ext, filename, publicUrl });
+      if (!existingFilenames.has(filename)) {
+        missingToUpload.push({ rawUrl, normalized, hash, ext, filename, publicUrl });
+      }
+    } catch (err) {
+      console.warn(`[sync-local] Skipping invalid image URL ${rawUrl}:`, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  let imagesMirrored = 0;
+  for (let i = 0; i < missingToUpload.length; i += opts.concurrency) {
+    const slice = missingToUpload.slice(i, i + opts.concurrency);
+    await Promise.all(
+      slice.map(async (entry) => {
+        try {
+          const imgRes = await fetch(entry.normalized, {
+            method: "GET",
+            redirect: "follow",
+            referrerPolicy: "no-referrer",
+            headers: { "User-Agent": "CoreBiz-Catalog-Sync/1.0" },
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status}`);
+          const bytes = Buffer.from(await imgRes.arrayBuffer());
+          const contentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() ||
+            (entry.ext === "png" ? "image/png" : entry.ext === "webp" ? "image/webp" : "image/jpeg");
+          const uploadRes = await callEdge({
+            action: "upload_image",
+            supplier_code: opts.supplier,
+            filename: entry.filename,
+            content_type: contentType,
+            base64: bytes.toString("base64"),
+          });
+          if (uploadRes.uploaded) imagesMirrored++;
+          if (uploadRes.public_url) entry.publicUrl = uploadRes.public_url;
+          imageMetaByRaw.set(entry.rawUrl, entry);
+          existingFilenames.add(entry.filename);
+        } catch (err) {
+          console.warn(
+            `[sync-local] Failed mirroring ${entry.rawUrl}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+          imageMetaByRaw.delete(entry.rawUrl);
+        }
+      }),
+    );
+  }
+  console.log(`[sync-local] Images mirrored this run: ${imagesMirrored} (reused ${uniqueRawUrls.size - missingToUpload.length})`);
+
+  // 4. Push normalized batches via ingest_batch
+  const enrichedItems = filtered.map((item) => {
+    const mirroredImageUrls = [];
+    let primaryImageHash = null;
+    for (const rawUrl of item.imageUrls) {
+      const meta = imageMetaByRaw.get(rawUrl);
+      if (!meta) continue;
+      if (!primaryImageHash) primaryImageHash = meta.hash;
+      if (!mirroredImageUrls.includes(meta.publicUrl)) mirroredImageUrls.push(meta.publicUrl);
+    }
+    return { ...item, mirroredImageUrls, primaryImageHash };
+  });
+
+  const batches = [];
+  for (let i = 0; i < enrichedItems.length; i += opts.batchSize) {
+    batches.push(enrichedItems.slice(i, i + opts.batchSize));
+  }
+  if (batches.length === 0) batches.push([]);
+
+  let runId = null;
+  let finalResponse = null;
+  for (let idx = 0; idx < batches.length; idx++) {
+    const isFinalBatch = idx === batches.length - 1;
+    const res = await callEdge({
+      action: "ingest_batch",
+      supplier_code: opts.supplier,
+      mode: opts.mode,
+      trigger: "cli",
+      ...(runId ? { run_id: runId } : {}),
+      is_final_batch: isFinalBatch,
+      total_pages: totalPages,
+      fetched_count: fetchedTotal,
+      images_mirrored: imagesMirrored,
+      category_ids: categoryIds,
+      items: batches[idx],
+    });
+    runId = res.run_id;
+    finalResponse = res;
+    console.log(
+      `[sync-local] Batch ${idx + 1}/${batches.length}: created=${res.created_count}, updated=${res.updated_count}, unchanged=${res.unchanged_count}, archived=${res.archived_count}`,
+    );
+  }
+
+  console.log("Push/Ingest sync complete:", JSON.stringify(finalResponse, null, 2));
+}
+
+async function runDryLocal(opts) {
+  const categoryIds = opts.categoryIds !== null ? opts.categoryIds : [115];
+  const { totalPages, filtered, skipped } = await fetchAllSupplierPages(categoryIds, opts.concurrency);
+
+  const uniqueImageUrls = new Set();
+  const groupInputs = [];
+  const activeSet = new Set(categoryIds.map(String));
+  for (const item of filtered) {
+    for (const img of item.imageUrls) uniqueImageUrls.add(img);
+    const primary = item.imageUrls[0] ? await sha1Hex(normalizeExternalImageUrl(item.imageUrls[0])) : null;
+    const catExt = item.externalCategoryIds.find((cid) => activeSet.size === 0 || activeSet.has(cid));
+    groupInputs.push({
+      sku: item.sku,
+      nameTh: item.nameTh,
+      brand: item.brand,
+      categorySlug: (catExt && CATEGORY_SLUG_BY_EXT_ID[catExt]) || "uncategorized",
+      primaryImageHash: primary,
+      coverImageUrl: item.imageUrls[0] ?? null,
+    });
+  }
+  const groups = buildProductGroupPlans(SUNRISE_DEFAULTS.code, groupInputs);
+
+  const sample = filtered.slice(0, 3).map((item) => {
+    const srcPrice = pickSupplierSourcePrice(item.listPrice, item.webSalePrice, SUNRISE_DEFAULTS.price_basis);
+    const priced = computeSupplierPrice(srcPrice, SUNRISE_DEFAULTS);
+    return {
+      sku: item.sku,
+      externalSku: item.externalSku,
+      nameTh: item.nameTh,
+      brand: item.brand,
+      listPrice: item.listPrice,
+      webSalePrice: item.webSalePrice,
+      computed: priced,
+      stockQty: item.stockQty,
+      stockMode: item.stockMode,
+    };
+  });
+
+  console.log(JSON.stringify({
+    mode: "dry-run",
+    supplier: opts.supplier,
+    categoryIds,
+    totalPages,
+    sellableItems: filtered.length,
+    skippedNonSellable: skipped,
+    uniqueImageUrls: uniqueImageUrls.size,
+    productGroupsPlanned: groups.length,
+    sample,
+  }, null, 2));
+}
+
+loadLocalEnv();
+const opts = parseArgs(process.argv.slice(2));
+if (!opts.dryRun) {
+  await runPushApply(opts);
+} else {
+  await runDryLocal(opts);
+}

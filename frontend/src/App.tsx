@@ -12,6 +12,7 @@ import { preloadRequestedRoute, sharedRouteImport } from './lib/route-code';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Ecommerce = lazy(() => import('./pages/Ecommerce'));
 const Inventory = lazy(() => import('./pages/Inventory'));
+const SupplierSync = lazy(() => import('./pages/SupplierSync'));
 const ImageStudio = lazy(() => import('./pages/ImageStudio'));
 const Orders = lazy(() => import('./pages/Orders'));
 const priorityRouteLoaders = {
@@ -86,6 +87,14 @@ function App() {
                 <Route index element={<Dashboard />} />
                 <Route path="ecommerce" element={<Ecommerce />} />
                 <Route path="inventory" element={<Inventory />} />
+                <Route
+                  path="supplier-sync"
+                  element={
+                    <ProtectedRoute roles={['owner', 'admin', 'staff']}>
+                      <SupplierSync />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="image-studio" element={<ImageStudio />} />
                 <Route path="orders" element={<Orders />} />
                 <Route path="shipping" element={<ProtectedRoute roles={['owner', 'admin', 'staff']}><Shipping /></ProtectedRoute>} />

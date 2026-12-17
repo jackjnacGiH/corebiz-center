@@ -156,7 +156,11 @@ Deno.serve(async (req: Request) => {
     if (qty <= 0) continue;
     const minimum = Math.max(1, Number(p.min_order_qty) || 1);
     if (qty < minimum) return json({ ok: false, error: `${p.name_th} ต้องสั่งขั้นต่ำ ${minimum} ${p.unit ?? "ชิ้น"}`, sku: p.sku, minimum_quantity: minimum }, 422);
-    const unitPrice = effectivePrice(p.price, p.discount_value, p.discount_type);
+    const base = Number(p.price ?? 0);
+    const prodOff = base - effectivePrice(p.price, p.discount_value, p.discount_type);
+    const tierOff = discountPct > 0 ? (base * discountPct) / 100 : 0;
+    const netUnit = Math.max(0, base - Math.max(prodOff, tierOff));
+    const unitPrice = r2(netUnit);
     const lineTotal = r2(unitPrice * qty);
     subtotal += lineTotal;
     const noteText = (entry?.notes ?? []).join(", ").slice(0, 80).trim();
@@ -169,9 +173,9 @@ Deno.serve(async (req: Request) => {
   if (rows.length === 0) return json({ ok: false, error: "ไม่พบสินค้าที่เลือกในระบบ" }, 400);
 
   subtotal = r2(subtotal);
-  // Verified member → tier discount applied up-front (staff still confirm the
-  // final price before sending, as the storefront tells the customer).
-  const discount = discountPct > 0 ? r2((subtotal * discountPct) / 100) : 0;
+  // Max-Discount rule: each line already receives max(product_discount, tier_discount),
+  // so header-level discount stays 0 (never stacked on top of product discount).
+  const discount = 0;
 
   const notes =
     "📥 คำขอใบเสนอราคาจากหน้าร้านออนไลน์ (www.jnac.online)\n" +

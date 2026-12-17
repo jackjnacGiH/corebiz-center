@@ -28,7 +28,11 @@ import { useLanguage } from '../i18n';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import ProductImagePreview from '../components/ProductImagePreview';
 import ProductListImage from '../components/ProductListImage';
+import SupplierLinkCard from '../components/SupplierLinkCard';
 import { buildInventoryCsv, downloadCsv } from '../lib/inventoryCsv';
+import { useAuth } from '../lib/AuthProvider';
+import { canWrite } from '../lib/permissions';
+import { buildCategoryHierarchyOptions, isSupplierProduct } from '../lib/supplier-sync-api';
 
 const ProductModal = lazy(() => import('../components/ProductModal'));
 const BulkEditProductsModal = lazy(() => import('../components/BulkEditProductsModal'));
@@ -40,6 +44,7 @@ const ProductGroupManagerModal = lazy(() => import('../components/ProductGroupMa
 type StockStatus = 'out' | 'low' | 'watch' | 'normal';
 type SortKey = 'updated' | 'name' | 'sku' | 'stock' | 'price' | 'value';
 type StockFilter = 'all' | 'in_stock' | 'low' | 'out';
+type SourceFilter = 'all' | 'jnac' | 'supplier';
 type ViewDensity = 'comfortable' | 'compact';
 
 function storefrontShowcaseUrl(p: ProductWithInventory): string {
@@ -109,6 +114,8 @@ function calcMargin(price: number, cost: number | null | undefined): number | nu
 // ─── component ──────────────────────────────────────────────────────────
 export default function Inventory() {
   const { t } = useLanguage();
+  const { profile } = useAuth();
+  const canEditSupplier = canWrite(profile?.role);
   const [products, setProducts]     = useState<ProductWithInventory[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -119,9 +126,12 @@ export default function Inventory() {
   const [search, setSearch]                         = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<'all' | string>('all');
   const [stockFilter, setStockFilter]               = useState<StockFilter>('all');
+  const [sourceFilter, setSourceFilter]             = useState<SourceFilter>('all');
   const [sortKey, setSortKey]                       = useState<SortKey>('updated');
   const [sortDir, setSortDir]                       = useState<'asc' | 'desc'>('desc');
   const [density, setDensity]                       = useState<ViewDensity>('comfortable');
+  const [page, setPage]                             = useState(1);
+  const [pageSize, setPageSize]                     = useState<number>(100);
   const [expandedId, setExpandedId]                 = useState<string | null>(null);
   const [selected, setSelected]                     = useState<Set<string>>(new Set());
 
@@ -219,8 +229,23 @@ export default function Inventory() {
     () => deferredSearch.toLowerCase().split(/\s+/).filter(Boolean),
     [deferredSearch],
   );
+  const categoryOptions = useMemo(
+    () => buildCategoryHierarchyOptions(categories),
+    [categories],
+  );
+
+  const sourceCounts = useMemo(() => {
+    let supplier = 0;
+    for (const p of products) {
+      if (isSupplierProduct(p)) supplier += 1;
+    }
+    return { all: products.length, jnac: products.length - supplier, supplier };
+  }, [products]);
+
   const filtered = useMemo(() => {
     let rows = products.filter(p => {
+      if (sourceFilter === 'jnac' && isSupplierProduct(p)) return false;
+      if (sourceFilter === 'supplier' && !isSupplierProduct(p)) return false;
       if (selectedCategoryId !== 'all' && p.category_id !== selectedCategoryId) return false;
       if (stockFilter === 'in_stock' && p.total_quantity <= 0) return false;
       if (stockFilter === 'low' && !(p.low_stock || p.total_quantity === 0)) return false;
@@ -247,7 +272,18 @@ export default function Inventory() {
       }
     });
     return rows;
-  }, [products, searchTokens, selectedCategoryId, stockFilter, sortKey, sortDir]);
+  }, [products, searchTokens, selectedCategoryId, stockFilter, sourceFilter, sortKey, sortDir]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [deferredSearch, selectedCategoryId, stockFilter, sourceFilter, sortKey, sortDir, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedFiltered = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
 
   // KPI stats
   const stats = useMemo(() => {
@@ -402,7 +438,7 @@ export default function Inventory() {
   }
 
   const rowPad = density === 'compact' ? 'py-2.5' : 'py-4';
-  const productRows = useMemo(() => filtered.map(p => {
+  const productRows = useMemo(() => pagedFiltered.map(p => {
                 const status   = deriveStatus(p);
                 const statusM  = STATUS_META[status];
                 const prodM    = PRODUCT_STATUS_META[p.status] ?? PRODUCT_STATUS_META.active;
@@ -416,6 +452,7 @@ export default function Inventory() {
                 const value    = p.total_quantity * effective;
                 const expanded = expandedId === p.id;
                 const isSelected = selected.has(p.id);
+                const supplierItem = isSupplierProduct(p);
 
                 return (
                   <>
@@ -492,10 +529,15 @@ export default function Inventory() {
                           {p.brand && p.name_en && <span className="mx-1.5 text-slate-300">·</span>}
                           {p.name_en && <span className="italic">{p.name_en}</span>}
                         </div>
-                        {(p.group || summarizeStorefrontOptions(p.spec).badgeText) && (() => {
+                        {(supplierItem || p.group || summarizeStorefrontOptions(p.spec).badgeText) && (() => {
                           const sfOpt = summarizeStorefrontOptions(p.spec);
                           return (
                             <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {supplierItem && (
+                                <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200">
+                                  สินค้าตัวแทน
+                                </span>
+                              )}
                               {p.group && (
                                 <div
                                   className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 max-w-full"
@@ -639,14 +681,14 @@ export default function Inventory() {
 
                     {expanded && (
                       <tr className="bg-slate-50/50">
-                        <td colSpan={10} className="px-6 py-5">
-                          <ExpandedRow p={p} warehouses={warehouses} />
+                        <td colSpan={11} className="px-6 py-5">
+                          <ExpandedRow p={p} warehouses={warehouses} canEditSupplier={canEditSupplier} />
                         </td>
                       </tr>
                     )}
                   </>
                 );
-              }), [filtered, rowPad, selected, expandedId, warehouses, handleDelete, t.inventory.stockStatus]);
+              }), [pagedFiltered, rowPad, selected, expandedId, warehouses, canEditSupplier, handleDelete, t.inventory.stockStatus]);
 
 
   return (
@@ -755,7 +797,7 @@ export default function Inventory() {
           </div>
 
           <SelectField icon={<Tag size={13} />} label={t.inventory.filters.category} value={selectedCategoryId}
-            options={[{ value: 'all', label: t.inventory.filters.all }, ...categories.map(c => ({ value: c.id, label: c.name_th }))]}
+            options={[{ value: 'all', label: t.inventory.filters.all }, ...categoryOptions.map(c => ({ value: c.id, label: c.label }))]}
             onChange={setSelectedCategoryId} />
           <SelectField icon={<Filter size={13} />} label={t.inventory.filters.stock} value={stockFilter}
             options={[
@@ -783,6 +825,59 @@ export default function Inventory() {
           >
             {density === 'comfortable' ? 'Comfortable' : 'Compact'}
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
+            role="group"
+            aria-label="แหล่งที่มาสินค้า"
+          >
+            {(
+              [
+                { id: 'all', label: 'ทั้งหมด', count: sourceCounts.all },
+                { id: 'jnac', label: 'คลัง JNAC', count: sourceCounts.jnac },
+                { id: 'supplier', label: 'สินค้าตัวแทน', count: sourceCounts.supplier },
+              ] as const
+            ).map((opt) => {
+              const active = sourceFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSourceFilter(opt.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    active
+                      ? opt.id === 'supplier'
+                        ? 'bg-violet-600 text-white shadow-sm'
+                        : 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span className={`tabular-nums text-[10px] px-1.5 py-0.5 rounded-full ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                  }`}>
+                    {formatNumber(opt.count)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <span>แสดงหน้าละ</span>
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="bg-white border border-slate-200 rounded-md px-2 py-1 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+              aria-label="จำนวนรายการต่อหน้า"
+            >
+              {[50, 100, 200, 500].map((sz) => (
+                <option key={sz} value={sz}>{sz}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="flex items-center justify-between text-xs text-slate-500">
@@ -876,13 +971,13 @@ export default function Inventory() {
                   <td colSpan={11} className="px-4 py-16 text-center">
                     <Box size={32} className="mx-auto mb-3 text-slate-300" />
                     <p className="text-sm text-slate-500">
-                      {search || selectedCategoryId !== 'all' || stockFilter !== 'all'
+                      {search || selectedCategoryId !== 'all' || stockFilter !== 'all' || sourceFilter !== 'all'
                         ? t.inventory.list.empty
                         : t.inventory.list.emptyAll}
                     </p>
-                    {(search || selectedCategoryId !== 'all' || stockFilter !== 'all') && (
+                    {(search || selectedCategoryId !== 'all' || stockFilter !== 'all' || sourceFilter !== 'all') && (
                       <button
-                        onClick={() => { setSearch(''); setSelectedCategoryId('all'); setStockFilter('all'); }}
+                        onClick={() => { setSearch(''); setSelectedCategoryId('all'); setStockFilter('all'); setSourceFilter('all'); }}
                         className="mt-2 text-xs text-blue-600 hover:text-blue-700 font-medium"
                       >
                         {t.inventory.list.clearFilter}
@@ -896,6 +991,35 @@ export default function Inventory() {
             </tbody>
           </table>
         </div>
+
+        {!loading && filtered.length > pageSize && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600">
+            <span>
+              แสดง {formatNumber((safePage - 1) * pageSize + 1)}–{formatNumber(Math.min(safePage * pageSize, filtered.length))} จาก {formatNumber(filtered.length)} รายการ
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white font-medium hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                {t.common.previous}
+              </button>
+              <span className="px-2 font-medium tabular-nums">
+                {t.common.page} {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white font-medium hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                {t.common.next}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <DeferredContent active={isModalOpen}><ProductModal
@@ -1075,13 +1199,26 @@ function StockCell({
   );
 }
 
-function ExpandedRow({ p, warehouses }: { p: ProductWithInventory; warehouses: Warehouse[] }) {
+function ExpandedRow({
+  p,
+  warehouses,
+  canEditSupplier,
+}: {
+  p: ProductWithInventory;
+  warehouses: Warehouse[];
+  canEditSupplier: boolean;
+}) {
   const listPrice = Number(p.price);
   const effective = getEffectivePrice(p);
   const hasDisc = effective < listPrice;
   const discVal = Number(p.discount_value ?? 0);
+  const supplierItem = isSupplierProduct(p);
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
+    <div className="space-y-4">
+      {supplierItem && (
+        <SupplierLinkCard productId={p.id} spec={p.spec} canEdit={canEditSupplier} />
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
       <div>
         <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500 mb-2">รายละเอียด</div>
         <dl className="space-y-1.5 text-xs">
@@ -1217,6 +1354,7 @@ function ExpandedRow({ p, warehouses }: { p: ProductWithInventory; warehouses: W
             <p className="text-xs text-slate-600 leading-relaxed">{p.description_th}</p>
           </>
         )}
+      </div>
       </div>
     </div>
   );

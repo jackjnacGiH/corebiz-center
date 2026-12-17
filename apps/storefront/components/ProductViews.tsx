@@ -25,12 +25,32 @@ const STORAGE_KEY = "jnac:productView";
 const img1 = (p: SProduct): string | null => (p.images && p.images.length ? p.images[0] : null);
 const href = (p: SProduct) => `/p/${encodeURIComponent(p.sku.trim())}`;
 
-function Stock({ inStock }: { inStock: boolean }) {
-  return inStock ? (
-    <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
-      ● พร้อมส่ง
-    </span>
-  ) : (
+function isSupplierProduct(p: SProduct): boolean {
+  return p.spec?.is_supplier_item === true;
+}
+
+function hideSupplierStockCount(p: SProduct): boolean {
+  const mode = typeof p.spec?.supplier_stock_mode === "string" ? p.spec.supplier_stock_mode : "";
+  return mode === "in_stock_unbounded" || (isSupplierProduct(p) && (mode === "exact" || !mode));
+}
+
+function Stock({ p }: { p: SProduct }) {
+  const supplier = isSupplierProduct(p);
+  if (p.in_stock && p.stock_qty > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
+        {supplier || p.spec?.supplier_stock_mode === "in_stock_unbounded" ? "● พร้อมจัดส่ง" : "● พร้อมส่ง"}
+      </span>
+    );
+  }
+  if (supplier) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-[#0879BD]">
+        ✦ สั่งจอง / สอบถามสต็อก
+      </span>
+    );
+  }
+  return (
     <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
       ✦ สั่งผลิต
     </span>
@@ -39,12 +59,23 @@ function Stock({ inStock }: { inStock: boolean }) {
 
 function PriceTag({ p, className = "" }: { p: SProduct; className?: string }) {
   const eff = effectivePrice(p);
-  const off = eff < Number(p.price || 0);
+  const listPrice = Number(p.price || 0);
+  const off = eff < listPrice && listPrice > 0;
+  const savePct = off ? Math.round(((listPrice - eff) / listPrice) * 100) : 0;
   return (
-    <div className={`flex items-baseline gap-1.5 ${className}`}>
-      <span className="font-extrabold" style={{ color: BRAND }}>{formatTHB(eff)}</span>
-      {off && <span className="text-xs text-neutral-400 line-through">{formatTHB(Number(p.price))}</span>}
+    <div className={`flex items-baseline gap-1.5 flex-wrap ${className}`}>
+      <span className="font-extrabold tabular-nums" style={{ color: BRAND }}>{formatTHB(eff)}</span>
       {p.unit && <span className="text-[11px] text-neutral-400">/ {p.unit}</span>}
+      {off && (
+        <>
+          <span className="text-xs text-neutral-400 line-through tabular-nums">{formatTHB(listPrice)}</span>
+          {savePct > 0 && (
+            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 leading-none">
+              -{savePct}%
+            </span>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -66,7 +97,15 @@ function AddBtn({ p, variant }: { p: SProduct; variant: "overlay" | "mini" | "fu
   const onClick = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    add({ sku: p.sku, name: p.name_th, price: effectivePrice(p), unit: p.unit, image: img1(p), moq: p.min_order_qty ?? 1 });
+    add({
+      sku: p.sku,
+      name: p.name_th,
+      price: effectivePrice(p),
+      listPrice: Number(p.price || 0),
+      unit: p.unit,
+      image: img1(p),
+      moq: p.min_order_qty ?? 1,
+    });
     setAdded(true);
     setTimeout(() => setAdded(false), 1200);
   };
@@ -106,8 +145,8 @@ function GridCard({ p, priority = false }: { p: SProduct; priority?: boolean }) 
           <h3 className="text-xs sm:text-sm text-neutral-800 leading-snug line-clamp-2 min-h-[2.25rem] sm:min-h-[2.5rem]">{p.name_th}</h3>
           <PriceTag p={p} />
           <div className="flex items-center gap-1.5 flex-wrap">
-            <Stock inStock={p.in_stock} />
-            {p.in_stock && p.stock_qty > 0 && (
+            <Stock p={p} />
+            {p.in_stock && p.stock_qty > 0 && !hideSupplierStockCount(p) && (
               <span className="text-[11px] text-neutral-500">พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}</span>
             )}
           </div>
@@ -146,7 +185,13 @@ function CompactView({ products }: { products: SProduct[] }) {
                 <div className="text-xs font-extrabold" style={{ color: BRAND }}>{formatTHB(effectivePrice(p))}</div>
                 <div className="text-[10px] leading-tight">
                   {p.in_stock && p.stock_qty > 0 ? (
-                    <span className="text-green-600">พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}</span>
+                    <span className="text-green-600">
+                      {hideSupplierStockCount(p)
+                        ? "พร้อมจัดส่ง"
+                        : `พร้อมขาย ${p.stock_qty.toLocaleString("en-US")} ${p.unit ?? "ชิ้น"}`}
+                    </span>
+                  ) : isSupplierProduct(p) ? (
+                    <span className="text-[#0879BD]">สั่งจอง / สอบถามสต็อก</span>
                   ) : (
                     <span className="text-amber-600">สั่งผลิต</span>
                   )}
@@ -180,8 +225,8 @@ function ListView({ products }: { products: SProduct[] }) {
                 <div className="text-[11px] text-neutral-400 font-mono">{p.sku}</div>
                 <h3 className="text-sm text-neutral-800 leading-snug line-clamp-2">{p.name_th}</h3>
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
-                  <Stock inStock={p.in_stock} />
-                  {p.in_stock && p.stock_qty > 0 && (
+                  <Stock p={p} />
+                  {p.in_stock && p.stock_qty > 0 && !hideSupplierStockCount(p) && (
                     <span className="text-[11px] text-neutral-500">พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}</span>
                   )}
                 </div>
@@ -234,15 +279,15 @@ function TableView({ products }: { products: SProduct[] }) {
                   </Link>
                 </td>
                 <td className="px-2 sm:px-3 py-2 align-middle">
-                  <Stock inStock={p.in_stock} />
-                  {p.in_stock && p.stock_qty > 0 && (
+                  <Stock p={p} />
+                  {p.in_stock && p.stock_qty > 0 && !hideSupplierStockCount(p) && (
                     <div className="md:hidden mt-1 text-[10px] text-neutral-500 whitespace-nowrap">
                       {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
                     </div>
                   )}
                 </td>
                 <td className="hidden md:table-cell px-3 py-2 text-right align-middle whitespace-nowrap">
-                  {p.in_stock && p.stock_qty > 0 ? (
+                  {p.in_stock && p.stock_qty > 0 && !hideSupplierStockCount(p) ? (
                     <span className="text-neutral-700">{p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}</span>
                   ) : (
                     <span className="text-neutral-300">—</span>
