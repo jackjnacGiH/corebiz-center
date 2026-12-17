@@ -292,6 +292,9 @@ export function SocialLinks() {
   );
 }
 
+export const HEADER_CATALOG_URL =
+  "https://drive.google.com/file/d/1bQFFiagZfiNxjkfL8xJFEpBTvFNxNeCZ/view?usp=drive_link";
+
 export function Nav({ org }: { org: OrgInfo }) {
   return (
     <header className="sticky top-0 z-50 shadow-lg" style={{ background: NAVY }}>
@@ -317,7 +320,14 @@ export function Nav({ org }: { org: OrgInfo }) {
         <nav className="hidden items-center gap-4 text-xs font-semibold xl:mx-auto xl:flex xl:text-sm 2xl:gap-5" aria-label="เมนูหลัก">
           <Link href="/" className="whitespace-nowrap text-white/85 hover:text-white transition">หน้าแรก</Link>
           <Link href="/products" className="whitespace-nowrap text-white/85 hover:text-white transition">สินค้าทั้งหมด</Link>
-          <Link href="/compare" className="whitespace-nowrap text-white/85 hover:text-white transition">เปรียบเทียบ</Link>
+          <a
+            href={HEADER_CATALOG_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="whitespace-nowrap text-white/85 hover:text-white transition"
+          >
+            แคตตาล็อก
+          </a>
           <Link href="/how-to-order" className="whitespace-nowrap text-white/85 hover:text-white transition">วิธีสั่งซื้อ</Link>
           <Link href="/knowledge" className="whitespace-nowrap text-white/85 hover:text-white transition">ศูนย์ความรู้</Link>
           <Link href="/contact" className="whitespace-nowrap text-white/85 hover:text-white transition">ติดต่อเรา</Link>

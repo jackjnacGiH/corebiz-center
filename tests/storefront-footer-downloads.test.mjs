@@ -63,3 +63,22 @@ test('All 3 download files exist in apps/storefront/public/downloads/ with valid
   assert.ok(mapJpg.length > 0, 'Map JPG must be non-empty');
   assert.deepEqual([...mapJpg.subarray(0, 3)], [0xff, 0xd8, 0xff], 'Map must be a valid JPEG');
 });
+
+test('Header navigation replaces เปรียบเทียบ with external Google Drive แคตตาล็อก while keeping เปรียบเทียบ in Footer เมนูด่วน', () => {
+  const driveUrl = 'https://drive.google.com/file/d/1bQFFiagZfiNxjkfL8xJFEpBTvFNxNeCZ/view?usp=drive_link';
+  const navSection = sectionBetween(uiTsx, 'export const HEADER_CATALOG_URL', 'export const FOOTER_DOWNLOADS');
+  const footerQuickMenu = sectionBetween(uiTsx, '<h3 className={underline}>เมนูด่วน</h3>', '</ul>');
+
+  assert.ok(navSection.includes(driveUrl), 'Desktop Nav must include Google Drive catalog URL');
+  assert.match(navSection, />[\s\n]*แคตตาล็อก[\s\n]*<\/a>/);
+  assert.match(navSection, /target="_blank"/);
+  assert.match(navSection, /rel="noopener noreferrer"/);
+  assert.doesNotMatch(navSection, /href="\/compare"/);
+
+  assert.ok(mobileNavTsx.includes(driveUrl), 'MobileNavigation must include Google Drive catalog URL');
+  assert.match(mobileNavTsx, /label:\s*"แคตตาล็อก"/);
+  assert.doesNotMatch(mobileNavTsx, /href:\s*"\/compare"/);
+
+  assert.match(footerQuickMenu, /<Link href="\/compare"[^>]*>เปรียบเทียบและเลือกสินค้า<\/Link>/);
+});
+

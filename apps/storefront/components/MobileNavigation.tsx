@@ -3,10 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-const LINKS = [
+const LINKS: ReadonlyArray<{ href: string; label: string; external?: boolean }> = [
   { href: "/", label: "หน้าแรก" },
   { href: "/products", label: "สินค้าทั้งหมด" },
-  { href: "/compare", label: "เปรียบเทียบและเลือกสินค้า" },
+  {
+    href: "https://drive.google.com/file/d/1bQFFiagZfiNxjkfL8xJFEpBTvFNxNeCZ/view?usp=drive_link",
+    label: "แคตตาล็อก",
+    external: true,
+  },
   { href: "/how-to-order", label: "วิธีการสั่งซื้อ" },
   { href: "/knowledge", label: "ศูนย์ความรู้" },
   { href: "/about", label: "เกี่ยวกับเรา" },
@@ -58,17 +62,30 @@ export default function MobileNavigation() {
           className="absolute inset-x-0 top-full border-t border-white/15 bg-[#0C3C63] px-4 py-4 shadow-xl"
         >
           <div className="mx-auto grid max-w-7xl gap-1">
-            {LINKS.map((link, index) => (
-              <Link
-                key={link.href}
-                ref={index === 0 ? firstLinkRef : undefined}
-                href={link.href}
-                className="rounded-lg px-4 py-3 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                onClick={() => setOpen(false)}
-              >
-                {link.label}
-              </Link>
-            ))}
+            {LINKS.map((link, index) =>
+              link.external ? (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg px-4 py-3 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  onClick={() => setOpen(false)}
+                >
+                  {link.label}
+                </a>
+              ) : (
+                <Link
+                  key={link.href}
+                  ref={index === 0 ? firstLinkRef : undefined}
+                  href={link.href}
+                  className="rounded-lg px-4 py-3 text-base font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  onClick={() => setOpen(false)}
+                >
+                  {link.label}
+                </Link>
+              ),
+            )}
           </div>
         </div>
       )}
