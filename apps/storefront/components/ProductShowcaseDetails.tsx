@@ -9,7 +9,7 @@ import AddToCartButton from "@/components/cart/AddToCartButton";
 import { StockBadge } from "@/components/ui";
 import type { CatalogImageVariant } from "@/lib/catalogImages";
 import { effectivePrice, formatTHB } from "@/lib/format";
-import type { GroupShowcaseConfig } from "@/lib/groupShowcase";
+import { resolveProductOptionPicker, type GroupShowcaseConfig } from "@/lib/groupShowcase";
 import type { SProduct } from "@/lib/products";
 
 const BRAND = "#1696F4";
@@ -53,10 +53,14 @@ export default function ProductShowcaseDetails({
   specs: [string, string][];
   orgPhone?: string | null;
 }) {
-  const holeOptions = showcase.holeOptions ?? [];
+  const activeOptionPicker = useMemo(
+    () => resolveProductOptionPicker(product, showcase.holeOptions),
+    [product, showcase.holeOptions],
+  );
+  const holeOptions = activeOptionPicker?.options ?? [];
   const [activeSlideIndex, setActiveSlideIndex] = useState<number>(0);
   const [activeLayerIndex, setActiveLayerIndex] = useState<number>(0);
-  const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "no-hole");
+  const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "");
   const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
 
   const slides: ProductSlide[] = useMemo(() => {
@@ -345,16 +349,26 @@ export default function ProductShowcaseDetails({
             </div>
           </div>
 
-          {/* Optional 5-Hole Pattern Picker (Velcro sanding discs >= 4" ONLY) */}
-          {chosenHole && holeOptions.length > 0 && (
+          {/* Configurable Step 3 Special Option Picker */}
+          {activeOptionPicker && chosenHole && holeOptions.length > 0 && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold uppercase tracking-wider text-neutral-600">
-                  เลือกรูปแบบรูดูดฝุ่น (แสดงในวงเล็บต่อท้ายรายการใบเสนอราคา)
+                  {activeOptionPicker.label} (แสดงในวงเล็บต่อท้ายรายการใบเสนอราคา)
                 </span>
                 <span className="font-semibold text-[#0879BD]">ที่เลือก: {chosenHole.label}</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div
+                className={`grid gap-2 ${
+                  holeOptions.length <= 2
+                    ? "grid-cols-2"
+                    : holeOptions.length === 3
+                      ? "grid-cols-2 sm:grid-cols-3"
+                      : holeOptions.length === 4
+                        ? "grid-cols-2 sm:grid-cols-4"
+                        : "grid-cols-2 sm:grid-cols-5"
+                }`}
+              >
                 {holeOptions.map((hole) => {
                   const active = hole.id === chosenHole.id;
                   return (

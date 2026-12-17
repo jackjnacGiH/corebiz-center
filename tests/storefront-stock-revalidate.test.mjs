@@ -407,11 +407,15 @@ test('notify_storefront_revalidate debounces within 60s per scope while keeping 
 test('/api/revalidate invalidates only scoped cache tags and handles query params, empty bodies, and malformed JSON safely', async () => {
   function runRoute(secret = 'fixture-secret') {
     const calls = [];
+    const pathCalls = [];
     const route = loadTs('apps/storefront/app/api/revalidate/route.ts', {
       'next/server': { NextResponse: { json: (body, options) => ({ body, status: options?.status ?? 200 }) } },
-      'next/cache': { revalidateTag: (...args) => calls.push(args) },
+      'next/cache': {
+        revalidateTag: (...args) => calls.push(args),
+        revalidatePath: (...args) => pathCalls.push(args),
+      },
     }, { process: { env: { REVALIDATE_SECRET: secret } } });
-    return { route, calls };
+    return { route, calls, pathCalls };
   }
 
   function makeReq({ url = 'https://www.jnac.online/api/revalidate', secret = 'fixture-secret', rawBody } = {}) {
@@ -422,44 +426,50 @@ test('/api/revalidate invalidates only scoped cache tags and handles query param
     };
   }
 
-  // Catalog sources never invalidate storefront-org.
+  const EXPECTED_DETAIL_PATHS = [['/g/[id]', 'page'], ['/p/[sku]', 'page']];
+
+  // Catalog sources never invalidate storefront-org, and DO revalidate /g/[id] + /p/[sku] ISR pages.
   for (const source of ['inventory', 'products', 'categories', 'product_groups']) {
-    const { route, calls } = runRoute();
+    const { route, calls, pathCalls } = runRoute();
     const res = await route.POST(makeReq({ rawBody: JSON.stringify({ source, op: 'UPDATE' }) }));
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(JSON.stringify(res.body)), { ok: true, revalidated: true, tags: ['storefront-public-catalog'] });
     assert.deepEqual(calls, [['storefront-public-catalog', 'max']]);
+    assert.deepEqual(pathCalls, EXPECTED_DETAIL_PATHS);
   }
 
-  // org_settings invalidates ONLY storefront-org.
+  // org_settings invalidates ONLY storefront-org and NEVER triggers catalog page revalidation.
   {
-    const { route, calls } = runRoute();
+    const { route, calls, pathCalls } = runRoute();
     const res = await route.POST(makeReq({ rawBody: JSON.stringify({ source: 'org_settings', scope: 'org' }) }));
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(JSON.stringify(res.body)), { ok: true, revalidated: true, tags: ['storefront-org'] });
     assert.deepEqual(calls, [['storefront-org', 'max']]);
+    assert.deepEqual(pathCalls, []);
   }
 
   // Query param ?scope=catalog|org|all.
-  for (const [scope, expectedTags] of [
-    ['catalog', ['storefront-public-catalog']],
-    ['org', ['storefront-org']],
-    ['all', ['storefront-public-catalog', 'storefront-org']],
+  for (const [scope, expectedTags, expectedPaths] of [
+    ['catalog', ['storefront-public-catalog'], EXPECTED_DETAIL_PATHS],
+    ['org', ['storefront-org'], []],
+    ['all', ['storefront-public-catalog', 'storefront-org'], EXPECTED_DETAIL_PATHS],
   ]) {
-    const { route, calls } = runRoute();
+    const { route, calls, pathCalls } = runRoute();
     const res = await route.POST(makeReq({ url: `https://www.jnac.online/api/revalidate?scope=${scope}`, rawBody: '' }));
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(JSON.stringify(res.body.tags)), expectedTags);
     assert.deepEqual(calls, expectedTags.map((tag) => [tag, 'max']));
+    assert.deepEqual(pathCalls, expectedPaths);
   }
 
-  // Malformed JSON and empty/missing body fall back safely to both tags.
+  // Malformed JSON and empty/missing body fall back safely to both tags + catalog detail paths.
   for (const rawBody of [undefined, '', '{malformed json']) {
-    const { route, calls } = runRoute();
+    const { route, calls, pathCalls } = runRoute();
     const res = await route.POST(makeReq({ rawBody }));
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(JSON.stringify(res.body.tags)), ['storefront-public-catalog', 'storefront-org']);
     assert.deepEqual(calls, [['storefront-public-catalog', 'max'], ['storefront-org', 'max']]);
+    assert.deepEqual(pathCalls, EXPECTED_DETAIL_PATHS);
   }
 });
 

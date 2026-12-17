@@ -16,7 +16,12 @@ import {
   type ProductWithInventory,
   type InventorySyncLog,
 } from '../lib/api';
-import type { Category, Warehouse } from '../lib/database.types';
+import type { Category, Json, ProductUpdate, Warehouse } from '../lib/database.types';
+import {
+  mergeStorefrontOptionsIntoSpec,
+  summarizeStorefrontOptions,
+  type StorefrontOptionsDraft,
+} from '../lib/storefrontOptions';
 import { useRealtimeRefresh, useRealtimeTable } from '../lib/useRealtimeTable';
 import { swrList, CK, hasCache } from '../lib/cache';
 import { useLanguage } from '../i18n';
@@ -288,6 +293,10 @@ export default function Inventory() {
       is_featured: form.feature_tags.length > 0,
       status: form.status,
       min_order_qty: Math.max(1, Number(form.min_order_qty || 1)),
+      spec: mergeStorefrontOptionsIntoSpec(
+        editingProduct?.spec,
+        form.storefront_options,
+      ) as Json,
     };
 
     if (editingProduct) {
@@ -361,10 +370,32 @@ export default function Inventory() {
     () => products.filter((p) => selected.has(p.id)),
     [products, selected],
   );
-  async function handleBulkEditSave(patch: import('./../lib/database.types').ProductUpdate) {
+  async function handleBulkEditSave(
+    patch: ProductUpdate,
+    options?: { storefrontOptionsDraft?: StorefrontOptionsDraft },
+  ) {
     const ids = Array.from(selected);
     if (ids.length === 0) return 0;
-    const count = await productsApi.bulkUpdate(ids, patch);
+
+    let count = 0;
+    if (options?.storefrontOptionsDraft) {
+      const targets = products.filter((p) => selected.has(p.id));
+      const draft = options.storefrontOptionsDraft;
+      const chunkSize = 10;
+      for (let i = 0; i < targets.length; i += chunkSize) {
+        const batch = targets.slice(i, i + chunkSize);
+        await Promise.all(
+          batch.map((p) => {
+            const mergedSpec = mergeStorefrontOptionsIntoSpec(p.spec, draft) as Json;
+            return productsApi.update(p.id, { ...patch, spec: mergedSpec });
+          }),
+        );
+        count += batch.length;
+      }
+    } else {
+      count = await productsApi.bulkUpdate(ids, patch);
+    }
+
     setSelected(new Set());
     await load(true);
     return count;
@@ -461,15 +492,38 @@ export default function Inventory() {
                           {p.brand && p.name_en && <span className="mx-1.5 text-slate-300">·</span>}
                           {p.name_en && <span className="italic">{p.name_en}</span>}
                         </div>
-                        {p.group && (
-                          <div
-                            className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 max-w-full"
-                            title={`อยู่ในกลุ่ม: ${p.group.name}`}
-                          >
-                            <Boxes size={9} className="flex-shrink-0" />
-                            <span className="truncate">{p.group.name}</span>
-                          </div>
-                        )}
+                        {(p.group || summarizeStorefrontOptions(p.spec).badgeText) && (() => {
+                          const sfOpt = summarizeStorefrontOptions(p.spec);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {p.group && (
+                                <div
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 max-w-full"
+                                  title={`อยู่ในกลุ่ม: ${p.group.name}`}
+                                >
+                                  <Boxes size={9} className="flex-shrink-0" />
+                                  <span className="truncate">{p.group.name}</span>
+                                </div>
+                              )}
+                              {sfOpt.badgeText && (
+                                <span
+                                  className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-md border ${
+                                    sfOpt.kind === 'hidden'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-sky-50 text-sky-700 border-sky-200'
+                                  }`}
+                                  title={
+                                    sfOpt.kind === 'hidden'
+                                      ? 'ปิดการแสดงตัวเลือกพิเศษ (ข้อ 3) บนหน้าเว็บ jnac.online'
+                                      : `ตัวเลือกพิเศษบนหน้าเว็บ (${sfOpt.heading}): ${sfOpt.labels.join(', ')}`
+                                  }
+                                >
+                                  {sfOpt.badgeText}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className={`${rowPad} px-4 text-slate-700 text-sm`}>
@@ -1087,6 +1141,34 @@ function ExpandedRow({ p, warehouses }: { p: ProductWithInventory; warehouses: W
                 '—'
               )
             }
+          />
+          <DetailRow
+            label="ตัวเลือกเว็บ (ข้อ 3)"
+            value={(() => {
+              const sfOpt = summarizeStorefrontOptions(p.spec);
+              if (sfOpt.kind === 'hidden') {
+                return (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                    ปิดไม่แสดงบนหน้าเว็บ
+                  </span>
+                );
+              }
+              if (sfOpt.kind === 'custom') {
+                return (
+                  <div className="flex flex-wrap gap-1 justify-end">
+                    {sfOpt.labels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                );
+              }
+              return <span className="text-slate-400">อัตโนมัติ (ตามตระกูลสินค้า)</span>;
+            })()}
           />
           <DetailRow label="Created"  value={new Date(p.created_at).toLocaleDateString('th-TH')} />
         </dl>

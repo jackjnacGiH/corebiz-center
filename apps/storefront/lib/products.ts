@@ -306,6 +306,7 @@ export function keywordsFromProducts(products: SProduct[], extra: string[] = [])
 }
 
 const PRIVATE_SPEC_KEY = /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|ต้นทุน|ราคาทุน|กำไร)/i;
+const VALID_HOLE_PATTERNS = new Set(["none", "5", "6", "8", "multi"]);
 
 /** Internal editing metadata and nested objects are not customer specs. */
 export function publicSpecEntries(spec: SProduct["spec"]): [string, string][] {
@@ -317,9 +318,45 @@ export function publicSpecEntries(spec: SProduct["spec"]): [string, string][] {
   });
 }
 
+function sanitizeStorefrontOptions(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.enabled !== "boolean") return undefined;
+  const out: Record<string, unknown> = { enabled: rec.enabled };
+  if (typeof rec.label === "string" && rec.label.trim()) {
+    out.label = rec.label.trim();
+  }
+  if (Array.isArray(rec.hole_patterns)) {
+    const patterns = Array.from(
+      new Set(rec.hole_patterns.filter((p): p is string => typeof p === "string" && VALID_HOLE_PATTERNS.has(p))),
+    );
+    if (patterns.length > 0) out.hole_patterns = patterns;
+  }
+  if (Array.isArray(rec.custom_choices)) {
+    const choices = Array.from(
+      new Set(
+        rec.custom_choices
+          .filter((c): c is string => typeof c === "string")
+          .map((c) => c.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (choices.length > 0) out.custom_choices = choices;
+  }
+  return out;
+}
+
 function sanitizePublicProduct(product: SProduct): SProduct {
   const allowed = new Set(publicSpecEntries(product.spec).map(([key]) => key));
-  return { ...product, images: resolveCatalogImageUrls(product.images), spec: product.spec ? Object.fromEntries(Object.entries(product.spec).filter(([key]) => allowed.has(key))) : null };
+  const cleanSpec = product.spec
+    ? Object.fromEntries(Object.entries(product.spec).filter(([key]) => allowed.has(key)))
+    : null;
+  const sfOpts = sanitizeStorefrontOptions(product.spec?.storefront_options);
+  return {
+    ...product,
+    images: resolveCatalogImageUrls(product.images),
+    spec: sfOpts ? { ...(cleanSpec ?? {}), storefront_options: sfOpts } : cleanSpec,
+  };
 }
 
 export function featuresOf(p: SProduct): string[] {

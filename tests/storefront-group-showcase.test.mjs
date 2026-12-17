@@ -485,4 +485,205 @@ test('UI components have zero hardcoded Mirka strings and all SEO/cart/CoreBiz C
   const invSrc = read('frontend/src/pages/Inventory.tsx');
   assert.ok(invSrc.includes('https://www.jnac.online/g/'));
   assert.ok(invSrc.includes('ดูหน้าเว็บ ↗'));
+  assert.ok(invSrc.includes('mergeStorefrontOptionsIntoSpec'));
+
+  assert.ok(groupShowcaseComp.includes('รายละเอียดสินค้าจากคลัง (SKU ปัจจุบัน)'));
+  assert.ok(groupShowcaseComp.includes('extractProductBullets'));
+  assert.ok(groupShowcaseComp.includes('resolveProductOptionPicker'));
+  assert.ok(groupShowcaseComp.includes('pattern === "custom"'));
+  assert.ok(productShowcaseComp.includes('resolveProductOptionPicker'));
+});
+
+test('resolveProductOptionPicker & extractProductBullets handle custom subsets, overrides, disabled mode, and live SKU bullets', () => {
+  const gs = loadGroupShowcase();
+  const defaultHoles = gs.VELCRO_HOLE_OPTIONS;
+
+  // 1) enabled: false hides Step 3 completely even on Velcro disc families
+  const hidden = gs.resolveProductOptionPicker(
+    { spec: { storefront_options: { enabled: false } } },
+    defaultHoles,
+  );
+  assert.equal(hidden, null);
+
+  // 2) subset ["5", "none", "5"] -> canonical order ["ไม่มีรู", "5 รู"] without duplicates
+  const subset = gs.resolveProductOptionPicker(
+    { spec: { storefront_options: { enabled: true, hole_patterns: ['5', 'none', '5'] } } },
+    defaultHoles,
+  );
+  assert.ok(subset);
+  assert.equal(subset.label, 'เลือกรูปแบบรูดูดฝุ่น');
+  assert.deepEqual([...subset.options].map((o) => o.label), ['ไม่มีรู', '5 รู']);
+  assert.deepEqual([...subset.options].map((o) => o.pattern), ['none', '5']);
+
+  // 3) custom choices on a non-disc product (no family default) + custom heading
+  const customOnly = gs.resolveProductOptionPicker(
+    {
+      spec: {
+        storefront_options: {
+          enabled: true,
+          label: 'เลือกขนาดรูกลาง',
+          custom_choices: ['  รูกลาง 16mm ', 'รูกลาง 22mm', 'รูกลาง 16mm', '   '],
+        },
+      },
+    },
+    undefined,
+  );
+  assert.ok(customOnly);
+  assert.equal(customOnly.label, 'เลือกขนาดรูกลาง');
+  assert.deepEqual([...customOnly.options].map((o) => o.label), ['รูกลาง 16mm', 'รูกลาง 22mm']);
+  assert.deepEqual([...customOnly.options].map((o) => o.pattern), ['custom', 'custom']);
+  assert.equal(customOnly.options[0].id, 'custom-0');
+  assert.equal(customOnly.options[1].id, 'custom-1');
+
+  // 4) combined standard hole patterns + custom choices
+  const combined = gs.resolveProductOptionPicker(
+    {
+      spec: {
+        storefront_options: {
+          enabled: true,
+          hole_patterns: ['multi', '6'],
+          custom_choices: ['9 รู', '15 รู', '6 รู'],
+        },
+      },
+    },
+    defaultHoles,
+  );
+  assert.ok(combined);
+  assert.deepEqual([...combined.options].map((o) => o.label), ['6 รู', 'Multi-hole', '9 รู', '15 รู']);
+
+  // 5) fallback to family default when storefront_options is absent
+  const fallback = gs.resolveProductOptionPicker({ spec: { size: '5"' } }, defaultHoles);
+  assert.ok(fallback);
+  assert.equal(fallback.label, 'เลือกรูปแบบรูดูดฝุ่น');
+  assert.equal(fallback.options.length, 5);
+  assert.equal(gs.resolveProductOptionPicker({ spec: null }, undefined), null);
+
+  // 6) enabled: true with empty options returns null
+  const emptyCustom = gs.resolveProductOptionPicker(
+    { spec: { storefront_options: { enabled: true, hole_patterns: [], custom_choices: ['  '] } } },
+    defaultHoles,
+  );
+  assert.equal(emptyCustom, null);
+
+  // 7) extractProductBullets mirrors descriptionBullets cleanly on client
+  const bullets = gs.extractProductBullets(
+    'กระดาษทรายกลม 5" #120\n- เม็ดทรายคมทน\n• Qty Box = 100 Pcs.\n\n',
+    'กระดาษทรายกลม 5" #120',
+  );
+  assert.deepEqual([...bullets], ['เม็ดทรายคมทน', 'Qty Box = 100 Pcs.']);
+  assert.deepEqual([...gs.extractProductBullets(null, 'X')], []);
+});
+
+test('CoreBiz Center mergeStorefrontOptionsIntoSpec strictly preserves spec.image_studio and other keys without mutation', () => {
+  const sf = loadTsModule('frontend/src/lib/storefrontOptions.ts');
+
+  const originalSpec = {
+    image_studio: { status: 'done', hero_url: 'https://cdn.example/img.webp', version: 2 },
+    grit: '120',
+    custom_meta: { keep: true },
+  };
+  const snapshotBefore = JSON.stringify(originalSpec);
+
+  // 1) Custom mode preserves image_studio & other keys, orders hole_patterns canonically, trims/dedups custom_choices
+  const mergedCustom = sf.mergeStorefrontOptionsIntoSpec(originalSpec, {
+    mode: 'custom',
+    label: '  เลือกรูดูดฝุ่นเฉพาะรุ่น  ',
+    hole_patterns: ['8', 'none', '8'],
+    custom_choices: [' 9 รู ', '15 รู', '9 รู', ''],
+  });
+  assert.equal(JSON.stringify(originalSpec), snapshotBefore, 'Must never mutate existingSpec in place');
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedCustom.image_studio)), originalSpec.image_studio);
+  assert.equal(mergedCustom.grit, '120');
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedCustom.custom_meta)), { keep: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedCustom.storefront_options)), {
+    enabled: true,
+    label: 'เลือกรูดูดฝุ่นเฉพาะรุ่น',
+    hole_patterns: ['none', '8'],
+    custom_choices: ['9 รู', '15 รู'],
+  });
+
+  // Round-trip parse & summary
+  const parsedCustom = sf.parseStorefrontOptionsFromSpec(mergedCustom);
+  assert.equal(parsedCustom.mode, 'custom');
+  assert.equal(parsedCustom.label, 'เลือกรูดูดฝุ่นเฉพาะรุ่น');
+  assert.deepEqual([...parsedCustom.hole_patterns], ['none', '8']);
+  assert.deepEqual([...parsedCustom.custom_choices], ['9 รู', '15 รู']);
+  const sumCustom = sf.summarizeStorefrontOptions(mergedCustom);
+  assert.equal(sumCustom.kind, 'custom');
+  assert.equal(sumCustom.count, 4);
+  assert.equal(sumCustom.badgeText, 'ตัวเลือกเว็บ: 4 แบบ');
+
+  // 2) Hidden mode sets { enabled: false } while preserving image_studio
+  const mergedHidden = sf.mergeStorefrontOptionsIntoSpec(mergedCustom, {
+    mode: 'hidden',
+    label: '',
+    hole_patterns: [],
+    custom_choices: [],
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedHidden.image_studio)), originalSpec.image_studio);
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedHidden.storefront_options)), { enabled: false });
+  assert.equal(sf.parseStorefrontOptionsFromSpec(mergedHidden).mode, 'hidden');
+  assert.equal(sf.summarizeStorefrontOptions(mergedHidden).badgeText, 'ปิดตัวเลือกเว็บ');
+
+  // 3) Auto mode removes storefront_options while keeping image_studio & other keys intact
+  const mergedAuto = sf.mergeStorefrontOptionsIntoSpec(mergedHidden, {
+    mode: 'auto',
+    label: '',
+    hole_patterns: [],
+    custom_choices: [],
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedAuto.image_studio)), originalSpec.image_studio);
+  assert.equal(mergedAuto.grit, '120');
+  assert.equal('storefront_options' in mergedAuto, false);
+  assert.equal(sf.parseStorefrontOptionsFromSpec(mergedAuto).mode, 'auto');
+  assert.equal(sf.summarizeStorefrontOptions(mergedAuto).badgeText, null);
+});
+
+test('sanitizePublicProduct in apps/storefront/lib/products.ts preserves valid storefront_options while stripping private keys', async () => {
+  const row = {
+    id: 'p1',
+    sku: 'SKU-OPT',
+    name_th: 'กระดาษทราย 5" #120',
+    images: [],
+    spec: {
+      size: '5"',
+      image_studio: { prompt: 'secret' },
+      cost: 10,
+      storefront_options: {
+        enabled: true,
+        label: 'เลือกรูดูดฝุ่น',
+        hole_patterns: ['none', '5', 'invalid-ignored'],
+        custom_choices: [' 9 รู ', ''],
+        secret_leak: 'must-be-stripped',
+      },
+    },
+  };
+  const db = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({ data: row, error: null }),
+      };
+    },
+  };
+  const products = loadTsModule('apps/storefront/lib/products.ts', {
+    './supabase': { supabase: db },
+    './format': {},
+    './catalogImageRepairs': { resolveCatalogImageUrls: (images) => images },
+  });
+
+  const fetched = await products.getProductBySku('SKU-OPT');
+  assert.equal(fetched.spec.size, '5"');
+  assert.equal(fetched.spec.image_studio, undefined);
+  assert.equal(fetched.spec.cost, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(fetched.spec.storefront_options)), {
+    enabled: true,
+    label: 'เลือกรูดูดฝุ่น',
+    hole_patterns: ['none', '5'],
+    custom_choices: ['9 รู'],
+  });
+  // publicSpecEntries / specRows must NOT display storefront_options as a raw key/object row
+  assert.equal(products.publicSpecEntries(fetched.spec).some(([k]) => k === 'storefront_options'), false);
+  assert.ok(!products.featuresOf(fetched).some((v) => v.includes('[object Object]')));
 });

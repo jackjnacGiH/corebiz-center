@@ -31,6 +31,7 @@ import {
     Sparkles,
     Building2,
     FolderTree,
+    SlidersHorizontal,
 } from 'lucide-react';
 import {
     Dialog,
@@ -44,6 +45,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { FEATURE_TAG_NONE, FEATURE_TAG_OPTIONS } from './ProductModal';
+import StorefrontOptionsEditor, {
+    createDefaultStorefrontOptionsDraft,
+    getStorefrontOptionLabels,
+    type StorefrontOptionsDraft,
+} from './StorefrontOptionsEditor';
 import type { ProductWithInventory } from '../lib/api';
 import type { ProductUpdate, Category } from '../lib/database.types';
 
@@ -62,6 +68,7 @@ interface BulkEditValues {
     feature_tags: string[];
     description_th: string;
     description_en: string;
+    storefront_options: StorefrontOptionsDraft;
 }
 
 /** Per-field "apply this change?" toggles. Only enabled fields get sent
@@ -75,8 +82,13 @@ interface BulkEditProductsModalProps {
     categories: Category[];
     onClose: () => void;
     /** Caller persists the patch (e.g. productsApi.bulkUpdate(ids, patch)).
+     *  When `options.storefrontOptionsDraft` is set, caller MUST merge into each
+     *  selected product's own `spec` so `spec.image_studio` stays intact.
      *  Resolves with the row count actually updated. */
-    onSave: (patch: ProductUpdate) => Promise<number>;
+    onSave: (
+        patch: ProductUpdate,
+        options?: { storefrontOptionsDraft?: StorefrontOptionsDraft },
+    ) => Promise<number>;
 }
 
 export default function BulkEditProductsModal({
@@ -104,6 +116,7 @@ export default function BulkEditProductsModal({
         feature_tags: [],
         description_th: '',
         description_en: '',
+        storefront_options: createDefaultStorefrontOptionsDraft(),
     });
     const [saving, setSaving] = useState(false);
     const [err, setErr] = useState<string | null>(null);
@@ -147,6 +160,14 @@ export default function BulkEditProductsModal({
             setErr('กรุณาเลือกอย่างน้อย 1 field ที่ต้องการแก้ไข');
             return;
         }
+        if (
+            enabled.storefront_options &&
+            values.storefront_options.mode === 'custom' &&
+            getStorefrontOptionLabels(values.storefront_options).length === 0
+        ) {
+            setErr('กรุณาเลือกตัวเลือกพิเศษหน้าเว็บอย่างน้อย 1 รายการ หรือเลือกโหมดอัตโนมัติ/ปิดไม่แสดง');
+            return;
+        }
         // Build the patch from enabled fields only. Empty-string strings stay
         // empty (turn nullable cols into null), numbers stay numbers, etc.
         const patch: ProductUpdate = {};
@@ -180,7 +201,12 @@ export default function BulkEditProductsModal({
         setSaving(true);
         setErr(null);
         try {
-            await onSave(patch);
+            await onSave(
+                patch,
+                enabled.storefront_options
+                    ? { storefrontOptionsDraft: values.storefront_options }
+                    : undefined,
+            );
             onClose();
         } catch (e) {
             setErr((e as Error).message);
@@ -487,6 +513,23 @@ export default function BulkEditProductsModal({
                             disabled={!enabled.description_en}
                             className="w-full px-3 py-2 border border-neutral-300 rounded-md text-sm font-sans disabled:bg-slate-50 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-violet-500"
                             placeholder="Product description..."
+                        />
+                    </FieldGroup>
+
+                    {/* ────── ตัวเลือกพิเศษบนหน้าเว็บ (ข้อ 3) ────── */}
+                    <FieldGroup
+                        icon={<SlidersHorizontal size={14} />}
+                        title="ตัวเลือกพิเศษบนหน้าเว็บ (ข้อ 3)"
+                        enabled={!!enabled.storefront_options}
+                        onToggle={() => toggle('storefront_options')}
+                        hint="บันทึกลง spec.storefront_options ของแต่ละสินค้า โดยไม่กระทบข้อมูล image_studio หรือสเปกเดิมของแต่ละ SKU"
+                    >
+                        <StorefrontOptionsEditor
+                            value={values.storefront_options}
+                            onChange={(next) => setVal('storefront_options', next)}
+                            productName={selectedProducts[0]?.name_th}
+                            disabled={!enabled.storefront_options}
+                            compact
                         />
                     </FieldGroup>
                 </form>

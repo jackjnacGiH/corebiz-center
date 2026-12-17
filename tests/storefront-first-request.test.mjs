@@ -72,7 +72,7 @@ test('public company identity is cached 3600s and failed reads do not poison the
   assert.equal(selected,'business_name,address,tax_id,phone,email,website,logo_url');
 });
 
-test('protected revalidation triggers SWR tag revalidation only after the existing secret check and drops GET',async()=>{
+test('protected revalidation triggers SWR tag + catalog ISR page revalidation only after secret check and drops GET',async()=>{
   for(const [secret,supplied,expected] of [[undefined,'x',503],['fixture-secret','wrong',401],['fixture-secret','fixture-secret',200]]) {
     const calls=[];
     const route=load('app/api/revalidate/route.ts',{
@@ -83,7 +83,21 @@ test('protected revalidation triggers SWR tag revalidation only after the existi
     const response=await route.POST({nextUrl:new URL('https://fixture.test/api/revalidate'),headers:new Headers({'x-revalidate-secret':supplied})});
     assert.equal(response.status,expected);
     if(expected!==200)assert.equal(calls.length,0);
-    else {assert.equal(calls.some(x=>x[0]==='path'),false);assert.deepEqual(calls.map(x=>[x[1],x[2]]),[['storefront-public-catalog','max'],['storefront-org','max']]);}
+    else {
+      assert.deepEqual(calls.filter(x=>x[0]==='tag').map(x=>[x[1],x[2]]),[['storefront-public-catalog','max'],['storefront-org','max']]);
+      assert.deepEqual(calls.filter(x=>x[0]==='path').map(x=>[x[1],x[2]]),[['/g/[id]','page'],['/p/[sku]','page']]);
+    }
+  }
+  // Scoped org revalidation must NOT call revalidatePath; catalog scope MUST call it for /g/[id] and /p/[sku].
+  for(const [scope,expectPaths] of [['org',[]],['catalog',[['/g/[id]','page'],['/p/[sku]','page']]]]) {
+    const calls=[];
+    const route=load('app/api/revalidate/route.ts',{
+      'next/server':{NextResponse:{json:(body,options)=>({body,status:options?.status??200})}},
+      'next/cache':{revalidatePath:(...args)=>calls.push(['path',...args]),revalidateTag:(...args)=>calls.push(['tag',...args])},
+    },{process:{env:{REVALIDATE_SECRET:'fixture-secret'}}});
+    const response=await route.POST({nextUrl:new URL(`https://fixture.test/api/revalidate?scope=${scope}`),headers:new Headers({'x-revalidate-secret':'fixture-secret'})});
+    assert.equal(response.status,200);
+    assert.deepEqual(calls.filter(x=>x[0]==='path').map(x=>[x[1],x[2]]),expectPaths);
   }
 });
 
