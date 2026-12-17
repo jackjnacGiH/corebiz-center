@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { PGlite } from "@electric-sql/pglite";
 import {
+  buildBilingualTitles,
   computeSupplierPrice,
   decodeHtmlEntities,
   pickSupplierSourcePrice,
@@ -85,6 +86,30 @@ test("sanitizeSupplierSku & text sanitization handle HTML entities, slashes, whi
   assert.equal(
     sanitizeSupplierText("ดูเพิ่มเติมที่ https://sunrise.co.th/product/x จาก Sunrise Thailand"),
     "ดูเพิ่มเติมที่ จาก Thailand",
+  );
+});
+
+test("buildBilingualTitles prepends Thai category for English titles and avoids duplicating Thai titles", () => {
+  assert.deepEqual(
+    buildBilingualTitles("BORIDE Polishing Stone GOLDEN STAR #800", "หินขัดแม่พิมพ์"),
+    {
+      nameTh: "หินขัดแม่พิมพ์ BORIDE Polishing Stone GOLDEN STAR #800",
+      nameEn: "BORIDE Polishing Stone GOLDEN STAR #800",
+    },
+  );
+  assert.deepEqual(
+    buildBilingualTitles("ตะไบลมช่วงชัก 0.7มม UTR-70", "เครื่องมือลม"),
+    {
+      nameTh: "ตะไบลมช่วงชัก 0.7มม UTR-70",
+      nameEn: null,
+    },
+  );
+  assert.deepEqual(
+    buildBilingualTitles("Resin Bond Wheel", ""),
+    {
+      nameTh: "Resin Bond Wheel",
+      nameEn: "Resin Bond Wheel",
+    },
   );
 });
 

@@ -159,3 +159,31 @@ export function computeSupplierPrice(
     cost,
   };
 }
+
+const THAI_CHAR_RE = /[\u0E00-\u0E7F]/;
+
+/**
+ * Ensure customer-facing `name_th` contains Thai category keywords for SEO/AEO/GEO
+ * and Thai search while preserving the original English model title in `name_en`.
+ */
+export function buildBilingualTitles(
+  rawTitle: string | null | undefined,
+  categoryNameTh: string | null | undefined,
+  existingNameEn?: string | null,
+): { nameTh: string; nameEn: string | null } {
+  const title = String(rawTitle ?? "").trim();
+  const catTh = String(categoryNameTh ?? "").trim();
+  const existingEn = String(existingNameEn ?? "").trim();
+
+  if (!title) {
+    return { nameTh: catTh, nameEn: existingEn || null };
+  }
+  if (THAI_CHAR_RE.test(title)) {
+    return { nameTh: title, nameEn: existingEn || null };
+  }
+  const bilingualTh = catTh ? `${catTh} ${title}` : title;
+  return {
+    nameTh: bilingualTh,
+    nameEn: existingEn || title,
+  };
+}
