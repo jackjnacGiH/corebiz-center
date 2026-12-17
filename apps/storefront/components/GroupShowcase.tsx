@@ -12,7 +12,12 @@ import type {
   ParsedGroupVariant,
   ShowcaseGritStage,
 } from "@/lib/groupShowcase";
-import { buildShowcaseMatrix, sortShowcaseVariants } from "@/lib/groupShowcase";
+import {
+  buildShowcaseMatrix,
+  extractProductBullets,
+  resolveProductOptionPicker,
+  sortShowcaseVariants,
+} from "@/lib/groupShowcase";
 import type { SGroup, SProduct } from "@/lib/products";
 
 type GallerySlide = {
@@ -47,9 +52,33 @@ export function HolePatternIcon({
   pattern,
   active = false,
 }: {
-  pattern: "none" | "5" | "6" | "8" | "multi";
+  pattern: "none" | "5" | "6" | "8" | "multi" | "custom";
   active?: boolean;
 }) {
+  if (pattern === "custom") {
+    return (
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+        <rect
+          x="3"
+          y="3"
+          width="26"
+          height="26"
+          rx="8"
+          fill={active ? "#E0F2FE" : "#F0F9FF"}
+          stroke={active ? "#0C3C63" : "#0879BD"}
+          strokeWidth="1.6"
+        />
+        <path
+          d="M10 11.5h12M10 16h12M10 20.5h8"
+          stroke={active ? "#0C3C63" : "#0879BD"}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <circle cx="21.5" cy="20.5" r="2.2" fill={active ? "#0C3C63" : "#1696F4"} />
+      </svg>
+    );
+  }
+
   const ringDots = (count: number, r: number, dotR = 1.6) =>
     Array.from({ length: count }, (_, idx) => {
       const angle = (idx * 2 * Math.PI) / count - Math.PI / 2;
@@ -114,10 +143,14 @@ export default function GroupShowcase({
   );
 
   const defaultVariant = variants[0];
-  const holeOptions = showcase.holeOptions ?? [];
+  const initialOptionPicker = defaultVariant
+    ? resolveProductOptionPicker(defaultVariant.product, showcase.holeOptions)
+    : null;
   const [selectedSize, setSelectedSize] = useState<string>(defaultVariant?.size ?? matrix.sizes[0] ?? "มาตรฐาน");
   const [selectedRowKey, setSelectedRowKey] = useState<string>(defaultVariant?.rowKey ?? "");
-  const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "no-hole");
+  const [selectedHoleId, setSelectedHoleId] = useState<string>(
+    initialOptionPicker?.options[0]?.id ?? "",
+  );
   const [activeSlideIndex, setActiveSlideIndex] = useState<number>(0);
   const [activeLayerIndex, setActiveLayerIndex] = useState<number>(0);
   const [stageFilterId, setStageFilterId] = useState<string | null>(null);
@@ -214,6 +247,13 @@ export default function GroupShowcase({
   if (!activeVariant) return null;
 
   const p = activeVariant.product;
+  const activeOptionPicker = resolveProductOptionPicker(p, showcase.holeOptions);
+  const effectiveHole = activeOptionPicker
+    ? activeOptionPicker.options.find((h) => h.id === selectedHoleId) ?? activeOptionPicker.options[0]
+    : null;
+  const skuBullets = extractProductBullets(p.description_th, p.name_th);
+  const liveWeightKg = Number(p.weight_kg);
+  const hasWeight = Number.isFinite(liveWeightKg) && liveWeightKg > 0;
   const unit = p.unit ?? "ชิ้น";
   const effPrice = effectivePrice(p);
   const listPrice = Number(p.price || 0);
@@ -272,7 +312,6 @@ export default function GroupShowcase({
   }
 
   function handleAddHero() {
-    const chosenHole = holeOptions.find((h) => h.id === selectedHoleId);
     add(
       {
         sku: p.sku,
@@ -281,7 +320,7 @@ export default function GroupShowcase({
         unit: p.unit,
         image: p.images?.[0] ?? null,
         moq,
-        ...(chosenHole ? { note: chosenHole.label } : {}),
+        ...(effectiveHole ? { note: effectiveHole.label } : {}),
       },
       effectiveQty,
     );
@@ -291,7 +330,10 @@ export default function GroupShowcase({
 
   function handleAddQuickSku(target: SProduct) {
     const targetMoq = target.min_order_qty ?? 1;
-    const chosenHole = holeOptions.find((h) => h.id === selectedHoleId);
+    const targetPicker = resolveProductOptionPicker(target, showcase.holeOptions);
+    const chosenHole = targetPicker
+      ? targetPicker.options.find((h) => h.id === selectedHoleId) ?? targetPicker.options[0]
+      : null;
     add(
       {
         sku: target.sku,
@@ -497,7 +539,14 @@ export default function GroupShowcase({
                     <div className="text-neutral-500">บรรจุลัง / น้ำหนัก</div>
                     <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
                       {showcase.cartonQty} {unit}/ลัง
-                      {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
+                      {hasWeight ? ` · ${liveWeightKg} กก.` : ""}
+                    </div>
+                  </>
+                ) : hasWeight ? (
+                  <>
+                    <div className="text-neutral-500">น้ำหนัก / ตัวเลือก</div>
+                    <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
+                      {liveWeightKg} กก. · {variants.length} SKU
                     </div>
                   </>
                 ) : (
@@ -505,7 +554,6 @@ export default function GroupShowcase({
                     <div className="text-neutral-500">ตัวเลือกทั้งหมด</div>
                     <div className="font-extrabold text-neutral-900 text-sm mt-0.5">
                       {variants.length} SKU
-                      {p.weight_kg ? ` · ${p.weight_kg} กก.` : ""}
                     </div>
                   </>
                 )}
@@ -623,52 +671,59 @@ export default function GroupShowcase({
             </div>
           </div>
 
-          {/* Step 3: Hole Pattern Order Note Picker (Velcro sanding discs >= 4" only) */}
-          {holeOptions.length > 0 && (() => {
-            const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
-            return (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-bold uppercase tracking-wider text-neutral-600">
-                    {stepThreeNum} เลือกรูปแบบรูดูดฝุ่น (แสดงในวงเล็บต่อท้ายรายการ)
-                  </span>
-                  <span className="font-semibold text-[#0879BD]">
-                    ที่เลือก: {chosenHole.label}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {holeOptions.map((hole) => {
-                    const active = hole.id === chosenHole.id;
-                    return (
-                      <button
-                        key={hole.id}
-                        type="button"
-                        onClick={() => setSelectedHoleId(hole.id)}
-                        className={`rounded-xl border p-2.5 text-left flex sm:flex-col items-center sm:items-start gap-2 transition ${
-                          active
-                            ? "border-[#0C3C63] bg-sky-50 ring-2 ring-[#1696F4]/30"
-                            : "border-neutral-200 bg-white hover:border-[#1696F4]/60"
-                        }`}
-                      >
-                        <HolePatternIcon pattern={hole.pattern} active={active} />
-                        <div className="min-w-0">
-                          <div className={`text-xs font-extrabold ${active ? "text-[#0C3C63]" : "text-neutral-900"}`}>
-                            {hole.label}
-                          </div>
-                          <div className="text-[11px] text-neutral-500 leading-tight mt-0.5">
-                            {hole.recommendedFor}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-neutral-700">
-                  <strong>ตัวเลือกที่จะต่อท้ายชื่อสินค้าในใบเสนอราคา:</strong> ({chosenHole.label}) — {chosenHole.desc}
-                </div>
+          {/* Step 3: Configurable Special Option Picker (per-SKU override or family default) */}
+          {activeOptionPicker && effectiveHole && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold uppercase tracking-wider text-neutral-600">
+                  {stepThreeNum} {activeOptionPicker.label} (แสดงในวงเล็บต่อท้ายรายการ)
+                </span>
+                <span className="font-semibold text-[#0879BD]">
+                  ที่เลือก: {effectiveHole.label}
+                </span>
               </div>
-            );
-          })()}
+              <div
+                className={`grid gap-2 ${
+                  activeOptionPicker.options.length <= 2
+                    ? "grid-cols-2"
+                    : activeOptionPicker.options.length === 3
+                      ? "grid-cols-2 sm:grid-cols-3"
+                      : activeOptionPicker.options.length === 4
+                        ? "grid-cols-2 sm:grid-cols-4"
+                        : "grid-cols-2 sm:grid-cols-5"
+                }`}
+              >
+                {activeOptionPicker.options.map((hole) => {
+                  const active = hole.id === effectiveHole.id;
+                  return (
+                    <button
+                      key={hole.id}
+                      type="button"
+                      onClick={() => setSelectedHoleId(hole.id)}
+                      className={`rounded-xl border p-2.5 text-left flex sm:flex-col items-center sm:items-start gap-2 transition ${
+                        active
+                          ? "border-[#0C3C63] bg-sky-50 ring-2 ring-[#1696F4]/30"
+                          : "border-neutral-200 bg-white hover:border-[#1696F4]/60"
+                      }`}
+                    >
+                      <HolePatternIcon pattern={hole.pattern} active={active} />
+                      <div className="min-w-0">
+                        <div className={`text-xs font-extrabold ${active ? "text-[#0C3C63]" : "text-neutral-900"}`}>
+                          {hole.label}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 leading-tight mt-0.5">
+                          {hole.recommendedFor}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-neutral-700">
+                <strong>ตัวเลือกที่จะต่อท้ายชื่อสินค้าในใบเสนอราคา:</strong> ({effectiveHole.label}) — {effectiveHole.desc}
+              </div>
+            </div>
+          )}
 
           {/* Key 4-card Quick Specs (100% dynamic per product family) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -734,6 +789,29 @@ export default function GroupShowcase({
               </a>
             )}
           </div>
+
+          {/* Live CoreBiz Center SKU Description Bullets */}
+          {skuBullets.length > 0 && (
+            <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0C3C63]">
+                  รายละเอียดสินค้าจากคลัง (SKU ปัจจุบัน)
+                </h3>
+                <span className="text-[11px] font-mono text-neutral-500">{p.sku}</span>
+              </div>
+              <ul className="space-y-1.5 text-xs sm:text-sm text-neutral-700">
+                {skuBullets.map((line, i) => (
+                  <li key={i} className="flex items-start gap-2 leading-relaxed">
+                    <span
+                      className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#1696F4] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1064,10 +1142,7 @@ export default function GroupShowcase({
             <p className="text-xs text-neutral-500 mt-0.5">
               {hasMultiSizes ? `ขนาด ${sizeSummaryText} · ` : ""}
               เรียงตาม {showcase.gritRangeLabel} · กดที่รหัสเพื่อเปิดหน้า SKU เดี่ยว หรือกด + เพื่อใส่ตะกร้าทันที
-              {holeOptions.length > 0 && (() => {
-                const chosenHole = holeOptions.find((h) => h.id === selectedHoleId) ?? holeOptions[0];
-                return ` · แนบต่อท้ายชื่อรายการอัตโนมัติ: (${chosenHole.label})`;
-              })()}
+              {effectiveHole ? ` · แนบต่อท้ายชื่อรายการอัตโนมัติ: (${effectiveHole.label})` : ""}
             </p>
           </div>
 

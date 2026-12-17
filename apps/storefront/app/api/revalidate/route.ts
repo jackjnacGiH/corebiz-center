@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidateTag } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +61,10 @@ async function handle(req: NextRequest) {
   // profile so catalog/inventory updates do not invalidate RootLayout org cache.
   for (const tag of tags) {
     revalidateTag(tag, "max");
+  }
+  if (tags.includes("storefront-public-catalog") && typeof revalidatePath === "function") {
+    revalidatePath("/g/[id]", "page");
+    revalidatePath("/p/[sku]", "page");
   }
   return NextResponse.json({ ok: true, revalidated: true, tags });
 }

@@ -4,9 +4,11 @@ import {
   detectShowcaseFamily,
   MIRKA_GOLD_GROUP_ID,
   MIRKA_GOLD_SHOWCASE,
+  VELCRO_HOLE_OPTIONS,
   type FamilyBuildContext,
   type GroupShowcaseConfig,
   type ShowcaseGritStage,
+  type ShowcaseHoleOption,
 } from "./showcaseFamilies";
 
 export {
@@ -602,4 +604,109 @@ export function getProductShowcase(product: SProduct): GroupShowcaseConfig {
     [product],
   );
   return buildFamilyShowcase(familyId, ctx, sizes);
+}
+
+export type HolePatternId = "none" | "5" | "6" | "8" | "multi";
+
+export interface StorefrontOptionsSpec {
+  enabled: boolean;
+  label?: string;
+  hole_patterns?: HolePatternId[];
+  custom_choices?: string[];
+}
+
+export interface ResolvedProductOptionPicker {
+  label: string;
+  options: ShowcaseHoleOption[];
+}
+
+const DEFAULT_OPTION_PICKER_LABEL = "เลือกรูปแบบรูดูดฝุ่น";
+const STANDARD_HOLE_ORDER: HolePatternId[] = ["none", "5", "6", "8", "multi"];
+
+/**
+ * Client-safe bullet extractor mirroring `descriptionBullets` in `lib/products.ts`
+ * without pulling in server-only Supabase imports.
+ */
+export function extractProductBullets(
+  desc?: string | null,
+  nameTh?: string | null,
+): string[] {
+  const out: string[] = [];
+  const trimmedName = (nameTh || "").trim();
+  for (let line of (desc || "").split(/\r?\n/)) {
+    line = line.replace(/^\s*[-•*–·]+\s*/u, "").trim();
+    if (!line) continue;
+    if (trimmedName && line === trimmedName) continue;
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * Resolves the Step 3 special option picker for an individual SKU by checking
+ * `product.spec.storefront_options` first, then falling back to family defaults.
+ */
+export function resolveProductOptionPicker(
+  product: Pick<SProduct, "spec">,
+  familyDefaultHoles?: ShowcaseHoleOption[],
+): ResolvedProductOptionPicker | null {
+  const raw = (product.spec as Record<string, unknown> | null | undefined)?.storefront_options;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    if (rec.enabled === false) {
+      return null;
+    }
+    if (rec.enabled === true) {
+      const options: ShowcaseHoleOption[] = [];
+      const seenLabels = new Set<string>();
+
+      if (Array.isArray(rec.hole_patterns)) {
+        const requested = new Set<string>(
+          rec.hole_patterns.filter((p): p is string => typeof p === "string"),
+        );
+        for (const patternId of STANDARD_HOLE_ORDER) {
+          if (!requested.has(patternId)) continue;
+          const match = VELCRO_HOLE_OPTIONS.find((opt) => opt.pattern === patternId);
+          if (match && !seenLabels.has(match.label)) {
+            seenLabels.add(match.label);
+            options.push(match);
+          }
+        }
+      }
+
+      if (Array.isArray(rec.custom_choices)) {
+        let customIdx = 0;
+        for (const entry of rec.custom_choices) {
+          if (typeof entry !== "string") continue;
+          const choice = entry.trim();
+          if (!choice || seenLabels.has(choice)) continue;
+          seenLabels.add(choice);
+          options.push({
+            id: `custom-${customIdx}`,
+            label: choice,
+            recommendedFor: "ตัวเลือกเพิ่มเติม",
+            pattern: "custom",
+            desc: "ระบุต่อท้ายชื่อสินค้าในใบเสนอราคา (ไม่สร้าง SKU ใหม่)",
+          });
+          customIdx += 1;
+        }
+      }
+
+      if (options.length === 0) {
+        return null;
+      }
+
+      const label =
+        typeof rec.label === "string" && rec.label.trim()
+          ? rec.label.trim()
+          : DEFAULT_OPTION_PICKER_LABEL;
+
+      return { label, options };
+    }
+  }
+
+  if (familyDefaultHoles && familyDefaultHoles.length > 0) {
+    return { label: DEFAULT_OPTION_PICKER_LABEL, options: familyDefaultHoles };
+  }
+  return null;
 }

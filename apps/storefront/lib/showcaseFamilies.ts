@@ -55,7 +55,7 @@ export interface ShowcaseHoleOption {
   id: string;
   label: string;
   recommendedFor: string;
-  pattern: "none" | "5" | "6" | "8" | "multi";
+  pattern: "none" | "5" | "6" | "8" | "multi" | "custom";
   desc: string;
 }
 

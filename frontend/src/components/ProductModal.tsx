@@ -28,6 +28,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import StorefrontOptionsEditor, {
+    createDefaultStorefrontOptionsDraft,
+    getStorefrontOptionLabels,
+    parseStorefrontOptionsFromSpec,
+    type StorefrontOptionsDraft,
+} from './StorefrontOptionsEditor';
 
 const MAX_IMAGES = 5;
 
@@ -73,6 +79,8 @@ export interface ProductFormData {
     /** Minimum order quantity. AI quotes this after the price as
      *  "จำนวนขั้นต่ำในการสั่งซื้อ: N [unit]" to customers. Defaults to 1. */
     min_order_qty: number;
+    /** Configurable Step 3 special options stored in `products.spec.storefront_options`. */
+    storefront_options: StorefrontOptionsDraft;
 }
 
 interface ProductModalProps {
@@ -115,6 +123,7 @@ function buildInitialForm(p: ProductWithInventory | null | undefined): ProductFo
             initial_quantity: 0,
             reorder_level: 10,
             min_order_qty: 1,
+            storefront_options: createDefaultStorefrontOptionsDraft(),
         };
     }
     const inv0 = p.inventory[0];
@@ -142,6 +151,7 @@ function buildInitialForm(p: ProductWithInventory | null | undefined): ProductFo
         initial_quantity: inv0?.quantity ?? 0,
         reorder_level: inv0?.reorder_level ?? 10,
         min_order_qty: Number((p as { min_order_qty?: number }).min_order_qty ?? 1),
+        storefront_options: parseStorefrontOptionsFromSpec(p.spec),
     };
 }
 
@@ -286,6 +296,13 @@ function ProductModalForm({
 
     async function handleSubmit(e: FormEvent) {
         e.preventDefault();
+        if (
+            form.storefront_options.mode === 'custom' &&
+            getStorefrontOptionLabels(form.storefront_options).length === 0
+        ) {
+            setErr('กรุณาเลือกตัวเลือกพิเศษหน้าเว็บอย่างน้อย 1 รายการ หรือเลือกโหมดอัตโนมัติ/ปิดไม่แสดง');
+            return;
+        }
         setErr(null);
         setSaving(true);
         try {
@@ -889,6 +906,15 @@ function ProductModalForm({
                                 เลือกได้มากกว่า 1 รายการ — ติ๊ก "{FEATURE_TAG_NONE}" เพื่อไม่ให้แสดง
                             </p>
                         </div>
+
+                        {/* ── Storefront Step 3 Special Options ────────── */}
+                        <StorefrontOptionsEditor
+                            value={form.storefront_options}
+                            onChange={(next) =>
+                                setForm((f) => ({ ...f, storefront_options: next }))
+                            }
+                            productName={form.name_th}
+                        />
                     </div>
 
                     {/* Footer */}
