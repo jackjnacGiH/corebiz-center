@@ -1,8 +1,7 @@
 ﻿<#
 .SYNOPSIS
-Registers a weekly Windows Scheduled Task (`JNaC-Sunrise-Weekly-Sync`) to run
-Push/Ingest supplier catalog sync from a Thailand Windows PC every Monday 00:00 ICT
-(= Sunday 24:00 ICT).
+Registers a hidden daily Windows Scheduled Task (`JNaC-Sunrise-Daily-Morning-Sync`)
+to sync Sunrise catalog once per day on first morning startup / logon.
 
 .DESCRIPTION
 Reads credentials from `.env.local` (or current environment variables) at runtime inside
@@ -13,50 +12,54 @@ powershell -ExecutionPolicy Bypass -File .\scripts\register-supplier-sync-task.p
 #>
 [CmdletBinding()]
 param(
-  [string]$TaskName = "JNaC-Sunrise-Weekly-Sync",
+  [string]$TaskName = "JNaC-Sunrise-Daily-Morning-Sync",
   [string]$Supplier = "sunrise",
-  [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+  [string]$RepoRoot = "",
+  [string]$DailyBackupTime = "08:00"
 )
 
 $ErrorActionPreference = "Stop"
-
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) {
-  throw "Node.js ('node') was not found in PATH."
-}
-$nodeExe = $nodeCmd.Source
-$scriptPath = Join-Path $RepoRoot "scripts\sync-supplier-local.mjs"
-if (-not (Test-Path $scriptPath)) {
-  throw "Sync script not found at: $scriptPath"
+if (-not $RepoRoot) {
+  $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 }
 
-$logDir = Join-Path $RepoRoot "output\supplier-sync-logs"
-if (-not (Test-Path $logDir)) {
-  New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+$runnerPath = Join-Path $RepoRoot "scripts\run-supplier-daily-sync.ps1"
+if (-not (Test-Path $runnerPath)) {
+  throw "Runner script not found at: $runnerPath"
 }
-$logFile = Join-Path $logDir "sunrise-weekly-sync.log"
 
-$cmdArgs = "/c cd /d `"$RepoRoot`" && `"$nodeExe`" `"$scriptPath`" --supplier=$Supplier --apply >> `"$logFile`" 2>&1"
-$action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmdArgs -WorkingDirectory $RepoRoot
+$psExe = (Get-Command powershell.exe -ErrorAction Stop).Source
+$psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runnerPath`" -Supplier $Supplier -RepoRoot `"$RepoRoot`""
+$action = New-ScheduledTaskAction -Execute $psExe -Argument $psArgs -WorkingDirectory $RepoRoot
 
-# Monday 00:00 local time (ICT / Sunday 24:00 ICT)
-$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At "00:00"
+# Trigger 1: First morning logon (60s delay so Wi-Fi/network settles cleanly)
+$logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$logonTrigger.Delay = "PT60S"
+
+# Trigger 2: Daily 08:00 fallback for days when PC wakes from sleep without a fresh logon
+# (`--daily-once` guarantees at most 1 sync per day in Asia/Bangkok)
+$dailyTrigger = New-ScheduledTaskTrigger -Daily -At $DailyBackupTime
+
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries `
   -StartWhenAvailable `
+  -Hidden `
   -ExecutionTimeLimit (New-TimeSpan -Hours 1)
 
-$existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($existing) {
-  Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+# Clean up legacy weekly task name if present
+foreach ($oldName in @($TaskName, "JNaC-Sunrise-Weekly-Sync")) {
+  $existing = Get-ScheduledTask -TaskName $oldName -ErrorAction SilentlyContinue
+  if ($existing) {
+    Unregister-ScheduledTask -TaskName $oldName -Confirm:$false
+  }
 }
 
 Register-ScheduledTask `
   -TaskName $TaskName `
   -Action $action `
-  -Trigger $trigger `
+  -Trigger @($logonTrigger, $dailyTrigger) `
   -Settings $settings `
-  -Description "Weekly Push/Ingest sync for J-NaC partner supplier ($Supplier) every Monday 00:00 ICT." | Out-Null
+  -Description "Hidden once-per-day Push/Ingest sync for J-NaC partner supplier ($Supplier) on first morning startup." | Out-Null
 
-Write-Host "Registered scheduled task '$TaskName' -> Monday 00:00 ICT (WorkingDir: $RepoRoot)"
+Write-Host "Registered scheduled task '$TaskName' -> AtLogOn(+60s) & Daily($DailyBackupTime) with --daily-once (WorkingDir: $RepoRoot)"

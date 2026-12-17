@@ -6,10 +6,10 @@
  * pushed cleanly into `sync-supplier-catalog` via Push/Ingest Mode.
  *
  * Usage:
- *   node scripts/sync-supplier-local.mjs [--supplier=sunrise] [--category=115] [--mode=delta|full] [--dry-run] [--apply]
+ *   node scripts/sync-supplier-local.mjs [--supplier=sunrise] [--category=115] [--mode=delta|full] [--daily-once] [--dry-run] [--apply]
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import {
   computeSupplierPrice,
   pickSupplierSourcePrice,
@@ -50,12 +50,16 @@ function parseArgs(argv) {
     categoryIds: null,
     mode: "delta",
     dryRun: true,
+    dailyOnce: false,
+    stateFile: null,
     batchSize: 100,
     concurrency: 5,
   };
   for (const raw of argv) {
     if (raw === "--apply") args.dryRun = false;
     else if (raw === "--dry-run") args.dryRun = true;
+    else if (raw === "--daily-once") args.dailyOnce = true;
+    else if (raw.startsWith("--state-file=")) args.stateFile = raw.slice("--state-file=".length).trim();
     else if (raw.startsWith("--supplier=")) args.supplier = raw.slice("--supplier=".length).trim();
     else if (raw.startsWith("--mode=")) args.mode = raw.slice("--mode=".length) === "full" ? "full" : "delta";
     else if (raw.startsWith("--batch-size=")) {
@@ -110,15 +114,60 @@ const CATEGORY_SLUG_BY_EXT_ID = {
   "124": "ultrasonic-lapping-machines",
 };
 
-async function fetchAllSupplierPages(categoryIds, concurrency = 5) {
+function getBangkokDateString(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function resolveStateFile(opts) {
+  return resolve(
+    process.cwd(),
+    opts.stateFile || `output/supplier-sync-logs/${opts.supplier}-state.json`,
+  );
+}
+
+function readSyncState(statePath) {
+  try {
+    if (!existsSync(statePath)) return {};
+    const parsed = JSON.parse(readFileSync(statePath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSyncState(statePath, nextState) {
+  mkdirSync(dirname(statePath), { recursive: true });
+  writeFileSync(statePath, `${JSON.stringify(nextState, null, 2)}\n`, "utf8");
+}
+
+async function fetchAllSupplierPages(categoryIds, concurrency = 5, ifModifiedSince = null) {
   const queryCategoryId = categoryIds.length === 1 ? categoryIds[0] : SUNRISE_DEFAULTS.config.root_category_id;
   const first = await woocommerceStoreApiAdapter.fetchPage({
     source: SUNRISE_DEFAULTS,
     page: 1,
     perPage: 100,
     categoryId: queryCategoryId,
+    ifModifiedSince,
     includeGallery: true,
   });
+
+  if (first.notModified) {
+    return {
+      notModified: true,
+      lastModified: first.lastModified ?? ifModifiedSince,
+      totalPages: 0,
+      filtered: [],
+      skipped: 0,
+      fetchedTotal: 0,
+    };
+  }
 
   const totalPages = first.totalPages ?? 1;
   const allItems = [...first.items];
@@ -151,7 +200,14 @@ async function fetchAllSupplierPages(categoryIds, concurrency = 5) {
     ? allItems.filter((item) => item.externalCategoryIds.some((cid) => activeSet.has(cid)))
     : allItems;
 
-  return { totalPages, filtered, skipped, fetchedTotal: allItems.length + skipped };
+  return {
+    notModified: false,
+    lastModified: first.lastModified ?? null,
+    totalPages,
+    filtered,
+    skipped,
+    fetchedTotal: allItems.length + skipped,
+  };
 }
 
 function buildEdgeCaller() {
@@ -199,6 +255,15 @@ function buildEdgeCaller() {
 }
 
 async function runPushApply(opts) {
+  const todayICT = getBangkokDateString();
+  const statePath = resolveStateFile(opts);
+  const prevState = readSyncState(statePath);
+
+  if (opts.dailyOnce && opts.mode !== "full" && prevState.lastSuccessDateICT === todayICT) {
+    console.log(`[sync-local] Already synced today (${todayICT} ICT); skipping.`);
+    return;
+  }
+
   const { supabaseUrl, callEdge } = buildEdgeCaller();
 
   // 1. Check already-mirrored images & remote source config
@@ -211,13 +276,30 @@ async function runPushApply(opts) {
     ? listRes.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
     : [115];
   const categoryIds = opts.categoryIds !== null ? opts.categoryIds : remoteActiveIds;
+  const scopeKey = categoryIds.length > 0 ? [...categoryIds].sort((a, b) => a - b).join(",") : "ALL";
+  const canCheck304 = opts.mode === "delta" && prevState.scope === scopeKey && Boolean(prevState.lastModifiedHeader);
 
   console.log(
-    `[sync-local] Push/Ingest mode | supplier=${opts.supplier} | categories=${categoryIds.length ? categoryIds.join(",") : "ALL"} | existing_images=${existingFilenames.size}`,
+    `[sync-local] Push/Ingest mode | supplier=${opts.supplier} | categories=${scopeKey} | existing_images=${existingFilenames.size}`,
   );
 
-  // 2. Pull catalog pages locally from partner API
-  const { totalPages, filtered, fetchedTotal } = await fetchAllSupplierPages(categoryIds, opts.concurrency);
+  // 2. Pull catalog pages locally from partner API (with 304 fast-path when unchanged)
+  const { notModified, lastModified, totalPages, filtered, fetchedTotal } = await fetchAllSupplierPages(
+    categoryIds,
+    opts.concurrency,
+    canCheck304 ? prevState.lastModifiedHeader : null,
+  );
+  if (notModified) {
+    writeSyncState(statePath, {
+      ...prevState,
+      lastSuccessDateICT: todayICT,
+      lastModifiedHeader: lastModified ?? prevState.lastModifiedHeader ?? null,
+      scope: scopeKey,
+      lastCheckedAt: new Date().toISOString(),
+    });
+    console.log("[sync-local] Source returned 304 Not Modified; skipping batch push.");
+    return;
+  }
   console.log(`[sync-local] Fetched ${filtered.length} sellable items (${totalPages} pages). Mirroring missing images...`);
 
   // 3. Deduplicate & mirror missing images locally -> upload_image
@@ -327,6 +409,13 @@ async function runPushApply(opts) {
     );
   }
 
+  writeSyncState(statePath, {
+    lastSuccessDateICT: todayICT,
+    lastModifiedHeader: lastModified ?? prevState.lastModifiedHeader ?? null,
+    scope: scopeKey,
+    lastSyncedAt: new Date().toISOString(),
+    lastRunId: finalResponse?.run_id ?? null,
+  });
   console.log("Push/Ingest sync complete:", JSON.stringify(finalResponse, null, 2));
 }
 
