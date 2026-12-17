@@ -41,10 +41,20 @@ function readBuildCatalog(): Promise<BuildCatalog> {
   return buildCatalog;
 }
 
+const PRERENDER_SKU_CAP = 200;
+
 export async function getPrerenderProductParams() {
   if (!isCatalogBuild()) return [];
   const { products } = await readBuildCatalog();
-  return [...new Set(products.map(product => normalizeSku(product.sku)).filter(Boolean))].map(sku => ({ sku }));
+  const hasSupplierItems = products.some((p) => p.spec?.is_supplier_item === true);
+  const coreOnly = products.filter((p) => p.spec?.is_supplier_item !== true);
+  const prioritized = [...coreOnly].sort((a, b) => (b.is_featured ? 1 : 0) - (a.is_featured ? 1 : 0));
+  const shouldCap =
+    Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.VERCEL) ||
+    products.length > 800 ||
+    hasSupplierItems;
+  const target = shouldCap ? prioritized.slice(0, PRERENDER_SKU_CAP) : prioritized;
+  return [...new Set(target.map(product => normalizeSku(product.sku)).filter(Boolean))].map(sku => ({ sku }));
 }
 
 export async function getPrerenderGroupParams() {

@@ -3,7 +3,7 @@ import { cache } from "react";
 import { getCategories, keywordsFromProducts } from "@/lib/products";
 import { getCategoryCatalog } from "@/lib/categoryCatalog";
 import { compactSeoTitle } from "@/lib/seo";
-import CategoryCatalogView from "@/components/CategoryCatalogView";
+import CategoryCatalogView, { getDescendantCategorySlugs } from "@/components/CategoryCatalogView";
 
 export const revalidate = 1800;
 export const dynamicParams = true;
@@ -28,7 +28,8 @@ export async function generateMetadata({
   const catalog = await readCatalog();
   const cat = catalog.categories.find((c) => c.slug === slug);
   if (!cat) return { title: "ไม่พบหมวดหมู่" };
-  const products = catalog.products.filter((p) => p.category_slug === slug);
+  const includedSlugs = getDescendantCategorySlugs(cat, catalog.categories);
+  const products = catalog.products.filter((p) => p.category_slug && includedSlugs.has(p.category_slug));
   return {
     title: compactSeoTitle(`${cat.name_th} – สินค้า`),
     description: `รวมสินค้าหมวด ${cat.name_th} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`,

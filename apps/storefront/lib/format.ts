@@ -20,3 +20,21 @@ export function effectivePrice(p: {
   const off = p.discount_type === "percent" ? (base * val) / 100 : val;
   return Math.max(0, base - off);
 }
+
+/** Max-Discount rule: take the greater of product discount or member tier discount (never stack). */
+export function effectiveTierPrice(
+  p: {
+    price: number;
+    discount_value?: number | null;
+    discount_type?: string | null;
+  },
+  tierDiscountPercent: number,
+): number {
+  const base = Number(p.price || 0);
+  if (base <= 0) return 0;
+  const salePrice = effectivePrice(p);
+  const productDiscountAmt = Math.max(0, base - salePrice);
+  const tierPct = Math.max(0, Number(tierDiscountPercent) || 0);
+  const tierDiscountAmt = (base * tierPct) / 100;
+  return Math.max(0, base - Math.max(productDiscountAmt, tierDiscountAmt));
+}

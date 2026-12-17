@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 import { effectivePrice, formatTHB } from "./format";
 import type { OrgInfo } from "./seo";
 import type { CatalogImageVariant } from "./catalogImages";
-import { resolveCatalogImageUrls } from "./catalogImageRepairs";
+import { resolveCatalogImageUrl, resolveCatalogImageUrls } from "./catalogImageRepairs";
 
 export interface SProduct {
   id: string;
@@ -35,9 +35,14 @@ export interface SProduct {
 }
 
 export interface SCategory {
+  id?: string;
+  parent_id?: string | null;
   slug: string;
   name_th: string;
   name_en: string | null;
+  description?: string | null;
+  icon?: string | null;
+  sort_order?: number | null;
 }
 
 export interface SGroup {
@@ -48,6 +53,8 @@ export interface SGroup {
 }
 
 const SELECT = "*";
+const LISTING_SELECT =
+  "id,sku,name_th,name_en,brand,unit,price,discount_value,discount_type,images,spec,is_featured,min_order_qty,category_slug,group_id,group_name,in_stock,stock_qty,updated_at";
 
 export function normalizeSku(sku: string): string {
   return sku
@@ -111,10 +118,23 @@ export async function getProductBySku(sku: string): Promise<SProduct | null> {
 }
 
 export async function getCategories(): Promise<SCategory[]> {
-  const read = () => readAll<SCategory>(() => supabase.from("categories").select("slug,name_th,name_en")
+  const read = () => readAll<SCategory>(() => supabase.from("categories")
+    .select("id,parent_id,slug,name_th,name_en,description,icon,sort_order")
     .eq("is_active", true).order("sort_order").order("id"));
   if (!isBuildPhase()) return read();
   return (buildCategoriesPromise ??= read());
+}
+
+/** Slim 1,000-row listing page for catalog/category caches (keeps each cache shard << 2 MB). */
+export async function getSlimListingPage(from: number, to: number): Promise<SProduct[]> {
+  const { data, error } = await supabase
+    .from("storefront_products")
+    .select(LISTING_SELECT)
+    .order("name_th")
+    .order("id")
+    .range(from, to);
+  if (error) throw new Error(`catalog_unavailable: ${error.message}`);
+  return ((data ?? []) as SProduct[]).map(slimPublicListingProduct);
 }
 
 export async function getProductsByCategory(slug: string): Promise<SProduct[]> {
@@ -221,6 +241,12 @@ export function productSummary(p: SProduct, orgName: string): string {
   return `${lead} เป็น${detectType(p.name_th)}${mats ? ` โดยรายการสินค้าระบุแท็กวัสดุ ${mats}` : ""} ควรยืนยันสเปกและความเข้ากันได้กับเครื่องมือก่อนสั่งซื้อ`;
 }
 
+function stockStatusText(p: SProduct): string {
+  const isSupplier = p.spec?.is_supplier_item === true;
+  if (p.in_stock) return isSupplier ? "มีสินค้าพร้อมจัดส่ง" : "มีสินค้าพร้อมส่ง";
+  return isSupplier ? "สินค้าสั่งจอง / สอบถามสต็อก" : "เป็นสินค้าสั่งผลิต";
+}
+
 /** Answer-first summary (≈40–60 words) — what the AI snippet should lift. */
 export function answerSummary(p: SProduct, orgName: string): string {
   const desc = (p.description_th || "").trim();
@@ -228,7 +254,7 @@ export function answerSummary(p: SProduct, orgName: string): string {
   const cat = p.category_name_th || p.group_name || "อุปกรณ์งานขัด/เจียร";
   const brand = p.brand ? `แบรนด์ ${p.brand} ` : "";
   const unit = p.unit || "ชิ้น";
-  const stock = p.in_stock ? "มีสินค้าพร้อมส่ง" : "เป็นสินค้าสั่งผลิต";
+  const stock = stockStatusText(p);
   const moq = p.min_order_qty && p.min_order_qty > 1 ? ` สั่งขั้นต่ำ ${p.min_order_qty} ${unit}` : "";
   return `${p.name_th} ${brand}เป็น${cat}คุณภาพจาก ${orgName} เหมาะสำหรับงานขัด เจียร ตัด ลอกสนิม และเก็บผิวชิ้นงานในอุตสาหกรรม ราคา ${formatTHB(effectivePrice(p))} ต่อ ${unit} (ยังไม่รวม VAT 7%) ${stock}${moq}.`;
 }
@@ -305,14 +331,16 @@ export function keywordsFromProducts(products: SProduct[], extra: string[] = [])
   return out.join(", ");
 }
 
-const PRIVATE_SPEC_KEY = /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|ต้นทุน|ราคาทุน|กำไร)/i;
+const PRIVATE_SPEC_KEY = /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|supplier[_-]?code|ต้นทุน|ราคาทุน|กำไร)/i;
+const HIDDEN_DISPLAY_SPEC_KEY = new Set(["is_supplier_item", "supplier_stock_mode", "supplier_code"]);
 const VALID_HOLE_PATTERNS = new Set(["none", "5", "6", "8", "multi"]);
 
 /** Internal editing metadata and nested objects are not customer specs. */
 export function publicSpecEntries(spec: SProduct["spec"]): [string, string][] {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return [];
   return Object.entries(spec).flatMap(([key, value]) => {
-    if (PRIVATE_SPEC_KEY.test(key.trim()) || !["string", "number", "boolean"].includes(typeof value)) return [];
+    const trimmedKey = key.trim();
+    if (PRIVATE_SPEC_KEY.test(trimmedKey) || HIDDEN_DISPLAY_SPEC_KEY.has(trimmedKey) || !["string", "number", "boolean"].includes(typeof value)) return [];
     const text = String(value).trim();
     return text ? [[key, text] as [string, string]] : [];
   });
@@ -348,14 +376,69 @@ function sanitizeStorefrontOptions(raw: unknown): Record<string, unknown> | unde
 
 function sanitizePublicProduct(product: SProduct): SProduct {
   const allowed = new Set(publicSpecEntries(product.spec).map(([key]) => key));
-  const cleanSpec = product.spec
+  const cleanSpec: Record<string, unknown> | null = product.spec
     ? Object.fromEntries(Object.entries(product.spec).filter(([key]) => allowed.has(key)))
     : null;
+  if (product.spec && typeof product.spec === "object" && !Array.isArray(product.spec)) {
+    if (typeof product.spec.is_supplier_item === "boolean" && cleanSpec) {
+      cleanSpec.is_supplier_item = product.spec.is_supplier_item;
+    }
+    if (typeof product.spec.supplier_stock_mode === "string" && product.spec.supplier_stock_mode.trim() && cleanSpec) {
+      cleanSpec.supplier_stock_mode = product.spec.supplier_stock_mode.trim();
+    }
+  }
   const sfOpts = sanitizeStorefrontOptions(product.spec?.storefront_options);
   return {
     ...product,
     images: resolveCatalogImageUrls(product.images),
     spec: sfOpts ? { ...(cleanSpec ?? {}), storefront_options: sfOpts } : cleanSpec,
+  };
+}
+
+function slimPublicListingProduct(product: SProduct): SProduct {
+  const firstImg = Array.isArray(product.images)
+    ? product.images.find((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : undefined;
+  const isSupplier = product.spec?.is_supplier_item === true;
+  const stockMode =
+    typeof product.spec?.supplier_stock_mode === "string" && product.spec.supplier_stock_mode.trim()
+      ? product.spec.supplier_stock_mode.trim()
+      : undefined;
+  const slimSpec =
+    isSupplier || stockMode
+      ? {
+          ...(isSupplier ? { is_supplier_item: true } : {}),
+          ...(stockMode ? { supplier_stock_mode: stockMode } : {}),
+        }
+      : null;
+
+  return {
+    id: product.id,
+    sku: product.sku,
+    name_th: product.name_th,
+    name_en: product.name_en ?? null,
+    description_th: null,
+    description_en: null,
+    brand: product.brand ?? null,
+    unit: product.unit ?? null,
+    price: product.price,
+    discount_value: product.discount_value ?? null,
+    discount_type: product.discount_type ?? null,
+    weight_kg: null,
+    images: firstImg ? [resolveCatalogImageUrl(firstImg)] : null,
+    spec: slimSpec,
+    tags: null,
+    feature_tags: null,
+    is_featured: Boolean(product.is_featured),
+    min_order_qty: product.min_order_qty ?? null,
+    category_slug: product.category_slug ?? null,
+    category_name_th: null,
+    category_name_en: null,
+    group_id: product.group_id ?? null,
+    group_name: product.group_name ?? null,
+    in_stock: Boolean(product.in_stock),
+    stock_qty: Number(product.stock_qty ?? 0),
+    updated_at: product.updated_at ?? null,
   };
 }
 
@@ -399,8 +482,8 @@ export function faqOf(p: SProduct, org: OrgInfo): { q: string; a: string }[] {
   faqs.push({
     q: `${name} มีพร้อมส่งหรือต้องสั่งผลิต?`,
     a: p.in_stock
-      ? `สถานะที่แสดงในระบบของ ${name} คือพร้อมขาย โปรดส่งคำขอใบเสนอราคาเพื่อให้ทีมงานยืนยันจำนวนและกำหนดส่งอีกครั้ง.`
-      : `สถานะที่แสดงในระบบของ ${name} คือสั่งผลิต/สั่งจอง ทีมงานจะตรวจสอบจำนวนและกำหนดส่งแล้วแจ้งกลับ.`,
+      ? `สถานะที่แสดงในระบบของ ${name} คือ${p.spec?.is_supplier_item === true ? "พร้อมจัดส่ง" : "พร้อมขาย"} โปรดส่งคำขอใบเสนอราคาเพื่อให้ทีมงานยืนยันจำนวนและกำหนดส่งอีกครั้ง.`
+      : `สถานะที่แสดงในระบบของ ${name} คือ${p.spec?.is_supplier_item === true ? "สั่งจอง / สอบถามสต็อก" : "สั่งผลิต/สั่งจอง"} ทีมงานจะตรวจสอบจำนวนและกำหนดส่งแล้วแจ้งกลับ.`,
   });
   // วิธีใช้งาน
   const usage = descriptionBullets(p).find(
@@ -457,8 +540,8 @@ export function productArticle(
   const price = formatTHB(effectivePrice(p));
   const cat = p.category_name_th || p.group_name || "วัสดุงานขัด/เจียร";
   const stockLine = p.in_stock
-    ? `สถานะที่แสดงในระบบคือพร้อมขาย โดยทีมงานจะยืนยันจำนวนและกำหนดส่งอีกครั้ง`
-    : `สถานะที่แสดงในระบบคือสั่งผลิต/สั่งจอง โดยทีมงานจะตรวจสอบจำนวนและกำหนดส่งแล้วแจ้งกลับ`;
+    ? `สถานะที่แสดงในระบบคือ${p.spec?.is_supplier_item === true ? "พร้อมจัดส่ง" : "พร้อมขาย"} โดยทีมงานจะยืนยันจำนวนและกำหนดส่งอีกครั้ง`
+    : `สถานะที่แสดงในระบบคือ${p.spec?.is_supplier_item === true ? "สั่งจอง / สอบถามสต็อก" : "สั่งผลิต/สั่งจอง"} โดยทีมงานจะตรวจสอบจำนวนและกำหนดส่งแล้วแจ้งกลับ`;
 
   let howto: string;
   if (/กระดาษทราย|จานทราย/.test(type)) {

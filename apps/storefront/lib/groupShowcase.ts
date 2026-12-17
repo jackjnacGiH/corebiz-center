@@ -2,6 +2,7 @@ import type { SGroup, SProduct } from "./products";
 import {
   buildFamilyShowcase,
   detectShowcaseFamily,
+  isNonSandpaperProductLike,
   MIRKA_GOLD_GROUP_ID,
   MIRKA_GOLD_SHOWCASE,
   VELCRO_HOLE_OPTIONS,
@@ -16,6 +17,7 @@ export {
   MIRKA_GOLD_SHOWCASE,
   VELCRO_HOLE_OPTIONS,
   detectShowcaseFamily,
+  isNonSandpaperProductLike,
   type GroupShowcaseConfig,
   type ShowcaseFamilyId,
   type ShowcaseFaqItem,
@@ -584,6 +586,19 @@ export function getGroupShowcase(
   const { ctx, sizes } = buildContext(groupOrId, products);
   const familyId = detectShowcaseFamily(groupOrId.name, ctx.brands, products);
   return buildFamilyShowcase(familyId, ctx, sizes);
+}
+
+export function shouldShowShowcaseInfographic(
+  showcase: Pick<GroupShowcaseConfig, "familyId" | "showInfographic">,
+  product?: Pick<SProduct, "name_th" | "name_en" | "group_name" | "category_slug" | "spec">,
+): boolean {
+  if (showcase.showInfographic === false || showcase.familyId === "universal-abrasive") {
+    return false;
+  }
+  if (product && isNonSandpaperProductLike(product.name_th, [product])) {
+    return false;
+  }
+  return true;
 }
 
 /**

@@ -13,12 +13,45 @@ import { catalogImageVariant } from "@/lib/catalogImages";
 
 const BRAND = "#0879BD";
 
-export function StockBadge({ inStock }: { inStock: boolean }) {
-  return inStock ? (
-    <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-semibold text-green-700">
-      ● พร้อมส่ง
-    </span>
-  ) : (
+export function isSupplierStockHidden(spec?: Record<string, unknown> | null): boolean {
+  if (!spec) return false;
+  const isSupplier = spec.is_supplier_item === true;
+  const mode = typeof spec.supplier_stock_mode === "string" ? spec.supplier_stock_mode : "";
+  return mode === "in_stock_unbounded" || (isSupplier && (mode === "exact" || !mode));
+}
+
+export function StockBadge({
+  inStock,
+  stockQty,
+  spec,
+}: {
+  inStock: boolean;
+  stockQty?: number;
+  spec?: Record<string, unknown> | null;
+}) {
+  const isSupplierItem = spec?.is_supplier_item === true;
+  const stockMode = typeof spec?.supplier_stock_mode === "string" ? spec.supplier_stock_mode : undefined;
+  const qty = typeof stockQty === "number" ? stockQty : inStock ? 1 : 0;
+
+  if (inStock && qty > 0) {
+    const isSupplierReady =
+      stockMode === "in_stock_unbounded" || (isSupplierItem && stockMode === "exact") || isSupplierItem;
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-semibold text-green-700">
+        {isSupplierReady ? "● พร้อมจัดส่ง" : "● พร้อมส่ง"}
+      </span>
+    );
+  }
+
+  if (isSupplierItem) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0879BD]">
+        ✦ สั่งจอง / สอบถามสต็อก
+      </span>
+    );
+  }
+
+  return (
     <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
       ✦ สั่งผลิต
     </span>
@@ -27,22 +60,40 @@ export function StockBadge({ inStock }: { inStock: boolean }) {
 
 export function Price({ p }: { p: SProduct }) {
   const eff = effectivePrice(p);
-  const discounted = eff < Number(p.price || 0);
+  const listPrice = Number(p.price || 0);
+  const discounted = eff < listPrice && listPrice > 0;
+  const savePct = discounted ? Math.round(((listPrice - eff) / listPrice) * 100) : 0;
   return (
-    <div className="flex items-baseline gap-2">
-      <span className="font-extrabold" style={{ color: BRAND }}>
+    <div className="flex items-baseline gap-1.5 flex-wrap">
+      <span className="font-extrabold tabular-nums" style={{ color: BRAND }}>
         {formatTHB(eff)}
       </span>
-      {discounted && (
-        <span className="text-sm text-neutral-400 line-through">{formatTHB(Number(p.price))}</span>
-      )}
       {p.unit && <span className="text-xs text-neutral-400">/ {p.unit}</span>}
+      {discounted && (
+        <>
+          <span className="text-xs text-neutral-400 line-through tabular-nums">{formatTHB(listPrice)}</span>
+          {savePct > 0 && (
+            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 leading-none">
+              -{savePct}%
+            </span>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-export function ProductCard({ p, priority = false }: { p: SProduct; priority?: boolean }) {
+export function ProductCard({
+  p,
+  priority = false,
+  cardImage,
+}: {
+  p: SProduct;
+  priority?: boolean;
+  cardImage?: ReturnType<typeof catalogImageVariant>;
+}) {
   const img = imagesOf(p)[0];
+  const hideQty = isSupplierStockHidden(p.spec);
   return (
     <div className="group relative rounded-xl border border-neutral-200 bg-white overflow-hidden hover:shadow-md transition">
       <Link href={`/p/${encodeURIComponent(p.sku.trim())}`} className="block">
@@ -51,7 +102,7 @@ export function ProductCard({ p, priority = false }: { p: SProduct; priority?: b
             <CatalogImage
               src={img}
               alt={p.name_th}
-              variant={catalogImageVariant(img)}
+              variant={cardImage ?? p.card_image ?? catalogImageVariant(img)}
               priority={priority}
               className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300"
             />
@@ -66,8 +117,8 @@ export function ProductCard({ p, priority = false }: { p: SProduct; priority?: b
           </h3>
           <Price p={p} />
           <div className="flex items-center gap-1.5 flex-wrap">
-            <StockBadge inStock={p.in_stock} />
-            {p.in_stock && p.stock_qty > 0 && (
+            <StockBadge inStock={p.in_stock} stockQty={p.stock_qty} spec={p.spec} />
+            {p.in_stock && p.stock_qty > 0 && !hideQty && (
               <span className="text-[11px] text-neutral-500">
                 พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {p.unit ?? "ชิ้น"}
               </span>
@@ -79,6 +130,7 @@ export function ProductCard({ p, priority = false }: { p: SProduct; priority?: b
         sku={p.sku}
         name={p.name_th}
         price={effectivePrice(p)}
+        listPrice={Number(p.price || 0)}
         unit={p.unit}
         image={img ?? null}
         moq={p.min_order_qty ?? 1}

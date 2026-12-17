@@ -16,6 +16,7 @@ import {
     Bot,
     BookOpen,
     Images,
+    CloudDownload,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n';
 import { cn } from '@/lib/utils';
@@ -54,6 +55,9 @@ const Sidebar: React.FC<SidebarProps> = ({
         { name: t.nav.dashboard, path: '/', icon: <LayoutDashboard size={20} /> },
         { name: t.nav.ecommerce, path: '/ecommerce', icon: <ShoppingCart size={20} /> },
         { name: t.nav.inventory, path: '/inventory', icon: <Package size={20} /> },
+        ...(['owner', 'admin', 'staff'].includes(role ?? '')
+            ? [{ name: t.nav.supplierSync, path: '/supplier-sync', icon: <CloudDownload size={20} /> }]
+            : []),
         { name: t.nav.imageStudio, path: '/image-studio', icon: <Images size={20} /> },
         { name: t.nav.orders, path: '/orders', icon: <Truck size={20} /> },
         ...(['owner', 'admin', 'staff'].includes(role ?? '') ? [{ name: t.shipping.title, path: '/shipping', icon: <Package size={20} /> }] : []),

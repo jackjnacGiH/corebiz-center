@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
-import { cloneElement } from "react";
-import Link from "next/link";
 import { imagesOf } from "@/lib/products";
 import { getCategoryCatalog } from "@/lib/categoryCatalog";
+import { catalogImageVariant } from "@/lib/catalogImages";
 import { ld, itemListLd, breadcrumbLd, SHOP } from "@/lib/seo";
 import { effectivePrice } from "@/lib/format";
-import { ProductCard, GroupCard, Breadcrumb } from "@/components/ui";
+import { Breadcrumb } from "@/components/ui";
 import SearchBox from "@/components/SearchBox";
-import CatalogGrid from "@/components/CatalogGrid";
+import ProductsCatalogClient, { type CatalogEntryItem } from "@/components/ProductsCatalogClient";
 
 export const revalidate = 1800;
 export const metadata: Metadata = {
@@ -27,6 +26,8 @@ export default async function ProductsCatalog() {
   const priceMin = new Map<string, number>();
   const priceMax = new Map<string, number>();
   const anyStock = new Map<string, boolean>();
+  const groupCategorySlugs = new Map<string, Set<string>>();
+
   for (const p of products) {
     if (!p.group_id) continue;
     counts.set(p.group_id, (counts.get(p.group_id) ?? 0) + 1);
@@ -38,34 +39,59 @@ export default async function ProductsCatalog() {
     priceMin.set(p.group_id, Math.min(priceMin.get(p.group_id) ?? Infinity, eff));
     priceMax.set(p.group_id, Math.max(priceMax.get(p.group_id) ?? -Infinity, eff));
     anyStock.set(p.group_id, (anyStock.get(p.group_id) ?? false) || p.in_stock);
+    if (p.category_slug) {
+      let slugs = groupCategorySlugs.get(p.group_id);
+      if (!slugs) {
+        slugs = new Set<string>();
+        groupCategorySlugs.set(p.group_id, slugs);
+      }
+      slugs.add(p.category_slug);
+    }
   }
   const visibleGroups = groups.filter((g) => (counts.get(g.id) ?? 0) > 0);
   const ungrouped = products.filter((p) => !p.group_id);
 
-  const entries: { key: string; sort: string; el: React.ReactElement<{ priority?: boolean }> }[] = [
-    ...visibleGroups.map((g) => ({
-      key: `g-${g.id}`,
-      sort: g.name,
-      el: (
-        <GroupCard
-          key={`g-${g.id}`}
-          id={g.id}
-          name={g.name}
-          cover={g.cover_image || coverFallback.get(g.id) || null}
-          count={counts.get(g.id) ?? 0}
-          priceMin={priceMin.get(g.id) ?? null}
-          priceMax={priceMax.get(g.id) ?? null}
-          inStock={anyStock.get(g.id) ?? false}
-        />
-      ),
-    })),
-    ...ungrouped.map((p) => ({
-      key: `p-${p.id}`,
-      sort: p.name_th,
-      el: <ProductCard key={`p-${p.id}`} p={p} />,
-    })),
+  const entries: CatalogEntryItem[] = [
+    ...visibleGroups.map((g): CatalogEntryItem => {
+      const cover = g.cover_image || coverFallback.get(g.id) || null;
+      return {
+        kind: "group",
+        key: `g-${g.id}`,
+        id: g.id,
+        name: g.name,
+        cover,
+        cardImage: catalogImageVariant(cover),
+        count: counts.get(g.id) ?? 0,
+        priceMin: priceMin.get(g.id) ?? null,
+        priceMax: priceMax.get(g.id) ?? null,
+        inStock: anyStock.get(g.id) ?? false,
+        categorySlugs: Array.from(groupCategorySlugs.get(g.id) ?? []),
+      };
+    }),
+    ...ungrouped.map((p): CatalogEntryItem => {
+      const img = imagesOf(p)[0] ?? null;
+      return {
+        kind: "product",
+        key: `p-${p.id}`,
+        id: p.id,
+        sku: p.sku,
+        name: p.name_th,
+        image: img,
+        cardImage: catalogImageVariant(img),
+        price: effectivePrice(p),
+        listPrice: Number(p.price || 0),
+        unit: p.unit,
+        inStock: p.in_stock,
+        stockQty: p.stock_qty,
+        isSupplierItem: p.spec?.is_supplier_item === true,
+        supplierStockMode:
+          typeof p.spec?.supplier_stock_mode === "string" ? p.spec.supplier_stock_mode : undefined,
+        moq: p.min_order_qty ?? 1,
+        categorySlug: p.category_slug,
+      };
+    }),
   ];
-  entries.sort((a, b) => a.sort.localeCompare(b.sort, "th"));
+  entries.sort((a, b) => a.name.localeCompare(b.name, "th"));
 
   return (
     <>
@@ -93,31 +119,7 @@ export default async function ProductsCatalog() {
           <SearchBox variant="page" />
         </div>
 
-        {categories.length > 0 && (
-          <section className="mt-6">
-            <div className="flex flex-wrap gap-2">
-              {categories.map((c) => (
-                <Link
-                  key={c.slug}
-                  href={`/c/${c.slug}`}
-                  className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm text-neutral-700 hover:border-[#1696F4] hover:text-[#1696F4] transition"
-                >
-                  {c.name_th}
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="mt-8">
-          <h2 className="text-lg font-bold text-neutral-900 mb-4">
-            รายการสินค้า{" "}
-            <span className="text-sm font-normal text-neutral-400">({entries.length} รายการ)</span>
-          </h2>
-          <CatalogGrid>
-            {entries.map((entry, index) => cloneElement(entry.el, { priority: index < 2 }))}
-          </CatalogGrid>
-        </section>
+        <ProductsCatalogClient entries={entries} categories={categories} />
       </main>
     </>
   );

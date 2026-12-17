@@ -17,6 +17,10 @@ import {
 import type { Category } from '../lib/database.types';
 import type { ProductWithInventory } from '../lib/api';
 import { uploadProductImage, deleteProductImage, validateImage } from '../lib/storage';
+import { useAuth } from '../lib/AuthProvider';
+import { canWrite } from '../lib/permissions';
+import { buildCategoryHierarchyOptions, isSupplierProduct } from '../lib/supplier-sync-api';
+import SupplierLinkCard from './SupplierLinkCard';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -172,6 +176,9 @@ function ProductModalForm({
     copyFromProduct,
     categories,
 }: ProductModalProps) {
+    const { profile } = useAuth();
+    const canEditSupplier = canWrite(profile?.role);
+    const categoryOptions = buildCategoryHierarchyOptions(categories);
     const isEdit = !!editingProduct;
     const isCopy = !isEdit && !!copyFromProduct;
     const isNew = !isEdit; // copy treated as "new product" for save flow
@@ -353,6 +360,15 @@ function ProductModalForm({
                                 <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
                                 <span>{err}</span>
                             </div>
+                        )}
+
+                        {isEdit && editingProduct && isSupplierProduct(editingProduct) && (
+                            <SupplierLinkCard
+                                productId={editingProduct.id}
+                                spec={editingProduct.spec}
+                                canEdit={canEditSupplier}
+                                compact
+                            />
                         )}
 
                         {isCopy && (
@@ -608,9 +624,9 @@ function ProductModalForm({
                                     }
                                 >
                                     <option value="">— ไม่ระบุ —</option>
-                                    {categories.map((c) => (
+                                    {categoryOptions.map((c) => (
                                         <option key={c.id} value={c.id}>
-                                            {c.name_th}
+                                            {c.label}
                                         </option>
                                     ))}
                                 </select>

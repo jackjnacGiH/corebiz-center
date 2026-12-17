@@ -67,37 +67,100 @@ export function getEffectivePrice(p: {
   return Math.max(0, base - off);
 }
 
+const POSTGREST_CHUNK_SIZE = 1000;
+
+async function fetchAllChunked<T>(
+  fetchPage: (from: number, to: number) => Promise<T[]>,
+  chunkSize = POSTGREST_CHUNK_SIZE,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += chunkSize) {
+    const batch = await fetchPage(from, from + chunkSize - 1);
+    all.push(...batch);
+    if (batch.length < chunkSize) break;
+  }
+  return all;
+}
+
+type RawProductWithRelations = Product & {
+  category: ProductWithInventory['category'];
+  group: ProductWithInventory['group'];
+  inventory: ProductWithInventory['inventory'];
+};
+
+function mapProductWithInventory(rows: RawProductWithRelations[]): ProductWithInventory[] {
+  return rows.map((p) => {
+    const inv = p.inventory ?? [];
+    const total = inv.reduce((acc, i) => acc + i.quantity, 0);
+    const low = inv.some((i) => i.quantity <= i.reorder_level);
+    // Find the freshest sync timestamp across this product's inventory rows.
+    // Sheet sync updates the default-warehouse row only, but if a product
+    // has multiple warehouses the latest-synced one is what we surface.
+    const synced = inv
+      .map((i) => i.last_synced_at)
+      .filter((t): t is string => !!t)
+      .sort()
+      .at(-1) ?? null;
+    return { ...p, total_quantity: total, low_stock: low, last_synced_at: synced };
+  });
+}
+
 export const productsApi = {
-  async list(): Promise<ProductWithInventory[]> {
-    const { data, error } = await supabase
-      .from('products')
-      .select(`
-        *,
-        category:categories(id,slug,name_th,name_en),
-        group:product_groups(id,name,cover_image,description),
-        inventory(id,warehouse_id,quantity,reserved,reorder_level,shelf,row_no,last_synced_at)
-      `)
-      .order('created_at', { ascending: false });
-    if (error) throw error;
-    const rows = (data ?? []) as unknown as Array<Product & {
-      category: ProductWithInventory['category'];
-      group: ProductWithInventory['group'];
-      inventory: ProductWithInventory['inventory'];
-    }>;
-    return rows.map(p => {
-      const inv = p.inventory ?? [];
-      const total = inv.reduce((acc, i) => acc + i.quantity, 0);
-      const low = inv.some(i => i.quantity <= i.reorder_level);
-      // Find the freshest sync timestamp across this product's inventory rows.
-      // Sheet sync updates the default-warehouse row only, but if a product
-      // has multiple warehouses the latest-synced one is what we surface.
-      const synced = inv
-        .map((i) => i.last_synced_at)
-        .filter((t): t is string => !!t)
-        .sort()
-        .at(-1) ?? null;
-      return { ...p, total_quantity: total, low_stock: low, last_synced_at: synced };
+  async listAllChunked(): Promise<ProductWithInventory[]> {
+    const rows = await fetchAllChunked<RawProductWithRelations>(async (from, to) => {
+      const { data, error } = await supabase
+        .from('products')
+        .select(`
+          *,
+          category:categories(id,slug,name_th,name_en),
+          group:product_groups(id,name,cover_image,description),
+          inventory(id,warehouse_id,quantity,reserved,reorder_level,shelf,row_no,last_synced_at)
+        `)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to);
+      if (error) throw error;
+      return (data ?? []) as unknown as RawProductWithRelations[];
     });
+    return mapProductWithInventory(rows);
+  },
+
+  async list(): Promise<ProductWithInventory[]> {
+    return this.listAllChunked();
+  },
+
+  async listPaginated(opts: { page?: number; pageSize?: number } = {}): Promise<{
+    items: ProductWithInventory[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const page = Math.max(1, opts.page ?? 1);
+    const pageSize = Math.min(500, Math.max(1, opts.pageSize ?? 100));
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+    const { data, error, count } = await supabase
+      .from('products')
+      .select(
+        `
+          *,
+          category:categories(id,slug,name_th,name_en),
+          group:product_groups(id,name,cover_image,description),
+          inventory(id,warehouse_id,quantity,reserved,reorder_level,shelf,row_no,last_synced_at)
+        `,
+        { count: 'exact' },
+      )
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (error) throw error;
+    const rows = (data ?? []) as unknown as RawProductWithRelations[];
+    return {
+      items: mapProductWithInventory(rows),
+      total: count ?? rows.length,
+      page,
+      pageSize,
+    };
   },
 
   async create(input: ProductInsert): Promise<Product> {
@@ -232,22 +295,25 @@ export interface ProductGroupWithStats extends ProductGroup {
 export const productGroupsApi = {
   /** All groups ordered by sort_order. Includes a quick member count. */
   async list(): Promise<ProductGroupWithStats[]> {
-    const { data, error } = await supabase
-      .from('product_groups')
-      .select(`
-        id, name, description, cover_image, sort_order, is_active,
-        created_at, updated_at,
-        products(id)
-      `)
-      .order('sort_order', { ascending: true })
-      .order('name', { ascending: true });
-    if (error) throw error;
-    // PostgREST resolves the implicit FK relationship via products.group_id.
-    // TS doesn't know the relation yet (generated types haven't been pulled),
-    // so we cast through unknown.
-    const rows = (data ?? []) as unknown as Array<
-      ProductGroup & { products: Array<{ id: string }> }
-    >;
+    type RawGroupRow = ProductGroup & { products: Array<{ id: string }> };
+    const rows = await fetchAllChunked<RawGroupRow>(async (from, to) => {
+      const { data, error } = await supabase
+        .from('product_groups')
+        .select(`
+          id, name, description, cover_image, sort_order, is_active,
+          created_at, updated_at,
+          products(id)
+        `)
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+      if (error) throw error;
+      // PostgREST resolves the implicit FK relationship via products.group_id.
+      // TS doesn't know the relation yet (generated types haven't been pulled),
+      // so we cast through unknown.
+      return (data ?? []) as unknown as RawGroupRow[];
+    });
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -1472,24 +1538,52 @@ export const dashboardApi = {
     const d30 = new Date(now.getTime() - 30 * 86400000).toISOString();
     const d60 = new Date(now.getTime() - 60 * 86400000).toISOString();
 
-    // Total revenue (all-time paid)
-    const [revenue, stock, newCustomers] = await Promise.all([
-      supabase.from('orders').select('total, payment_status, status, created_at'),
-      supabase.from('inventory').select('product_id, quantity, reorder_level'),
+    // Self-contained chunked reader (also keeps getKPI() standalone for VM unit tests)
+    const chunked = async <T,>(
+      fetchPage: (from: number, to: number) => Promise<T[]>,
+    ): Promise<T[]> => {
+      const size = 1000;
+      const all: T[] = [];
+      for (let from = 0; ; from += size) {
+        const batch = await fetchPage(from, from + size - 1);
+        all.push(...batch);
+        if (batch.length < size) break;
+      }
+      return all;
+    };
+
+    // Total revenue (all-time paid) & inventory low-stock scan (chunked beyond 1,000 rows)
+    const [revRows, lowStockRows, newCustomers] = await Promise.all([
+      chunked<{ total: number; payment_status: string; status: string; created_at: string }>(async (from, to) => {
+        const { data, error } = await supabase
+          .from('orders')
+          .select('total, payment_status, status, created_at')
+          .order('id', { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      }),
+      chunked<{ product_id: string; quantity: number; reorder_level: number }>(async (from, to) => {
+        const { data, error } = await supabase
+          .from('inventory')
+          .select('product_id, quantity, reorder_level')
+          .order('id', { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      }),
       supabase.from('customers').select('id', { count: 'exact', head: true }).gte('created_at', d30),
     ]);
-    const { data: revRows, error: revErr } = revenue;
-    if (revErr) throw revErr;
 
-    const allRevenue = (revRows ?? [])
+    const allRevenue = revRows
       .filter(r => r.payment_status === 'paid' && !['cancelled', 'returned'].includes(r.status))
       .reduce((acc, r) => acc + Number(r.total), 0);
 
-    const rev30 = (revRows ?? [])
+    const rev30 = revRows
       .filter(r => r.payment_status === 'paid' && !['cancelled', 'returned'].includes(r.status))
       .filter(r => r.created_at >= d30)
       .reduce((acc, r) => acc + Number(r.total), 0);
-    const rev30prev = (revRows ?? [])
+    const rev30prev = revRows
       .filter(r => r.payment_status === 'paid' && !['cancelled', 'returned'].includes(r.status))
       .filter(r => r.created_at >= d60 && r.created_at < d30)
       .reduce((acc, r) => acc + Number(r.total), 0);
@@ -1499,16 +1593,13 @@ export const dashboardApi = {
       : (rev30 > 0 ? 100 : 0);
 
     // Active orders
-    const activeCount = (revRows ?? [])
+    const activeCount = revRows
       .filter(r => ['pending', 'processing', 'shipped'].includes(r.status))
       .length;
 
     // Low stock — query distinct products with any inventory <= reorder_level
-    const { data: lowStockRows, error: lsErr } = stock;
-    if (lsErr) throw lsErr;
-
     const lowProducts = new Set<string>();
-    for (const inv of lowStockRows ?? []) {
+    for (const inv of lowStockRows) {
       if (inv.quantity <= inv.reorder_level) lowProducts.add(inv.product_id);
     }
 

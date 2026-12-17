@@ -6,10 +6,14 @@ import CatalogImage from "@/components/CatalogImage";
 import { HolePatternIcon } from "@/components/GroupShowcase";
 import TierPrice from "@/components/TierPrice";
 import AddToCartButton from "@/components/cart/AddToCartButton";
-import { StockBadge } from "@/components/ui";
+import { isSupplierStockHidden, StockBadge } from "@/components/ui";
 import type { CatalogImageVariant } from "@/lib/catalogImages";
 import { effectivePrice, formatTHB } from "@/lib/format";
-import { resolveProductOptionPicker, type GroupShowcaseConfig } from "@/lib/groupShowcase";
+import {
+  resolveProductOptionPicker,
+  shouldShowShowcaseInfographic,
+  type GroupShowcaseConfig,
+} from "@/lib/groupShowcase";
 import type { SProduct } from "@/lib/products";
 
 const BRAND = "#1696F4";
@@ -62,6 +66,10 @@ export default function ProductShowcaseDetails({
   const [activeLayerIndex, setActiveLayerIndex] = useState<number>(0);
   const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "");
   const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
+  const isSupplierItem = product.spec?.is_supplier_item === true;
+  const hideSupplierQty = isSupplierStockHidden(product.spec);
+  const showInfographic = shouldShowShowcaseInfographic(showcase, product);
+  const imageSourceLabel = isSupplierItem ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC";
 
   const slides: ProductSlide[] = useMemo(() => {
     const out: ProductSlide[] = [];
@@ -73,20 +81,22 @@ export default function ProductShowcaseDetails({
         id: "hero-0",
         label: "รูปสินค้าจริง",
         title: product.name_th,
-        source: "ภาพจริงจากคลัง JNAC",
+        source: imageSourceLabel,
         src: images[0].src,
         variant: images[0].variant,
       });
     }
 
-    out.push({
-      id: "infographic",
-      label: "อินโฟกราฟิก",
-      title: showcase.infographicCaption,
-      source: showcase.infographicSourceLabel,
-      src: showcase.infographicSrc,
-    });
-    seen.add(showcase.infographicSrc);
+    if (showInfographic) {
+      out.push({
+        id: "infographic",
+        label: "อินโฟกราฟิก",
+        title: showcase.infographicCaption,
+        source: showcase.infographicSourceLabel,
+        src: showcase.infographicSrc,
+      });
+      seen.add(showcase.infographicSrc);
+    }
 
     images.slice(1).forEach((img, idx) => {
       if (!img.src || seen.has(img.src)) return;
@@ -95,14 +105,22 @@ export default function ProductShowcaseDetails({
         id: `img-${idx + 1}`,
         label: `รูปที่ ${idx + 2}`,
         title: `${product.name_th} — รูปที่ ${idx + 2}`,
-        source: "ภาพจริงจากคลัง JNAC",
+        source: imageSourceLabel,
         src: img.src,
         variant: img.variant,
       });
     });
 
     return out.slice(0, 6);
-  }, [images, product.name_th, showcase.infographicCaption, showcase.infographicSourceLabel, showcase.infographicSrc]);
+  }, [
+    images,
+    imageSourceLabel,
+    product.name_th,
+    showInfographic,
+    showcase.infographicCaption,
+    showcase.infographicSourceLabel,
+    showcase.infographicSrc,
+  ]);
 
   const currentSlide = slides[activeSlideIndex] ?? slides[0];
   const activeLayer = showcase.layers[activeLayerIndex] ?? showcase.layers[0];
@@ -173,7 +191,7 @@ export default function ProductShowcaseDetails({
               <span className="text-neutral-300">ไม่มีรูปสินค้า</span>
             )}
             <span className="pointer-events-none absolute top-4 left-4">
-              <StockBadge inStock={product.in_stock} />
+              <StockBadge inStock={product.in_stock} stockQty={product.stock_qty} spec={product.spec} />
             </span>
             {currentSlide && (
               <button
@@ -293,17 +311,21 @@ export default function ProductShowcaseDetails({
             </div>
 
             <p className="text-sm font-medium">
-              {product.in_stock ? (
+              {product.in_stock && product.stock_qty > 0 ? (
                 <span className="text-green-700">
-                  ● พร้อมขาย {product.stock_qty.toLocaleString("en-US")} {unit}
+                  {hideSupplierQty
+                    ? "● พร้อมจัดส่ง"
+                    : `● พร้อมขาย ${product.stock_qty.toLocaleString("en-US")} ${unit}`}
                 </span>
+              ) : isSupplierItem ? (
+                <span className="text-[#0879BD]">✦ สั่งจอง / สอบถามสต็อก (ยืนยันกำหนดส่งในใบเสนอราคา)</span>
               ) : (
                 <span className="text-amber-700">✦ สั่งผลิต (ผลิตตามคำสั่งซื้อ)</span>
               )}
             </p>
 
             {/* Member price by customer tier (client-side; guests see nothing) */}
-            <TierPrice price={effPrice} />
+            <TierPrice product={product} price={effPrice} />
 
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-100 text-xs">
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
@@ -417,6 +439,7 @@ export default function ProductShowcaseDetails({
               sku={product.sku}
               name={product.name_th}
               price={effPrice}
+              listPrice={listPrice}
               unit={product.unit}
               image={images[0]?.src ?? null}
               moq={moq}
@@ -465,18 +488,21 @@ export default function ProductShowcaseDetails({
         </div>
       </div>
 
-      {/* SECTION 2: INTERACTIVE 4-LAYER CUTAWAY + STUDIO INFOGRAPHIC */}
+      {/* SECTION 2: INTERACTIVE 4-LAYER CUTAWAY + STUDIO INFOGRAPHIC (guarded for non-sandpaper items) */}
       <section className="space-y-5">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-[#0879BD]">
-            TECHNICAL OVERVIEW · โครงสร้างและสเปกเชิงภาพ
+            TECHNICAL OVERVIEW · {showInfographic ? "โครงสร้างและสเปกเชิงภาพ" : "ข้อมูลการใช้งานและคำแนะนำ"}
           </p>
           <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 mt-1">
-            โครงสร้าง 4 ชั้นและการใช้งาน {product.name_th}
+            {showInfographic
+              ? `โครงสร้าง 4 ชั้นและการใช้งาน ${product.name_th}`
+              : `ลักษณะงานที่รองรับและคำแนะนำ ${product.name_th}`}
           </h2>
         </div>
 
-        <div className="grid lg:grid-cols-12 gap-5">
+        {showInfographic && (
+          <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -597,7 +623,8 @@ export default function ProductShowcaseDetails({
               />
             </button>
           </div>
-        </div>
+          </div>
+        )}
 
         {/* Substrates + Application Tips */}
         <div className="grid lg:grid-cols-12 gap-5">

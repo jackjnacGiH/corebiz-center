@@ -32,7 +32,7 @@ import SearchBox from "@/components/SearchBox";
 import Link from "next/link";
 import { findComparisonsForText } from "@/lib/comparisons";
 import { getProductCrossSiteGuide } from "@/lib/crossSiteGuides";
-import { getProductShowcase } from "@/lib/groupShowcase";
+import { getProductShowcase, shouldShowShowcaseInfographic } from "@/lib/groupShowcase";
 
 export const revalidate = 1800;
 export const dynamicParams = true;
@@ -54,9 +54,10 @@ export async function generateMetadata({
   const title = compactSeoTitle(`${p.name_th}${p.brand ? ` (${p.brand})` : ""}`);
   const imgs = imagesOf(p);
   const showcase = getProductShowcase(p);
+  const infographicUrl = shouldShowShowcaseInfographic(showcase, p) ? `${SHOP}${showcase.infographicSrc}` : null;
   const ogImages = Array.from(
     new Set(
-      [imgs[0], `${SHOP}${showcase.infographicSrc}`].filter(
+      [imgs[0], infographicUrl].filter(
         (x): x is string => typeof x === "string" && x.trim().length > 0,
       ),
     ),
@@ -166,7 +167,14 @@ export default async function ProductPage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={ld(productLd(p, org, specs, [`${SHOP}${showcase.infographicSrc}`]))}
+        dangerouslySetInnerHTML={ld(
+          productLd(
+            p,
+            org,
+            specs,
+            shouldShowShowcaseInfographic(showcase, p) ? [`${SHOP}${showcase.infographicSrc}`] : [],
+          ),
+        )}
       />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(faqLd(faqs))} />
       <script type="application/ld+json" dangerouslySetInnerHTML={ld(breadcrumbLd(crumbLdItems))} />

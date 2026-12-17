@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useCart } from "./CartProvider";
-import { formatTHB } from "@/lib/format";
+import { effectiveTierPrice, formatTHB } from "@/lib/format";
 import { hasStoredSupabaseSession, SUPABASE_AUTH_STORAGE_KEY } from "@/lib/has-browser-session";
 
 const BRAND = "#1696F4";
@@ -107,8 +107,25 @@ function CartDrawerPanel() {
     return () => { live = false; };
   }, [open, profileVersion]);
 
-  const vat = Math.round(subtotal * 0.07 * 100) / 100;
-  const total = subtotal + vat;
+  const tierSubtotal =
+    memberPct > 0
+      ? items.reduce((sum, it) => {
+          const base = it.listPrice && it.listPrice > it.price ? it.listPrice : it.price;
+          const netUnit = effectiveTierPrice(
+            {
+              price: base,
+              discount_value: Math.max(0, base - it.price),
+              discount_type: "fixed",
+            },
+            memberPct,
+          );
+          return sum + netUnit * it.qty;
+        }, 0)
+      : subtotal;
+  const memberExtraDiscount = Math.max(0, Math.round((subtotal - tierSubtotal) * 100) / 100);
+  const netSubtotal = Math.max(0, subtotal - memberExtraDiscount);
+  const vat = Math.round(netSubtotal * 0.07 * 100) / 100;
+  const total = netSubtotal + vat;
 
   async function submit() {
     setErr(null);
@@ -272,6 +289,12 @@ function CartDrawerPanel() {
             <div className="flex justify-between text-sm text-neutral-600">
               <span>ยอดรวมสินค้า</span><span className="tabular-nums">{formatTHB(subtotal)}</span>
             </div>
+            {memberExtraDiscount > 0 && (
+              <div className="flex justify-between text-sm text-emerald-700 font-medium">
+                <span>ส่วนลดสมาชิก {memberTier} (−{memberPct}%)</span>
+                <span className="tabular-nums">−{formatTHB(memberExtraDiscount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-sm text-neutral-600">
               <span>ภาษีมูลค่าเพิ่ม 7%</span><span className="tabular-nums">{formatTHB(vat)}</span>
             </div>
@@ -280,7 +303,9 @@ function CartDrawerPanel() {
             </div>
             {memberPct > 0 && (
               <p className="text-[11px] text-emerald-700 text-center">
-                🏅 สมาชิก {memberTier}: ส่วนลด {memberPct}% จะถูกหักให้ในใบเสนอราคาอัตโนมัติ
+                {memberExtraDiscount > 0
+                  ? `🏅 สมาชิก ${memberTier}: คำนวณส่วนลดสูงสุด (−${memberPct}%) ให้ในใบเสนอราคาอัตโนมัติ`
+                  : `🏅 สมาชิก ${memberTier} (−${memberPct}%): สินค้าในตะกร้าได้รับส่วนลดพิเศษมากกว่าสิทธิ์สมาชิกแล้ว`}
               </p>
             )}
             <button

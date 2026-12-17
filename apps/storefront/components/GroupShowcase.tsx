@@ -16,8 +16,10 @@ import {
   buildShowcaseMatrix,
   extractProductBullets,
   resolveProductOptionPicker,
+  shouldShowShowcaseInfographic,
   sortShowcaseVariants,
 } from "@/lib/groupShowcase";
+import { isSupplierStockHidden } from "@/components/ui";
 import type { SGroup, SProduct } from "@/lib/products";
 
 type GallerySlide = {
@@ -36,12 +38,32 @@ function stageForVariant(stages: ShowcaseGritStage[], v: ParsedGroupVariant): Sh
   return stages.find((s) => v.grit >= s.range[0] && v.grit <= s.range[1]) ?? null;
 }
 
-function VariantStockBadge({ inStock }: { inStock: boolean }) {
-  return inStock ? (
-    <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 shadow-sm">
-      ● พร้อมส่ง
-    </span>
-  ) : (
+function VariantStockBadge({
+  inStock,
+  stockQty,
+  spec,
+}: {
+  inStock: boolean;
+  stockQty?: number;
+  spec?: Record<string, unknown> | null;
+}) {
+  const isSupplier = spec?.is_supplier_item === true;
+  const qty = typeof stockQty === "number" ? stockQty : inStock ? 1 : 0;
+  if (inStock && qty > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 shadow-sm">
+        {isSupplier || spec?.supplier_stock_mode === "in_stock_unbounded" ? "● พร้อมจัดส่ง" : "● พร้อมส่ง"}
+      </span>
+    );
+  }
+  if (isSupplier) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-[#0879BD] shadow-sm">
+        ✦ สั่งจอง / สอบถามสต็อก
+      </span>
+    );
+  }
+  return (
     <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 shadow-sm">
       ✦ สั่งผลิต
     </span>
@@ -173,6 +195,8 @@ export default function GroupShowcase({
     );
   }, [sizeVariants, selectedRowKey, variants]);
 
+  const groupShowInfographic = shouldShowShowcaseInfographic(showcase, products[0]);
+
   const slides: GallerySlide[] = useMemo(() => {
     const out: GallerySlide[] = [];
     const seenSrc = new Set<string>();
@@ -189,20 +213,22 @@ export default function GroupShowcase({
           matrix.sizes.length > 1
             ? `รูปสินค้าจริงขนาด ${selectedLabel}`
             : `รูปสินค้าจริง ${group.name}`,
-        source: "ภาพจริงจากคลัง JNAC",
+        source: primarySizeRep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
         src,
         variant: primarySizeRep.product.card_image,
       });
     }
 
-    out.push({
-      id: "infographic",
-      label: "อินโฟกราฟิก",
-      title: showcase.infographicCaption,
-      source: showcase.infographicSourceLabel,
-      src: showcase.infographicSrc,
-    });
-    seenSrc.add(showcase.infographicSrc);
+    if (groupShowInfographic) {
+      out.push({
+        id: "infographic",
+        label: "อินโฟกราฟิก",
+        title: showcase.infographicCaption,
+        source: showcase.infographicSourceLabel,
+        src: showcase.infographicSrc,
+      });
+      seenSrc.add(showcase.infographicSrc);
+    }
 
     for (const sz of matrix.sizes) {
       if (sz === selectedSize) continue;
@@ -215,7 +241,7 @@ export default function GroupShowcase({
           id: `size-${sz}`,
           label: `${lbl} จริง`,
           title: `รูปสินค้าจริงขนาด ${lbl}`,
-          source: "ภาพจริงจากคลัง JNAC",
+          source: rep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
           src,
           variant: rep.product.card_image,
         });
@@ -233,7 +259,7 @@ export default function GroupShowcase({
           id: `detail-${detailCount}`,
           label: `รูปเพิ่มเติม ${detailCount}`,
           title: `${group.name} — ภาพประกอบที่ ${detailCount}`,
-          source: "ภาพประกอบจากคลัง JNAC",
+          source: v.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพประกอบจากคลัง JNAC",
           src: img,
         });
         if (detailCount >= 3 || out.length >= 6) break;
@@ -242,7 +268,7 @@ export default function GroupShowcase({
     }
 
     return out;
-  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, showcase, group.name]);
+  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, showcase, group.name, groupShowInfographic]);
 
   if (!activeVariant) return null;
 
@@ -317,6 +343,7 @@ export default function GroupShowcase({
         sku: p.sku,
         name: p.name_th,
         price: effPrice,
+        listPrice,
         unit: p.unit,
         image: p.images?.[0] ?? null,
         moq,
@@ -339,6 +366,7 @@ export default function GroupShowcase({
         sku: target.sku,
         name: target.name_th,
         price: effectivePrice(target),
+        listPrice: Number(target.price || 0),
         unit: target.unit,
         image: target.images?.[0] ?? null,
         moq: targetMoq,
@@ -390,7 +418,7 @@ export default function GroupShowcase({
                     : `ขนาด ${activeVariant.sizeLabel}`}
                 </span>
               )}
-              <VariantStockBadge inStock={p.in_stock} />
+              <VariantStockBadge inStock={p.in_stock} stockQty={p.stock_qty} spec={p.spec} />
             </div>
 
             {currentSlide && (
@@ -496,9 +524,15 @@ export default function GroupShowcase({
             </div>
 
             <p className="text-xs font-medium">
-              {p.in_stock ? (
+              {p.in_stock && p.stock_qty > 0 ? (
                 <span className="text-green-700">
-                  ● พร้อมขาย {p.stock_qty.toLocaleString("en-US")} {unit}
+                  {isSupplierStockHidden(p.spec)
+                    ? "● พร้อมจัดส่ง"
+                    : `● พร้อมขาย ${p.stock_qty.toLocaleString("en-US")} ${unit}`}
+                </span>
+              ) : p.spec?.is_supplier_item === true ? (
+                <span className="text-[#0879BD]">
+                  ✦ สั่งจอง / สอบถามสต็อก (ยืนยันราคาและกำหนดส่งในใบเสนอราคา)
                 </span>
               ) : (
                 <span className="text-amber-700">
@@ -507,7 +541,7 @@ export default function GroupShowcase({
               )}
             </p>
 
-            <TierPrice price={effPrice} />
+            <TierPrice product={p} price={effPrice} />
 
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-100 text-xs">
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-2.5">
@@ -815,22 +849,26 @@ export default function GroupShowcase({
         </div>
       </section>
 
-      {/* SECTION 2: VISUAL SPEC INFOGRAPHICS */}
+      {/* SECTION 2: VISUAL SPEC INFOGRAPHICS (guarded for non-sandpaper items) */}
       <section className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#0879BD]">
-              TECHNICAL OVERVIEW · สเปกเชิงภาพเข้าใจง่าย
+              TECHNICAL OVERVIEW · {groupShowInfographic ? "สเปกเชิงภาพเข้าใจง่าย" : "ข้อมูลการใช้งานและคำแนะนำ"}
             </p>
             <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 mt-1">
-              โครงสร้างและวิธีเลือกใช้ {group.name}
+              {groupShowInfographic
+                ? `โครงสร้างและวิธีเลือกใช้ ${group.name}`
+                : `ลักษณะงานที่รองรับและคำแนะนำ ${group.name}`}
             </h2>
           </div>
-          <span className="text-xs text-neutral-500">คลิกแต่ละส่วนเพื่อดูรายละเอียด</span>
+          {groupShowInfographic && (
+            <span className="text-xs text-neutral-500">คลิกแต่ละส่วนเพื่อดูรายละเอียด</span>
+          )}
         </div>
 
-        {/* 4-Layer Cutaway SVG + Infographic Photo */}
-        <div className="grid lg:grid-cols-12 gap-5">
+        {groupShowInfographic && (
+          <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -952,7 +990,8 @@ export default function GroupShowcase({
               />
             </button>
           </div>
-        </div>
+          </div>
+        )}
 
         {/* Grit Spectrum Filter Cards */}
         {showcase.gritStages.length > 1 && (

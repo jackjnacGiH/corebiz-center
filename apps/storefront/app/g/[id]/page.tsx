@@ -11,7 +11,7 @@ import ProductViews from "@/components/ProductViews";
 import GroupShowcase from "@/components/GroupShowcase";
 import SearchBox from "@/components/SearchBox";
 import { getGroupCrossSiteGuide } from "@/lib/crossSiteGuides";
-import { getGroupShowcase } from "@/lib/groupShowcase";
+import { getGroupShowcase, shouldShowShowcaseInfographic } from "@/lib/groupShowcase";
 import { catalogImageVariant } from "@/lib/catalogImages";
 
 export const revalidate = 1800;
@@ -35,10 +35,11 @@ export async function generateMetadata({
     `รวมสินค้ากลุ่ม ${group.name} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`;
   const title = compactSeoTitle(`${group.name} – กลุ่มสินค้า`);
   const showcase = products.length > 0 ? getGroupShowcase(group, products) : null;
+  const showInfographic = showcase ? shouldShowShowcaseInfographic(showcase, products[0]) : false;
   const ogImages = Array.from(
     new Set(
       [
-        showcase ? `${SHOP}${showcase.infographicSrc}` : null,
+        showInfographic && showcase ? `${SHOP}${showcase.infographicSrc}` : null,
         group.cover_image,
         ...products.flatMap((p) => (Array.isArray(p.images) ? p.images : [])),
       ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
@@ -90,7 +91,9 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
             group,
             products,
             org,
-            showcase ? [`${SHOP}${showcase.infographicSrc}`] : [],
+            showcase && shouldShowShowcaseInfographic(showcase, products[0])
+              ? [`${SHOP}${showcase.infographicSrc}`]
+              : [],
           ),
         )}
       />
