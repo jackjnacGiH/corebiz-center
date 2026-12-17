@@ -34,3 +34,6 @@ apps/jnac-admin-chat/data/*.jsonl
 # Database backup dumps (scripts/backup-db.sh) — never commit data/credentials
 /backups/
 *.sql.gz
+
+# Local supplier sync runtime state & logs
+output/supplier-sync-logs/
