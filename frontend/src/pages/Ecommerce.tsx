@@ -41,6 +41,12 @@ import { swrList, CK, hasCache } from '../lib/cache';
 import ProductImagePreview from '../components/ProductImagePreview';
 import type { PreviewLine } from '../components/QuotePreviewPanel';
 import DeferredContent from '../components/DeferredContent';
+import EcommerceGroupSelector, { HolePatternIcon } from '../components/EcommerceGroupSelector';
+import {
+  cartLineKey,
+  formatCartProductName,
+  resolveEcommerceOptionPicker,
+} from '../lib/ecommerceCatalogSelector';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 
 const CustomerPickerModal = lazy(() => import('../components/CustomerPickerModal'));
@@ -57,6 +63,12 @@ interface CartItem {
    * Shows a clear badge in cart + carries through to the quote.
    */
   madeToOrder?: boolean;
+  /**
+   * Selected Step 3 option label (e.g. hole pattern 'ไม่มีรู', '5 รู', '6 รู',
+   * '8 รู', 'Multi-hole', or custom inventory choice), carried in parentheses
+   * onto `product_name` when saving the quotation.
+   */
+  optionNote?: string;
 }
 
 // Reuse locale formatters across rows and filter renders.
@@ -384,20 +396,29 @@ export default function Ecommerce() {
     prevCartCountRef.current = cartCount;
   }, [cartCount]);
 
-  function addToCart(p: ProductWithInventory, opts?: { madeToOrder?: boolean }) {
+  function addToCart(
+    p: ProductWithInventory,
+    opts?: { madeToOrder?: boolean; qty?: number; optionNote?: string },
+  ) {
     const mto = opts?.madeToOrder ?? false;
+    const addQty = Math.max(1, Math.min(999999, Math.floor(opts?.qty ?? 1) || 1));
+    const resolvedOption =
+      opts?.optionNote !== undefined
+        ? opts.optionNote.trim() || undefined
+        : resolveEcommerceOptionPicker(p, p.group?.name)?.options[0]?.label;
+    const targetKey = cartLineKey(p.id, mto, resolvedOption);
+
     setCart(prev => {
-      // Treat in-stock and made-to-order as separate cart lines so the
-      // badge + the note carried into the quote stay accurate.
-      const existing = prev.find(i => i.product.id === p.id && (i.madeToOrder ?? false) === mto);
+      // Treat in-stock, made-to-order, and distinct options as separate cart lines.
+      const existing = prev.find(i => cartLineKey(i.product.id, !!i.madeToOrder, i.optionNote) === targetKey);
       if (existing) {
         return prev.map(i =>
-          i.product.id === p.id && (i.madeToOrder ?? false) === mto
-            ? { ...i, qty: i.qty + 1 }
+          cartLineKey(i.product.id, !!i.madeToOrder, i.optionNote) === targetKey
+            ? { ...i, qty: Math.min(999999, i.qty + addQty) }
             : i,
         );
       }
-      return [...prev, { product: p, qty: 1, madeToOrder: mto }];
+      return [...prev, { product: p, qty: addQty, madeToOrder: mto, optionNote: resolvedOption }];
     });
   }
 
@@ -450,14 +471,15 @@ export default function Ecommerce() {
     window.setTimeout(() => flyer.remove(), 700);
   }
 
-  /** Combined helper bound to every + / + สั่งผลิต button. */
+  /** Combined helper bound to every + / + สั่งผลิต button and group selector. */
   function handleAddClick(
     evt: ReactMouseEvent<HTMLButtonElement>,
     p: ProductWithInventory,
     mto: boolean,
+    extra?: { qty?: number; optionNote?: string },
   ) {
     flyToCart(evt, p, mto);
-    addToCart(p, { madeToOrder: mto });
+    addToCart(p, { madeToOrder: mto, qty: extra?.qty, optionNote: extra?.optionNote });
   }
 
   /**
@@ -681,6 +703,26 @@ export default function Ecommerce() {
     setCart(prev => prev.filter((_, i) => i !== idx));
   }
 
+  function updateItemOption(idx: number, nextOption: string) {
+    const cleanOption = nextOption.trim() || undefined;
+    setCart(prev => {
+      const target = prev[idx];
+      if (!target) return prev;
+      const nextKey = cartLineKey(target.product.id, !!target.madeToOrder, cleanOption);
+      const mergeIdx = prev.findIndex(
+        (line, i) => i !== idx && cartLineKey(line.product.id, !!line.madeToOrder, line.optionNote) === nextKey,
+      );
+      if (mergeIdx >= 0) {
+        return prev
+          .map((line, i) =>
+            i === mergeIdx ? { ...line, qty: Math.min(999999, line.qty + target.qty) } : line,
+          )
+          .filter((_, i) => i !== idx);
+      }
+      return prev.map((line, i) => (i === idx ? { ...line, optionNote: cleanOption } : line));
+    });
+  }
+
   async function pickQuoteCustomer(c: Customer | null) {
     setQuoteCustomer(c);
     setQuoteBenefit(null);
@@ -701,8 +743,8 @@ export default function Ecommerce() {
     const unit = getEffectivePrice(i.product);
     const mto = !!i.madeToOrder || i.qty > i.product.total_quantity;
     return {
-      id: i.product.id, sku: i.product.sku,
-      name: (mto ? '[สั่งผลิต] ' : '') + i.product.name_th,
+      id: cartLineKey(i.product.id, mto, i.optionNote), sku: i.product.sku,
+      name: formatCartProductName(i.product.name_th, { madeToOrder: mto, optionNote: i.optionNote }),
       qty: i.qty, unit, unitLabel: i.product.unit, lineDisc: 0, total: unit * i.qty, mto,
     };
   }), [cart]);
@@ -743,7 +785,10 @@ export default function Ecommerce() {
         items: cart.map(i => ({
           product_id: i.product.id,
           sku: i.product.sku,
-          product_name: isLineMto(i) ? `[สั่งผลิต] ${i.product.name_th}` : i.product.name_th,
+          product_name: formatCartProductName(i.product.name_th, {
+            madeToOrder: isLineMto(i),
+            optionNote: i.optionNote,
+          }),
           quantity: i.qty,
           unit_price: getEffectivePrice(i.product),
           unit: i.product.unit,
@@ -1130,6 +1175,24 @@ export default function Ecommerce() {
                       // wrap to new rows instead of cramming into one.
                       memberGridCls="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5"
                       renderMember={renderMiniCard}
+                      selectorPanel={
+                        <EcommerceGroupSelector
+                          group={group}
+                          members={members}
+                          getEffectivePrice={getEffectivePrice}
+                          discountBadge={discountBadge}
+                          getHeroImage={getHeroImage}
+                          storefrontShowcaseUrl={storefrontShowcaseUrl}
+                          formatCurrency={formatCurrency}
+                          formatNumber={formatNumber}
+                          onAdd={(evt, product, opts) =>
+                            handleAddClick(evt, product, opts.madeToOrder, {
+                              qty: opts.qty,
+                              optionNote: opts.optionNote,
+                            })
+                          }
+                        />
+                      }
                     />
                   </div>,
                 ];
@@ -1178,6 +1241,24 @@ export default function Ecommerce() {
                       // wrap to new rows instead of cramming into one.
                       memberGridCls="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5"
                       renderMember={renderMiniCard}
+                      selectorPanel={
+                        <EcommerceGroupSelector
+                          group={group}
+                          members={members}
+                          getEffectivePrice={getEffectivePrice}
+                          discountBadge={discountBadge}
+                          getHeroImage={getHeroImage}
+                          storefrontShowcaseUrl={storefrontShowcaseUrl}
+                          formatCurrency={formatCurrency}
+                          formatNumber={formatNumber}
+                          onAdd={(evt, product, opts) =>
+                            handleAddClick(evt, product, opts.madeToOrder, {
+                              qty: opts.qty,
+                              optionNote: opts.optionNote,
+                            })
+                          }
+                        />
+                      }
                     />
                   </div>,
                 ];
@@ -1331,11 +1412,30 @@ export default function Ecommerce() {
                 <div key={group.id}>
                   <GroupBanner group={group} count={members.length} isOpen={isOpen} onToggle={() => toggleGroup(group.id)} />
                   {isOpen && (
-                    // Children render in compact mode so the parent banner
-                    // stays the dominant tile and SKUs read as sub-rows.
-                    <section className={`${listCompactSectionCls} mt-3 ml-4 pl-3 border-l-2 border-indigo-100`}>
+                    <ListGroupMembersPanel
+                      memberCount={members.length}
+                      listClassName={listCompactSectionCls}
+                      selectorPanel={
+                        <EcommerceGroupSelector
+                          group={group}
+                          members={members}
+                          getEffectivePrice={getEffectivePrice}
+                          discountBadge={discountBadge}
+                          getHeroImage={getHeroImage}
+                          storefrontShowcaseUrl={storefrontShowcaseUrl}
+                          formatCurrency={formatCurrency}
+                          formatNumber={formatNumber}
+                          onAdd={(evt, product, opts) =>
+                            handleAddClick(evt, product, opts.madeToOrder, {
+                              qty: opts.qty,
+                              optionNote: opts.optionNote,
+                            })
+                          }
+                        />
+                      }
+                    >
                       {members.map((p) => renderListCard(p, true))}
-                    </section>
+                    </ListGroupMembersPanel>
                   )}
                 </div>
               );
@@ -1508,8 +1608,9 @@ export default function Ecommerce() {
                   const stock = item.product.total_quantity;
                   const isMto = !!item.madeToOrder || item.qty > stock;
                   const exceedsStock = !item.madeToOrder && item.qty > stock;
+                  const linePicker = resolveEcommerceOptionPicker(item.product, item.product.group?.name);
                   return (
-                  <div key={`${item.product.id}-${item.madeToOrder ? 'mto' : 'std'}`} className="cart-line-item">
+                  <div key={cartLineKey(item.product.id, !!item.madeToOrder, item.optionNote)} className="cart-line-item">
                     <div className={`cart-line-thumb ${isMto ? 'tone-amber' : 'tone-steel'}`}>
                       {thumbUrl ? (
                         <ProductListImage
@@ -1533,6 +1634,11 @@ export default function Ecommerce() {
                           <div className="cart-line-info">
                             <strong>
                               {item.product.name_th}
+                              {item.optionNote && (
+                                <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
+                                  ({item.optionNote})
+                                </span>
+                              )}
                               {isMto && (
                                 <span
                                   className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-orange-100 text-orange-700 border border-orange-200"
@@ -1587,6 +1693,34 @@ export default function Ecommerce() {
                               <div className="mt-1 text-[11px] text-orange-600 font-semibold leading-snug">
                                 <div>⚠️ สินค้าสั่งผลิตใช้เวลา 3-5 วัน</div>
                                 <div>หากมีการเปลี่ยนแปลง ทางบริษัทฯ จะแจ้งให้ท่านทราบ</div>
+                              </div>
+                            )}
+                            {linePicker && linePicker.options.length > 0 && (
+                              <div className="mt-1.5 space-y-1">
+                                <div className="text-[10px] font-bold text-slate-600">
+                                  {linePicker.label}:
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {linePicker.options.map((opt) => {
+                                    const active = (item.optionNote ?? '') === opt.label;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => updateItemOption(idx, opt.label)}
+                                        className={cn(
+                                          'inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold transition',
+                                          active
+                                            ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-600'
+                                            : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300',
+                                        )}
+                                      >
+                                        <HolePatternIcon holeKind={opt.holeKind} selected={active} size={14} />
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
                             <div className="quantity-stepper">
@@ -2001,13 +2135,16 @@ function SideBySideGroupExpansion({
   onClose,
   memberGridCls,
   renderMember,
+  selectorPanel,
 }: {
   group: GroupCardData;
   members: ProductWithInventory[];
   onClose: () => void;
   memberGridCls: string;
   renderMember: (p: ProductWithInventory) => ReactNode;
+  selectorPanel: ReactNode;
 }) {
+  const [panelMode, setPanelMode] = useState<'selector' | 'cards'>('selector');
   return (
     <div className="rounded-xl border-2 border-indigo-300 bg-indigo-50/30 p-3 sm:p-4">
       <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
@@ -2061,11 +2198,95 @@ function SideBySideGroupExpansion({
           </div>
         </aside>
 
-        {/* RIGHT: smaller member tiles, wrap to multi-row if many */}
-        <section className={`${memberGridCls} flex-1 min-w-0 self-start`}>
-          {members.map(renderMember)}
-        </section>
+        {/* RIGHT: visual-first selector (default) or full SKU card grid */}
+        <div className="flex-1 min-w-0 space-y-2.5 self-start">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="inline-flex rounded-lg bg-white border border-indigo-200 p-0.5 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setPanelMode('selector')}
+                className={cn(
+                  'px-3 py-1 rounded-md text-xs font-bold transition',
+                  panelMode === 'selector'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-indigo-700',
+                )}
+              >
+                เลือกขนาด / เบอร์ / รู
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanelMode('cards')}
+                className={cn(
+                  'px-3 py-1 rounded-md text-xs font-bold transition',
+                  panelMode === 'cards'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-indigo-700',
+                )}
+              >
+                ดูการ์ดทั้งหมด ({members.length})
+              </button>
+            </div>
+          </div>
+
+          {panelMode === 'selector' ? (
+            selectorPanel
+          ) : (
+            <section className={memberGridCls}>
+              {members.map(renderMember)}
+            </section>
+          )}
+        </div>
       </div>
+    </div>
+  );
+}
+
+function ListGroupMembersPanel({
+  memberCount,
+  listClassName,
+  selectorPanel,
+  children,
+}: {
+  memberCount: number;
+  listClassName: string;
+  selectorPanel: ReactNode;
+  children: ReactNode;
+}) {
+  const [panelMode, setPanelMode] = useState<'selector' | 'cards'>('selector');
+  return (
+    <div className="mt-3 ml-4 pl-3 border-l-2 border-indigo-100 space-y-2.5">
+      <div className="inline-flex rounded-lg bg-white border border-indigo-200 p-0.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setPanelMode('selector')}
+          className={cn(
+            'px-3 py-1 rounded-md text-xs font-bold transition',
+            panelMode === 'selector'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-indigo-700',
+          )}
+        >
+          เลือกขนาด / เบอร์ / รู
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelMode('cards')}
+          className={cn(
+            'px-3 py-1 rounded-md text-xs font-bold transition',
+            panelMode === 'cards'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-indigo-700',
+          )}
+        >
+          ดูรายการทั้งหมด ({memberCount})
+        </button>
+      </div>
+      {panelMode === 'selector' ? (
+        selectorPanel
+      ) : (
+        <section className={listClassName}>{children}</section>
+      )}
     </div>
   );
 }
