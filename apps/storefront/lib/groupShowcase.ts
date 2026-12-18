@@ -52,7 +52,7 @@ export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([
 
 export function shouldUseFullWidthGroupLayout(groupId: string, sizeCount: number): boolean {
   if (PILOT_FULLWIDTH_TABLE_GROUP_IDS.has(groupId)) return true;
-  return ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS && sizeCount > 6;
+  return ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS && sizeCount > 10;
 }
 
 export interface ParsedGroupVariant {

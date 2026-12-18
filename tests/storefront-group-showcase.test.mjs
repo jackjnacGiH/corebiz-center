@@ -707,6 +707,8 @@ test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and 
     assert.equal(gs.shouldUseFullWidthGroupLayout(id, 2), true, `Expected pilot group ${id} enabled`);
   }
   assert.equal(gs.shouldUseFullWidthGroupLayout(gs.MIRKA_GOLD_GROUP_ID, 2), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 8), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 11), false);
   assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30), false);
 
   // 1) Diamond Bent File (72-SKU pattern: BF-600..BF-602, BF-800) -> zero "มาตรฐาน (-" & compact quickSpecs
@@ -728,6 +730,17 @@ test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and 
   );
   const bentSizeSpec = bentShowcase.quickSpecs.find((q) => q.label.includes('รุ่น'));
   assert.ok(bentSizeSpec && bentSizeSpec.value.startsWith('ครบ '), `Expected concise size spec, got ${bentSizeSpec?.value}`);
+  const bentGritSpec = bentShowcase.quickSpecs.find((q) => q.label === 'ช่วงเบอร์');
+  assert.ok(bentGritSpec && bentGritSpec.value === '#150 → #200', `Expected ช่วงเบอร์ #150 → #200, got ${JSON.stringify(bentGritSpec)}`);
+  const bent400Showcase = gs.getGroupShowcase(
+    { id: 'd63c2050-76f4-44ae-a204-95a16b457895', name: 'ตะไบเพชร Diamond Bent File', cover_image: null, description: null },
+    [
+      ...bentProducts,
+      { id: 'b6', sku: 'SR-16BF-800-400', name_th: 'ตะไบเพชร Diamond Bent File BF-800 #400', brand: 'SRT', price: 5220, unit: 'ชิ้น' },
+    ],
+  );
+  const bent400GritSpec = bent400Showcase.quickSpecs.find((q) => q.label === 'ช่วงเบอร์');
+  assert.ok(bent400GritSpec && bent400GritSpec.value === '#150 → #400', `Expected ช่วงเบอร์ #150 → #400, got ${JSON.stringify(bent400GritSpec)}`);
 
   // 2) Diamond Tapered File (PTF-12F..PTF-16X) & Machine File (MBF-600..MBF-900F)
   const taperedVariants = gs.sortShowcaseVariants([

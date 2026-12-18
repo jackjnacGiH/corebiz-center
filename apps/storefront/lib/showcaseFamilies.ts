@@ -3170,7 +3170,10 @@ export function buildFamilyShowcase(
             label: ctx.sizeListText.startsWith("ครบ ") ? "รุ่น / ขนาด" : "ช่วงขนาด",
             value: ctx.sizeListText || "มาตรฐานอุตสาหกรรม",
           },
-          { label: nonSandpaper ? "มาตรฐาน" : "ช่วงเบอร์", value: universalRangeLabel },
+          {
+            label: ctx.gritMin !== null ? "ช่วงเบอร์" : nonSandpaper ? "มาตรฐาน" : "ช่วงเบอร์",
+            value: universalRangeLabel,
+          },
           { label: "หน่วยจำหน่าย", value: ctx.unitLabel },
         ],
         boxQty: ctx.boxQty || 1,
