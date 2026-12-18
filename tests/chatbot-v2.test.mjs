@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { embedDocumentsBatch, embedQueryWithFallback } from "../supabase/functions/_shared/embeddings.mjs";
 import { buildCorsHeaders, timingSafeEqualStr } from "../supabase/functions/_shared/staff-auth.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../supabase/functions/_shared/gemini-router.mjs";
-import { computeTextSimilarity, detectRepetition, stripDuplicateGreeting } from "../supabase/functions/_shared/anti-repetition.mjs";
+import { computeTextSimilarity, detectRepetition, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../supabase/functions/_shared/anti-repetition.mjs";
 import { mergeFacetOnlyProductQuery, pendingProductQuestion } from "../supabase/functions/_shared/product-turn-context.mjs";
 import { conversationStateSummary, deterministicConversationState, normalizeConversationState } from "../supabase/functions/_shared/conversation-memory.mjs";
 import {
@@ -240,6 +240,89 @@ describe("4. _shared/anti-repetition.mjs", () => {
     });
     assert.equal(esc.shouldEscalate, true);
     assert.match(esc.escalateMessage, /คุณเชอร์รี่/);
+  });
+
+  it("strips leading verbatim customer question/statement echoes without stripping direct answers", () => {
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "สั่งแบบเดียวกับ บริษัทนี้เลยค่ะ 😊 เอยส่งเรื่องให้คุณเชอร์รี่ตรวจสอบรายการสินค้าจากประวัติการสั่งซื้อเดิมให้นะคะ เดี๋ยวติดต่อกลับค่ะ!",
+        "สั่งแบบเดียวกับ บริษัทนี้เลยค่ะ",
+      ),
+      "เอยส่งเรื่องให้คุณเชอร์รี่ตรวจสอบรายการสินค้าจากประวัติการสั่งซื้อเดิมให้นะคะ เดี๋ยวติดต่อกลับค่ะ!",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "ได้รับของแล้วค่ะ ขอบคุณมากนะคะ 😊",
+        "ได้รับของแล้วค่ะ ขอบคุณค่ะ",
+      ),
+      "ขอบคุณมากนะคะ 😊",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "ของเสร็จยังคะ 😊 เอยขอเช็คกับฝ่ายผลิตก่อนนะคะ",
+        "ของเสร็จยังคะ",
+      ),
+      "เอยขอเช็คกับฝ่ายผลิตก่อนนะคะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "ค่าส่งเท่าไหร่คะ ค่าส่งทั่วไทย 100 บาทค่ะ",
+        "ค่าส่งเท่าไหร่ครับ",
+      ),
+      "ค่าส่งทั่วไทย 100 บาทค่ะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "Where is your factory? 😊 Our factory is in Samut Prakan.",
+        "Where is your factory?",
+      ),
+      "Our factory is in Samut Prakan.",
+    );
+
+    // Negative guardrails: legitimate replies must remain untouched
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "กระดาษทรายกลม 5 นิ้ว ตอนนี้หมดสต็อกแต่สั่งผลิตได้ค่ะ",
+        "กระดาษทรายกลม 5 นิ้ว",
+      ),
+      "กระดาษทรายกลม 5 นิ้ว ตอนนี้หมดสต็อกแต่สั่งผลิตได้ค่ะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "SA331 5 นิ้ว #80 ราคา 15 บาท/ชิ้นค่ะ",
+        "SA331",
+      ),
+      "SA331 5 นิ้ว #80 ราคา 15 บาท/ชิ้นค่ะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "มีจำหน่ายค่ะ ต้องการรุ่นไหนแจ้งเอยได้เลยนะคะ",
+        "มีจำหน่ายไหมครับ",
+      ),
+      "มีจำหน่ายค่ะ ต้องการรุ่นไหนแจ้งเอยได้เลยนะคะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "ขอบคุณค่ะ 😊 ยินดีให้บริการค่ะ",
+        "ขอบคุณค่ะ",
+      ),
+      "ขอบคุณค่ะ 😊 ยินดีให้บริการค่ะ",
+    );
+
+    assert.equal(
+      stripLeadingCustomerEcho(
+        "สั่งแบบเดียวกับบริษัทนี้เลยค่ะ 😊",
+        "สั่งแบบเดียวกับบริษัทนี้เลยค่ะ",
+      ),
+      "สั่งแบบเดียวกับบริษัทนี้เลยค่ะ 😊",
+    );
   });
 });
 
