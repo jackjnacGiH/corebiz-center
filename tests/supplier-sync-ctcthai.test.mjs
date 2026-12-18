@@ -194,6 +194,7 @@ test("lnwshopHtmlAdapter and ingest preserve inquire_only mode and scrub partner
     <html>
       <head>
         <title>เครื่องขัดกระดาษทรายลม TW KZ-5540S | ctcthai.com</title>
+        <link rel="shortcut icon" href="https://cr.lnwfile.com/_/cr/_raw/rd/6f/yl.jpg" />
         <script type="application/ld+json">
           {
             "@type": "Product",
@@ -206,9 +207,16 @@ test("lnwshopHtmlAdapter and ingest preserve inquire_only mode and scrub partner
         </script>
       </head>
       <body>
+        <div class="banner"><img class="gadgetImage" src="https://cr.lnwfile.com/_/cr/_raw/3z/je/o2.jpg" /></div>
         <table><tr><td class="mceContentBody"><div class="shrink_able_content">
-          <p>ความเร็วรอบ 10,000 RPM</p>
+          <p>&bull; ความเร็วรอบ 10,000 RPM</p>
+          <p>&bull; เหมาะกับงานเครื่องขัดแฮไลน์และขัดโลหะ</p>
           <p>สั่งซื้อที่ https://www.ctcthai.com/product/123</p>
+          <p>สนใจ ติดต่อ-สอบถาม</p>
+          <p>ไอดีไลน์:coeternity2010</p>
+          <p>มือถือ 094-5656998</p>
+          <p>เบอร์โทร 02-3853598</p>
+          <p>COETERNITY CO.,LTD.</p>
           <img src="https://a.lnwfile.com/_/a/_raw/ef/gh/2.jpg" />
         </div></td></tr></table>
         <script>
@@ -233,7 +241,16 @@ test("lnwshopHtmlAdapter and ingest preserve inquire_only mode and scrub partner
   assert.equal(parsed.stockMode, "inquire_only");
   assert.equal(parsed.externalCategoryIds[0], "14");
   assert.equal(parsed.imageUrls.length, 2);
+  assert.ok(!parsed.imageUrls.some((u) => u.includes("yl.jpg") || u.includes("o2.jpg")));
   assert.ok(!parsed.descriptionTh.includes("ctcthai.com"));
+  assert.ok(!parsed.descriptionTh.includes("&bull;"));
+  assert.ok(parsed.descriptionTh.includes("• ความเร็วรอบ 10,000 RPM"));
+  assert.ok(parsed.descriptionTh.includes("เครื่องขัดแฮไลน์"));
+  assert.ok(!parsed.descriptionTh.includes("สนใจ ติดต่อ-สอบถาม"));
+  assert.ok(!parsed.descriptionTh.includes("coeternity2010"));
+  assert.ok(!parsed.descriptionTh.includes("094-5656998"));
+  assert.ok(!parsed.descriptionTh.includes("02-3853598"));
+  assert.ok(!/coeternity/i.test(parsed.descriptionTh));
   assert.equal(parsed.attributes["ความเร็วรอบ"], "10,000 RPM");
 
   const ingested = ingest.normalizeIngestBatchItem(
