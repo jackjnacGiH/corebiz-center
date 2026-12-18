@@ -37,6 +37,32 @@ export function pageEvents(payload, expectedPageId) {
   return events;
 }
 
+/**
+ * Extract Facebook Messenger `message_reads` watermark events from a Page webhook
+ * payload, keeping the highest watermark timestamp per sender.
+ */
+export function pageReadEvents(payload, expectedPageId) {
+  if (payload?.object !== "page" || !Array.isArray(payload.entry)) return [];
+  const latestBySender = new Map();
+  for (const entry of payload.entry) {
+    if (String(entry?.id ?? "") !== expectedPageId) continue;
+    for (const item of entry.messaging ?? []) {
+      const senderId = String(item?.sender?.id ?? "");
+      const watermark = Number(item?.read?.watermark);
+      if (!senderId || senderId === expectedPageId || !Number.isFinite(watermark) || watermark <= 0) continue;
+      const prev = latestBySender.get(senderId);
+      if (!prev || watermark > prev.watermarkMs) {
+        latestBySender.set(senderId, {
+          senderId,
+          watermarkMs: watermark,
+          readAt: new Date(watermark).toISOString(),
+        });
+      }
+    }
+  }
+  return [...latestBySender.values()];
+}
+
 const PRIVATE_CONTEXT_RE = /(?:\bQT-\d+\b|\bSO-\d+\b|\bDN-\d+\b|เลข(?:บัญชี|ผู้เสียภาษี)|สลิป|โอนเงิน|ชำระเงิน|ที่อยู่|เบอร์โทร|โทรศัพท์|ใบเสนอราคา|ใบสั่งซื้อ|สถานะ(?:คำสั่งซื้อ|จัดส่ง)|\b(?:invoice|quotation|payment|bank account|tax id|address|phone)\b)/iu;
 const TEST_REPLY_RE = /(?:โหมดทดสอบ|read.only evaluation|read.only request|ไม่ได้สร้างงานจริง)/iu;
 
