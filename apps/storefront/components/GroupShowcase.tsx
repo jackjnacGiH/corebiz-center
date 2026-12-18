@@ -223,7 +223,9 @@ export default function GroupShowcase({
         label: matrix.sizes.length > 1 ? `${selectedLabel} จริง` : "รูปสินค้าจริง",
         title:
           matrix.sizes.length > 1
-            ? `รูปสินค้าจริงขนาด ${selectedLabel}`
+            ? useFullWidthTableLayout
+              ? `รูปสินค้าจริง ${selectedLabel}`
+              : `รูปสินค้าจริงขนาด ${selectedLabel}`
             : `รูปสินค้าจริง ${group.name}`,
         source: primarySizeRep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
         src,
@@ -252,7 +254,7 @@ export default function GroupShowcase({
         out.push({
           id: `size-${sz}`,
           label: `${lbl} จริง`,
-          title: `รูปสินค้าจริงขนาด ${lbl}`,
+          title: useFullWidthTableLayout ? `รูปสินค้าจริง ${lbl}` : `รูปสินค้าจริงขนาด ${lbl}`,
           source: rep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
           src,
           variant: rep.product.card_image,
@@ -280,7 +282,7 @@ export default function GroupShowcase({
     }
 
     return out;
-  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, activeVariant, showcase, group.name, groupShowInfographic]);
+  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, activeVariant, showcase, group.name, groupShowInfographic, useFullWidthTableLayout]);
 
   if (!activeVariant) return null;
 
@@ -441,13 +443,13 @@ export default function GroupShowcase({
         <div
           className={
             useFullWidthTableLayout
-              ? "md:col-span-5 space-y-3 min-w-0 max-w-[380px] w-full"
+              ? "md:col-span-5 space-y-3 min-w-0 w-full"
               : "lg:col-span-6 space-y-3 min-w-0"
           }
         >
           <div
             className={`relative rounded-2xl border border-neutral-200 bg-white overflow-hidden flex items-center justify-center shadow-xs ${
-              useFullWidthTableLayout ? "aspect-[4/3]" : "aspect-square"
+              useFullWidthTableLayout ? "aspect-[5/4]" : "aspect-square"
             }`}
           >
             {currentSlide ? (
@@ -455,7 +457,11 @@ export default function GroupShowcase({
                 type="button"
                 onClick={() => setLightboxOpen(true)}
                 aria-label={`ขยายภาพ ${currentSlide.title}`}
-                className="w-full h-full flex items-center justify-center cursor-zoom-in p-3 sm:p-5"
+                className={
+                  useFullWidthTableLayout
+                    ? "w-full h-full flex items-center justify-center cursor-zoom-in p-2 sm:p-4"
+                    : "w-full h-full flex items-center justify-center cursor-zoom-in p-3 sm:p-5"
+                }
               >
                 <CatalogImage
                   src={currentSlide.src}
@@ -503,7 +509,7 @@ export default function GroupShowcase({
             <div
               className={
                 useFullWidthTableLayout
-                  ? "grid grid-cols-3 gap-2"
+                  ? "grid grid-cols-2 sm:grid-cols-4 gap-2.5"
                   : "grid grid-cols-3 sm:grid-cols-6 gap-2.5"
               }
             >
@@ -514,13 +520,13 @@ export default function GroupShowcase({
                     key={slide.id}
                     type="button"
                     onClick={() => setActiveSlideIndex(idx)}
-                    className={`rounded-xl border p-1.5 bg-white text-center transition ${
+                    className={`flex flex-col h-full w-full rounded-xl border p-1.5 bg-white text-center transition ${
                       active
                         ? "border-[#1696F4] ring-2 ring-[#1696F4]/30"
                         : "border-neutral-200 opacity-85 hover:opacity-100"
                     }`}
                   >
-                    <div className="aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-neutral-50">
+                    <div className="w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-neutral-50">
                       <CatalogImage
                         src={slide.src}
                         alt={slide.label}
