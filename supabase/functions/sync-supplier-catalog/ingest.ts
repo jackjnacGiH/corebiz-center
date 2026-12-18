@@ -17,6 +17,7 @@ const ALLOWED_STOCK_MODES = new Set<SupplierStockMode>([
   "in_stock_unbounded",
   "backorder",
   "out_of_stock",
+  "inquire_only",
 ]);
 
 export function normalizeIngestBatchItem(
@@ -47,7 +48,7 @@ export function normalizeIngestBatchItem(
     for (const u of raw.mirroredImageUrls) {
       const urlStr = String(u ?? "").trim();
       if (!urlStr) continue;
-      if (/sunrise\.co\.th/i.test(urlStr)) continue;
+      if (/(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)/i.test(urlStr)) continue;
       if (allowedStorageOriginPrefix && !urlStr.startsWith(allowedStorageOriginPrefix)) continue;
       if (!mirroredImageUrls.includes(urlStr)) mirroredImageUrls.push(urlStr);
     }

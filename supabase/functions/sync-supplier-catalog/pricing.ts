@@ -73,9 +73,10 @@ export function sanitizeSupplierText(input: string | null | undefined): string {
   const text = String(input ?? "").trim();
   if (!text) return "";
   return text
-    .replace(/https?:\/\/[^\s"'<>]*sunrise\.co\.th[^\s"'<>]*/gi, "")
-    .replace(/\b(?:www\.)?sunrise\.co\.th\b[^\s"'<>]*/gi, "")
+    .replace(/https?:\/\/[^\s"'<>]*(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)[^\s"'<>]*/gi, "")
+    .replace(/\b(?:www\.)?(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)\b[^\s"'<>]*/gi, "")
     .replace(/\bsunrise\b/gi, "")
+    .replace(/\bctcthai\b/gi, "")
     .replace(/ซันไรส์/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
