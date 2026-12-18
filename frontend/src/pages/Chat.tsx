@@ -54,6 +54,8 @@ import {
     ThumbsUp,
     ThumbsDown,
     Lightbulb,
+    PanelLeft,
+    PanelRight,
 } from 'lucide-react';
 import {
     chatInboxApi,
@@ -139,6 +141,19 @@ function statusLabel(
 // Status flow shown in the UI. `archived` is kept in the DB enum for
 // historical rows but no longer exposed — collapses into 'เสร็จสิ้น'.
 const ACTIVE_STATUSES: ChatStatus[] = ['open', 'assigned', 'resolved'];
+const CHAT_INBOX_PANEL_STORAGE_KEY = 'corebiz.chat.showInboxPanel';
+const CHAT_PROFILE_PANEL_STORAGE_KEY = 'corebiz.chat.showProfilePanel';
+
+function readStoredPanelOpen(key: string, fallback = true): boolean {
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            return window.localStorage.getItem(key) === 'false' ? false : fallback;
+        }
+    } catch {
+        // Ignore storage read errors in restricted environments.
+    }
+    return fallback;
+}
 const CHAT_FAST_LOAD_ENABLED = import.meta.env.VITE_CHAT_FAST_LOAD_ENABLED !== 'false';
 const CHAT_PERSISTENT_CACHE_ENABLED = import.meta.env.VITE_CHAT_PERSISTENT_CACHE_ENABLED !== 'false';
 const CHAT_REALTIME_DELTA_ENABLED = import.meta.env.VITE_CHAT_REALTIME_DELTA_ENABLED !== 'false';
@@ -542,6 +557,23 @@ export default function Chat() {
         fetchedAt: number;
     }>>({});
     const [showQuoteCustomerPreview, setShowQuoteCustomerPreview] = useState(false);
+    const [showInboxPanel, setShowInboxPanel] = useState<boolean>(() =>
+        readStoredPanelOpen(CHAT_INBOX_PANEL_STORAGE_KEY, true),
+    );
+    const [showProfilePanel, setShowProfilePanel] = useState<boolean>(() =>
+        readStoredPanelOpen(CHAT_PROFILE_PANEL_STORAGE_KEY, true),
+    );
+
+    useEffect(() => {
+        try {
+            if (typeof window !== 'undefined' && window.localStorage) {
+                window.localStorage.setItem(CHAT_INBOX_PANEL_STORAGE_KEY, String(showInboxPanel));
+                window.localStorage.setItem(CHAT_PROFILE_PANEL_STORAGE_KEY, String(showProfilePanel));
+            }
+        } catch {
+            // Ignore storage write errors in restricted environments.
+        }
+    }, [showInboxPanel, showProfilePanel]);
     const [readThroughByConversation, setReadThroughByConversation] = useState<Record<string, string | null>>({});
     const quoteCustomerId = selectedConversation?.customer_id ?? null;
     const cachedQuoteCustomer = quoteCustomerId ? customerSnapshots[quoteCustomerId] : undefined;
@@ -848,21 +880,59 @@ export default function Chat() {
         icon: <MessageSquare size={16} />,
         toolbarActions: <BotMasterSwitch />,
         actions: (
-            <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void loadConvs()}
-                className="h-8 gap-1.5 bg-white px-2"
-                disabled={loadingList}
-                aria-label="รีเฟรชรายการแชท"
-                aria-busy={loadingList}
-                title="Refresh"
-            >
-                <RefreshCw size={13} className={loadingList ? 'animate-spin' : ''} />
-                <span className="hidden sm:inline">Refresh</span>
-            </Button>
+            <div className="flex items-center gap-1.5">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void loadConvs()}
+                    className="h-8 gap-1.5 bg-white px-2"
+                    disabled={loadingList}
+                    aria-label="รีเฟรชรายการแชท"
+                    aria-busy={loadingList}
+                    title="Refresh"
+                >
+                    <RefreshCw size={13} className={loadingList ? 'animate-spin' : ''} />
+                    <span className="hidden sm:inline">Refresh</span>
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowInboxPanel((prev) => !prev)}
+                    aria-pressed={showInboxPanel}
+                    aria-label={showInboxPanel ? 'ซ่อนแถบ Inbox ด้านซ้าย' : 'แสดงแถบ Inbox ด้านซ้าย'}
+                    title={showInboxPanel ? 'ซ่อนแถบ Inbox ด้านซ้าย' : 'แสดงแถบ Inbox ด้านซ้าย'}
+                    className={cn(
+                        'hidden md:inline-flex h-8 gap-1.5 px-2',
+                        showInboxPanel
+                            ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                            : 'bg-white text-neutral-600',
+                    )}
+                >
+                    <PanelLeft size={14} />
+                    <span className="hidden xl:inline">Inbox</span>
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowProfilePanel((prev) => !prev)}
+                    aria-pressed={showProfilePanel}
+                    aria-label={showProfilePanel ? 'ซ่อนแถบโปรไฟล์ลูกค้าด้านขวา' : 'แสดงแถบโปรไฟล์ลูกค้าด้านขวา'}
+                    title={showProfilePanel ? 'ซ่อนแถบโปรไฟล์ลูกค้าด้านขวา' : 'แสดงแถบโปรไฟล์ลูกค้าด้านขวา'}
+                    className={cn(
+                        'hidden md:inline-flex h-8 gap-1.5 px-2',
+                        showProfilePanel
+                            ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                            : 'bg-white text-neutral-600',
+                    )}
+                >
+                    <PanelRight size={14} />
+                    <span className="hidden xl:inline">โปรไฟล์</span>
+                </Button>
+            </div>
         ),
-    }), [loadConvs, loadingList, t.chat.subtitle, t.chat.title]);
+    }), [loadConvs, loadingList, showInboxPanel, showProfilePanel, t.chat.subtitle, t.chat.title]);
 
     useLayoutEffect(() => {
         setTopBarContent(topBarContent);
@@ -2056,8 +2126,8 @@ export default function Chat() {
         >
             {/* Two-pane */}
             <div className="flex gap-4 flex-1 min-h-0">
-                {/* List — full-width on phone; hidden on phone once a chat is open */}
-                <Card className={cn('w-full md:w-80 flex-shrink-0 flex-col gap-0 py-0 overflow-hidden', selectedId ? 'hidden md:flex' : 'flex')}>
+                {/* List — full-width on phone; collapsible on md+ */}
+                <Card className={cn('w-full md:w-80 flex-shrink-0 flex-col gap-0 py-0 overflow-hidden', selectedId ? 'hidden' : 'flex', showInboxPanel ? 'md:flex' : 'md:hidden')}>
                     {/* Filters */}
                     <div className="p-3 border-b border-neutral-200 space-y-2">
                         <div className="relative">
@@ -2145,12 +2215,25 @@ export default function Chat() {
                 </Card>
 
                 {/* Thread — hidden on phone until a chat is selected */}
-                <Card className={cn('flex-1 flex-col gap-0 py-0 overflow-hidden', selectedId ? 'flex' : 'hidden md:flex')}>
+                <Card className={cn('flex-1 min-w-0 flex-col gap-0 py-0 overflow-hidden', selectedId ? 'flex' : 'hidden md:flex')}>
                     {!selectedConv && (
                         <div className="flex-1 grid place-items-center text-neutral-400 text-sm">
                             <div className="text-center">
                                 <MessageSquare size={32} className="mx-auto mb-2 text-neutral-300" />
                                 {t.chat.emptySelect}
+                                {!showInboxPanel && (
+                                    <div>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setShowInboxPanel(true)}
+                                            className="mt-3 hidden md:inline-flex gap-1.5"
+                                        >
+                                            <PanelLeft size={14} /> แสดงรายการ Inbox
+                                        </Button>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}
@@ -2313,7 +2396,7 @@ export default function Chat() {
                             {/* Reply box */}
                             <form
                                 onSubmit={handleSend}
-                                className="border-t border-neutral-200 p-3 bg-white"
+                                className="border-t border-neutral-200 px-3 pt-2 pb-3 bg-white"
                             >
                                 {/* Quote-reply preview — the message being replied to */}
                                 {replyingTo && (
@@ -2358,42 +2441,43 @@ export default function Chat() {
                                     </div>
                                 )}
 
-                                <div className="flex items-end gap-2">
-                                    {/* Composer toolbar: emoji · attach image · quick replies */}
-                                    <div className="flex items-center gap-0.5 pb-0.5">
-                                        <EmojiButton onPick={insertAtCursor} disabled={sending} />
-                                        <button
-                                            type="button"
-                                            onClick={() => fileInputRef.current?.click()}
-                                            disabled={sending}
-                                            title="แนบรูปภาพ (หรือวางรูปที่ครอป/ก๊อปปี้ไว้ด้วย Ctrl+V)"
-                                            className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                                        >
-                                            <Paperclip size={18} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => docInputRef.current?.click()}
-                                            disabled={sending}
-                                            title="แนบไฟล์เอกสาร (PDF, Word, Excel ฯลฯ) — ส่งให้ลูกค้าเปิด/ดาวน์โหลดได้"
-                                            className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                                        >
-                                            <FileText size={18} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => void handleCaptureScreen()}
-                                            disabled={sending || capturing}
-                                            title="จับภาพหน้าจอแล้วครอป → ใส่ในช่องพิมพ์ · หรือกด Win+Shift+S ครอปเองทั้งจอ แล้ววาง Ctrl+V"
-                                            className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                                        >
-                                            {capturing ? <Loader2 size={18} className="animate-spin" /> : <Crop size={18} />}
-                                        </button>
-                                        <QuickReplyButton draft={reply} onPick={insertAtCursor} disabled={sending} />
-                                        <ProductCardButton onPick={handlePickProductCard} disabled={sending} />
-                                        <StickerButton onSend={sendSticker} disabled={sending} />
-                                    </div>
+                                {/* Row 1: Composer toolbar above textarea (no overflow-x-auto so popovers are never clipped) */}
+                                <div className="flex flex-wrap items-center gap-1 pb-1.5 mb-2 border-b border-neutral-100" data-testid="chat-composer-toolbar">
+                                    <EmojiButton onPick={insertAtCursor} disabled={sending} />
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        disabled={sending}
+                                        title="แนบรูปภาพ (หรือวางรูปที่ครอป/ก๊อปปี้ไว้ด้วย Ctrl+V)"
+                                        className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                        <Paperclip size={18} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => docInputRef.current?.click()}
+                                        disabled={sending}
+                                        title="แนบไฟล์เอกสาร (PDF, Word, Excel ฯลฯ) — ส่งให้ลูกค้าเปิด/ดาวน์โหลดได้"
+                                        className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                        <FileText size={18} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleCaptureScreen()}
+                                        disabled={sending || capturing}
+                                        title="จับภาพหน้าจอแล้วครอป → ใส่ในช่องพิมพ์ · หรือกด Win+Shift+S ครอปเองทั้งจอ แล้ววาง Ctrl+V"
+                                        className="grid place-items-center w-8 h-8 rounded-md text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                        {capturing ? <Loader2 size={18} className="animate-spin" /> : <Crop size={18} />}
+                                    </button>
+                                    <QuickReplyButton draft={reply} onPick={insertAtCursor} disabled={sending} />
+                                    <ProductCardButton onPick={handlePickProductCard} disabled={sending} />
+                                    <StickerButton onSend={sendSticker} disabled={sending} />
+                                </div>
 
+                                {/* Row 2: Full-width textarea + Send button */}
+                                <div className="flex items-end gap-2" data-testid="chat-composer-input-row">
                                     <textarea
                                         ref={textareaRef}
                                         value={reply}
@@ -2408,12 +2492,12 @@ export default function Chat() {
                                         rows={2}
                                         placeholder={t.chat.inputPlaceholder}
                                         disabled={sending}
-                                        className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 resize-none disabled:opacity-50"
+                                        className="flex-1 min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 resize-none disabled:opacity-50"
                                     />
                                     <Button
                                         type="submit"
                                         disabled={sending || (!reply.trim() && pendingImages.length === 0)}
-                                        className="bg-indigo-600 hover:bg-indigo-700 self-end h-10 gap-2"
+                                        className="bg-indigo-600 hover:bg-indigo-700 self-end h-10 gap-2 flex-shrink-0"
                                     >
                                         {sending ? (
                                             <Loader2 size={14} className="animate-spin" />
@@ -2447,10 +2531,9 @@ export default function Chat() {
                     )}
                 </Card>
 
-                {/* Contact panel (right side) — desktop only (lg+); phone/tablet
-                    keep the two-pane / single-pane flow uncluttered */}
+                {/* Contact panel (right side) — desktop/tablet (md+), collapsible from top bar */}
                 {selectedConv && (
-                    <div className="hidden lg:flex flex-shrink-0">
+                    <div className={cn('flex-shrink-0', showProfilePanel ? 'hidden md:flex' : 'hidden')}>
                         <ContactPanel
                             conversation={selectedConv}
                             onConversationPatched={(patch) => patchSelectedConversation(selectedConv.id, patch)}
