@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { getOrg, ld, faqLd, breadcrumbLd, SHOP } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
+import CncPortfolioGallery from "@/components/CncPortfolioGallery";
+import { CNC_PORTFOLIO_CATEGORIES } from "@/lib/cncPortfolio";
 
 export const revalidate = 3600;
 
@@ -30,21 +33,29 @@ const SERVICES = [
     code: "01",
     title: "CNC Machining Center",
     desc: "งานกัด CNC ขึ้นรูปชิ้นส่วนเครื่องจักร โมลด์ แม่พิมพ์ และชิ้นงานความแม่นยำสูง รองรับชิ้นงานขนาดใหญ่ด้วยเครื่อง Double Column",
+    coverSrc: CNC_PORTFOLIO_CATEGORIES[0].coverSrc,
+    imageAlt: "ตัวอย่างงานบริการ CNC Machining Center",
   },
   {
     code: "02",
     title: "CNC Lathe & Spare Parts",
     desc: "งานกลึง CNC และงานกลึงความละเอียดสูง (Swiss Type 5 Axis) สำหรับเพลา บูช หน้าแปลน สลัก และอะไหล่เครื่องจักรตามแบบ",
+    coverSrc: CNC_PORTFOLIO_CATEGORIES[1].coverSrc,
+    imageAlt: "ตัวอย่างงานบริการ CNC Lathe และอะไหล่เครื่องจักร",
   },
   {
     code: "03",
     title: "Jig, Fixture & Checking Fixture (CF)",
     desc: "ออกแบบและผลิตจิ๊ก ฟิกซ์เจอร์ อุปกรณ์จับยึดชิ้นงาน และ Checking Fixture สำหรับสายการผลิตและงานตรวจสอบคุณภาพ",
+    coverSrc: CNC_PORTFOLIO_CATEGORIES[2].coverSrc,
+    imageAlt: "ตัวอย่างงานบริการ Jig, Fixture และ Checking Fixture (CF)",
   },
   {
     code: "04",
     title: "ICT Tester & Function Test Automation",
     desc: "ออกแบบและผลิตชุดทดสอบบอร์ดอิเล็กทรอนิกส์ ICT Tester, Function Test Fixture และชุดอุปกรณ์ช่วยงาน Automation",
+    coverSrc: CNC_PORTFOLIO_CATEGORIES[3].coverSrc,
+    imageAlt: "ตัวอย่างงานบริการชุดทดสอบ ICT Tester และ Function Test Automation",
   },
 ] as const;
 
@@ -210,21 +221,53 @@ export default async function CncServicePage() {
             {SERVICES.map((svc) => (
               <div
                 key={svc.code}
-                className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm transition hover:border-[#1696F4] hover:shadow-md"
+                className="flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm transition hover:border-[#1696F4] hover:shadow-md"
               >
-                <span
-                  className="inline-flex items-center rounded-full px-3 py-1 text-xs font-bold text-white"
-                  style={{ background: NAVY }}
-                >
-                  SERVICE {svc.code}
-                </span>
-                <h3 className="mt-3 text-lg font-bold" style={{ color: NAVY }}>
-                  {svc.title}
-                </h3>
-                <p className="mt-2 text-sm text-neutral-600 leading-relaxed">{svc.desc}</p>
+                <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                  <Image
+                    src={`${SHOP_BASE_PATH}${svc.coverSrc}`}
+                    alt={svc.imageAlt}
+                    width={1200}
+                    height={900}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="flex flex-1 flex-col p-6">
+                  <div>
+                    <span
+                      className="inline-flex items-center rounded-full px-3 py-1 text-xs font-bold text-white"
+                      style={{ background: NAVY }}
+                    >
+                      SERVICE {svc.code}
+                    </span>
+                    <h3 className="mt-3 text-lg font-bold" style={{ color: NAVY }}>
+                      {svc.title}
+                    </h3>
+                    <p className="mt-2 text-sm text-neutral-600 leading-relaxed">{svc.desc}</p>
+                  </div>
+                  <div className="mt-auto pt-4">
+                    <a
+                      href="#portfolio-gallery"
+                      className="inline-flex items-center text-sm font-semibold text-[#0879BD] hover:underline"
+                    >
+                      ดูตัวอย่างผลงานด้านล่าง ↓
+                    </a>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Portfolio Gallery */}
+        <section id="portfolio-gallery" className="mt-12 scroll-mt-20" aria-labelledby="portfolio-heading">
+          <h2 id="portfolio-heading" className="text-xl sm:text-2xl font-extrabold" style={{ color: NAVY }}>
+            ตัวอย่างผลงานจริงแยกตามประเภทงาน
+          </h2>
+          <p className="mt-2 text-sm sm:text-base text-neutral-600">
+            รวมตัวอย่างชิ้นงานจริงครบทั้ง 4 สายงาน ตั้งแต่งานชิ้นเดียว งานแมสจำนวนมาก ไปจนถึงงานโปรเจกต์ประกอบครบชุด
+          </p>
+          <CncPortfolioGallery shopBasePath={SHOP_BASE_PATH} />
         </section>
 
         {/* Machine Capabilities */}
