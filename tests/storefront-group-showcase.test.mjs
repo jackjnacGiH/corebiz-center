@@ -706,10 +706,28 @@ test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and 
   for (const id of pilotIds) {
     assert.equal(gs.shouldUseFullWidthGroupLayout(id, 2), true, `Expected pilot group ${id} enabled`);
   }
+  const nineEnabledSlugs = [
+    'grinding-wheels',
+    'diamond-files',
+    'polishing-stones',
+    'abrasive-points',
+    'grinding-wheel-dressers',
+    'abrasive-sheets',
+    'carbide-burrs',
+    'abrasive-compounds',
+    'ceramic-fiber-polishing-brush',
+  ];
+  for (const slug of nineEnabledSlugs) {
+    assert.equal(gs.shouldUseFullWidthGroupLayout('arbitrary-group', 2, [slug]), true, `Expected category ${slug} enabled`);
+  }
   assert.equal(gs.shouldUseFullWidthGroupLayout(gs.MIRKA_GOLD_GROUP_ID, 2), false);
   assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 8), false);
   assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 11), false);
   assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30, ['sandpaper']), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30, ['abrasives']), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30, ['tools']), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30, [null]), false);
 
   // 1) Diamond Bent File (72-SKU pattern: BF-600..BF-602, BF-800) -> zero "มาตรฐาน (-" & compact quickSpecs
   const bentProducts = [
