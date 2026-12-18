@@ -38,6 +38,18 @@ export {
  */
 export const ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS = false;
 
+export const FULLWIDTH_TABLE_CATEGORY_SLUGS = new Set<string>([
+  "grinding-wheels", // หินเจียร
+  "diamond-files", // ตะไบเพชร
+  "polishing-stones", // หินขัดแม่พิมพ์
+  "abrasive-points", // หัวเจียร
+  "grinding-wheel-dressers", // อุปกรณ์แต่งหินเจียร
+  "abrasive-sheets", // แผ่นขัดงาน
+  "carbide-burrs", // หัวเจียรคาร์ไบด์
+  "abrasive-compounds", // อุปกรณ์ขัดแบบครีม
+  "ceramic-fiber-polishing-brush", // แปรงเซรามิกไฟเบอร์
+]);
+
 export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([
   "4d8ad341-5582-41b0-bf54-60572d097f70", // ตะไบเพชร Diamond File
   "d63c2050-76f4-44ae-a204-95a16b457895", // ตะไบเพชร Diamond Bent File
@@ -50,8 +62,15 @@ export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([
   "de326d50-ec6b-46b7-bce9-43d255f447e7", // ตะไบเพชร Diamond Tapered File
 ]);
 
-export function shouldUseFullWidthGroupLayout(groupId: string, sizeCount: number): boolean {
+export function shouldUseFullWidthGroupLayout(
+  groupId: string,
+  sizeCount: number,
+  categorySlugs?: ReadonlyArray<string | null | undefined>,
+): boolean {
   if (PILOT_FULLWIDTH_TABLE_GROUP_IDS.has(groupId)) return true;
+  if (categorySlugs?.some((slug) => Boolean(slug && FULLWIDTH_TABLE_CATEGORY_SLUGS.has(slug.trim())))) {
+    return true;
+  }
   return ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS && sizeCount > 10;
 }
 

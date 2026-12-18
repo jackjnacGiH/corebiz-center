@@ -189,7 +189,11 @@ export default function GroupShowcase({
   const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
 
-  const useFullWidthTableLayout = shouldUseFullWidthGroupLayout(group.id, matrix.sizes.length);
+  const useFullWidthTableLayout = shouldUseFullWidthGroupLayout(
+    group.id,
+    matrix.sizes.length,
+    products.map((item) => item.category_slug),
+  );
 
   const sizeVariants = useMemo(
     () => variants.filter((v) => v.size === selectedSize),
