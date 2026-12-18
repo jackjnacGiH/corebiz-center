@@ -48,6 +48,7 @@ import {
     Download,
     FileText,
     Reply,
+    Check,
     CheckCheck,
     Building2,
     BadgeCheck,
@@ -88,6 +89,7 @@ import ProductCardButton from '../components/chat/ProductCardButton';
 import StickerButton from '../components/chat/StickerButton';
 import type { LayoutOutletContext } from '../components/layout/Layout';
 import BotMasterSwitch from '../components/chat/BotMasterSwitch';
+import { getOutboundReceiptStatus } from '../lib/chat-read-status';
 import {
     STAFF_REPLY_AUTO_RESUME_MS,
     formatBotPauseStatus,
@@ -602,8 +604,10 @@ export default function Chat() {
             const readThrough = readThroughByConversation[listed.id] ?? null;
             setSelectedConversation((current) => (
                 hasReadThrough && listed.status === 'open' && !hasNewerCustomerActivity(listed, readThrough)
-                    ? current?.id === listed.id
-                        ? current
+                    ? current && current.id === listed.id
+                        ? listed.customer_last_read_at && listed.customer_last_read_at !== current.customer_last_read_at
+                            ? { ...current, customer_last_read_at: listed.customer_last_read_at }
+                            : current
                         : { ...listed, unread_count: 0, status: 'assigned' }
                     : listed
             ));
@@ -1036,6 +1040,14 @@ export default function Chat() {
                         && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')
                         && row.id
                     ) {
+                        if (payload.eventType === 'UPDATE' && row.customer_last_read_at) {
+                            const readAt = row.customer_last_read_at;
+                            setSelectedConversation((current) => (
+                                current && current.id === row.id && current.customer_last_read_at !== readAt
+                                    ? { ...current, customer_last_read_at: readAt }
+                                    : current
+                            ));
+                        }
                         const existing = conversationsRef.current.find((conversation) => conversation.id === row.id);
                         const filters = conversationFiltersRef.current;
                         let merged: ChatConversation;
@@ -2383,6 +2395,8 @@ export default function Chat() {
                                     <MessageRow
                                         key={m.id}
                                         msg={m}
+                                        channel={selectedConv.channel}
+                                        customerLastReadAt={selectedConv.customer_last_read_at ?? null}
                                         conversationId={selectedId ?? undefined}
                                         feedback={feedbackByMsg[m.id]}
                                         queued={!!queuedMsgIds[m.id]}
@@ -2732,6 +2746,8 @@ function quotedSenderLabel(senderType: string, senderName?: string | null): stri
 
 function MessageRow({
     msg,
+    channel,
+    customerLastReadAt,
     conversationId,
     feedback,
     queued,
@@ -2740,6 +2756,8 @@ function MessageRow({
     onReply,
 }: {
     msg: ChatMessage;
+    channel?: ChatChannel;
+    customerLastReadAt?: string | null;
     conversationId?: string;
     feedback?: ChatMessageFeedback;
     queued?: boolean;
@@ -2752,10 +2770,14 @@ function MessageRow({
     const isBot = msg.sender_type === 'bot';
     const isSystem = msg.sender_type === 'system';
     const replyTo = (msg.metadata as { reply_to?: { sender_type: string; sender_name?: string | null; preview: string } } | null)?.reply_to;
-    const deliveryState = typeof msg.metadata?.outbound_delivery === 'string'
-        ? msg.metadata.outbound_delivery
-        : msg.metadata?.line_push_failed || msg.metadata?.messenger_push_failed ? 'failed' : null;
-    const deliveryNeedsReview = deliveryState === 'failed' || deliveryState === 'unsupported' || deliveryState === 'pending';
+    const receiptStatus = getOutboundReceiptStatus({
+        channel,
+        senderType: msg.sender_type,
+        createdAt: msg.created_at,
+        metadata: msg.metadata,
+        customerLastReadAt,
+    });
+    const deliveryNeedsReview = receiptStatus === 'failed' || receiptStatus === 'unsupported' || receiptStatus === 'pending';
 
     const [fbBusy, setFbBusy] = useState(false);
     const [panelMode, setPanelMode] = useState<'down' | 'queue' | null>(null);
@@ -2927,8 +2949,24 @@ function MessageRow({
                     )}
                 </div>
                 {deliveryNeedsReview && !isCustomer && (
-                    <div className={`mt-0.5 px-1 text-[10px] ${deliveryState === 'pending' ? 'text-amber-600' : 'text-rose-500'} flex items-center gap-1 justify-end`}>
-                        <AlertCircle size={11} /> {deliveryState === 'pending' ? 'รอยืนยันการส่งถึงลูกค้า' : deliveryState === 'unsupported' ? 'ช่องทางนี้ยังส่งถึงลูกค้าไม่ได้' : 'ส่งไม่ถึงลูกค้า — กรุณาตรวจสถานะช่องทาง'}
+                    <div className={`mt-0.5 px-1 text-[10px] ${receiptStatus === 'pending' ? 'text-amber-600' : 'text-rose-500'} flex items-center gap-1 justify-end`}>
+                        <AlertCircle size={11} /> {receiptStatus === 'pending' ? 'รอยืนยันการส่งถึงลูกค้า' : receiptStatus === 'unsupported' ? 'ช่องทางนี้ยังส่งถึงลูกค้าไม่ได้' : 'ส่งไม่ถึงลูกค้า — กรุณาตรวจสถานะช่องทาง'}
+                    </div>
+                )}
+                {!deliveryNeedsReview && receiptStatus === 'read' && (
+                    <div
+                        className="mt-0.5 px-1 text-[10px] text-sky-600 font-medium flex items-center gap-0.5 justify-end"
+                        title={customerLastReadAt ? `ลูกค้าอ่านแล้วเมื่อ ${new Date(customerLastReadAt).toLocaleString('th-TH')}` : 'ลูกค้าเปิดอ่านแล้ว'}
+                    >
+                        <CheckCheck size={12} /> อ่านแล้ว
+                    </div>
+                )}
+                {!deliveryNeedsReview && receiptStatus === 'sent' && (
+                    <div
+                        className="mt-0.5 px-1 text-[10px] text-neutral-400 flex items-center gap-0.5 justify-end"
+                        title={channel === 'line' ? 'ส่งถึง LINE แล้ว (LINE API ไม่แจ้งสถานะการเปิดอ่านของลูกค้า)' : 'ส่งแล้ว — ลูกค้ายังไม่ได้เปิดอ่าน'}
+                    >
+                        <Check size={12} /> ส่งแล้ว
                     </div>
                 )}
                 {isBot && conversationId && (

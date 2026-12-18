@@ -7,6 +7,7 @@ import {
   hasPublicEvidence,
   messengerQuickReplies,
   pageEvents,
+  pageReadEvents,
   shouldAnswerCommentPublicly,
 } from "../_shared/facebook-channel.mjs";
 
@@ -533,9 +534,27 @@ Deno.serve(async (req: Request) => {
   let payload: unknown;
   try { payload = JSON.parse(raw); } catch { return json({ ok: false, error: "invalid_json" }, 400); }
   const events = pageEvents(payload, pageId) as PageEvent[];
+  const readEvents = pageReadEvents(payload, pageId);
   const url = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  if (readEvents.length > 0) {
+    const readResults = await Promise.allSettled(
+      readEvents.map((readEvent) =>
+        admin.rpc("record_customer_read_watermark", {
+          p_channel: "messenger",
+          p_external_id: readEvent.senderId,
+          p_read_at: readEvent.readAt,
+        })
+      ),
+    );
+    for (const res of readResults) {
+      if (res.status === "rejected" || res.value?.error) {
+        console.warn("facebook read watermark failed", res.status === "rejected" ? String(res.reason) : res.value.error?.message);
+      }
+    }
+  }
+  if (events.length === 0 && readEvents.length > 0) return json({ ok: true });
   const claims = await Promise.allSettled(events.map((event) =>
     event.kind === "message" ? claimInbox(admin, event) : claimComment(admin, event)));
   const claimed = claims.flatMap((claim) => claim.status === "fulfilled" && claim.value ? [claim.value] : []);

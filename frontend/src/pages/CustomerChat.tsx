@@ -437,6 +437,30 @@ export default function CustomerChat() {
         };
     }, [conversationId, open]);
 
+    // Report customer read watermark for Web Chat so OmniChat can show `✓✓ อ่านแล้ว`
+    useEffect(() => {
+        if (!open || !conversationId || loading) return;
+        let disposed = false;
+        const reportRead = () => {
+            if (disposed || (typeof document !== 'undefined' && document.hidden)) return;
+            const sessionId = sessionIdRef.current;
+            if (!sessionId) return;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            void (supabase as any)
+                .rpc('mark_livechat_customer_read', { p_session_id: sessionId })
+                .then(() => {}, () => {});
+        };
+        const onVisibility = () => {
+            if (!document.hidden) reportRead();
+        };
+        reportRead();
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            disposed = true;
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, [open, conversationId, turns.length, loading]);
+
     // Auto-scroll on new content
     useEffect(() => {
         if (!open) return;

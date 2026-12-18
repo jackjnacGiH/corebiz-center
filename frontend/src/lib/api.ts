@@ -2837,6 +2837,7 @@ export interface ChatConversation {
   billing_address?: Record<string, unknown> | null;
   shipping_address?: Record<string, unknown> | null;
   last_customer_message_at?: string | null;
+  customer_last_read_at?: string | null;
   // Bot pause toggle (migration 0014 + chatbot v2 auto-pause/resume) — defaults to true.
   // When false, rag-chat/line-webhook skip the auto-reply until resumed or bot_auto_resume_at passes.
   bot_enabled?: boolean;
