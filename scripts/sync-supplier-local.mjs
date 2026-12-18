@@ -15,6 +15,7 @@ import {
   pickSupplierSourcePrice,
 } from "../supabase/functions/sync-supplier-catalog/pricing.ts";
 import { woocommerceStoreApiAdapter } from "../supabase/functions/sync-supplier-catalog/adapters/woocommerce-store-api.ts";
+import { crawlLnwshopCategories } from "../supabase/functions/sync-supplier-catalog/adapters/lnwshop-html.ts";
 import { buildProductGroupPlans } from "../supabase/functions/sync-supplier-catalog/grouping.ts";
 import {
   extractImageExtension,
@@ -97,10 +98,43 @@ const SUNRISE_DEFAULTS = {
   cost_discount_percent: 0,
   schedule_cron: "0 17 * * 0",
   is_active: true,
-  config: { root_category_id: 29, active_category_ids: [115], include_gallery: true, concurrency: 5, per_page: 100 },
+  config: { root_category_id: 29, active_category_ids: [115], include_gallery: true, concurrency: 5, per_page: 100, group_products: true },
 };
 
+const CTC_DEFAULTS = {
+  id: "local-ctcthai",
+  code: "ctcthai",
+  name: "CTC Thai (Power & Air Tools)",
+  adapter_type: "custom_feed",
+  base_url: "https://www.ctcthai.com",
+  sku_prefix: "CTC-",
+  warehouse_id: "SUP-CTCTHAI",
+  price_basis: "web_sale_price",
+  markup_percent: 50,
+  discount_percent: 30,
+  price_rounding_step: 10,
+  price_rounding_mode: "ceil",
+  cost_discount_percent: 0,
+  schedule_cron: "",
+  is_active: true,
+  config: {
+    provider: "lnwshop_html",
+    include_gallery: true,
+    concurrency: 4,
+    sync_stock: false,
+    stock_mode: "inquire_only",
+    group_products: false,
+    active_category_ids: [111, 9, 8, 10, 11, 12, 14, 15, 16, 17, 18, 20, 21, 2],
+  },
+};
+
+function getSupplierDefaults(code) {
+  if (code === "ctcthai") return CTC_DEFAULTS;
+  return SUNRISE_DEFAULTS;
+}
+
 const CATEGORY_SLUG_BY_EXT_ID = {
+  // Sunrise
   "114": "grinding-wheel-dressers",
   "115": "grinding-wheels",
   "116": "diamond-files",
@@ -112,6 +146,21 @@ const CATEGORY_SLUG_BY_EXT_ID = {
   "449": "ceramic-fiber-polishing-brush",
   "123": "air-tools",
   "124": "ultrasonic-lapping-machines",
+  // CTC Thai
+  "111": "power-tools",
+  "9": "air-sanders",
+  "8": "air-quick-change-sanders",
+  "10": "air-die-grinders",
+  "11": "air-polishers",
+  "12": "air-caulking-guns",
+  "14": "air-belt-sanders",
+  "15": "air-eraser-tools",
+  "16": "air-drills",
+  "17": "air-hairline-sanders",
+  "18": "air-screwdrivers",
+  "20": "air-grinders",
+  "21": "other-air-tools",
+  "2": "other-air-tools",
 };
 
 function getBangkokDateString(date = new Date()) {
@@ -147,10 +196,28 @@ function writeSyncState(statePath, nextState) {
   writeFileSync(statePath, `${JSON.stringify(nextState, null, 2)}\n`, "utf8");
 }
 
-async function fetchAllSupplierPages(categoryIds, concurrency = 5, ifModifiedSince = null) {
-  const queryCategoryId = categoryIds.length === 1 ? categoryIds[0] : SUNRISE_DEFAULTS.config.root_category_id;
+async function fetchAllSupplierPages(source, categoryIds, concurrency = 5, ifModifiedSince = null) {
+  if (source.config?.provider === "lnwshop_html") {
+    const res = await crawlLnwshopCategories({
+      source,
+      categoryIds,
+      includeGallery: source.config?.include_gallery !== false,
+      concurrency: Math.min(concurrency, source.config?.concurrency ?? 4),
+    });
+    return {
+      notModified: false,
+      lastModified: null,
+      totalPages: res.totalPages,
+      filtered: res.items,
+      skipped: res.skippedCount,
+      fetchedTotal: res.items.length + res.skippedCount,
+      categoryCounts: res.categoryCounts,
+    };
+  }
+
+  const queryCategoryId = categoryIds.length === 1 ? categoryIds[0] : source.config.root_category_id;
   const first = await woocommerceStoreApiAdapter.fetchPage({
-    source: SUNRISE_DEFAULTS,
+    source,
     page: 1,
     perPage: 100,
     categoryId: queryCategoryId,
@@ -166,6 +233,7 @@ async function fetchAllSupplierPages(categoryIds, concurrency = 5, ifModifiedSin
       filtered: [],
       skipped: 0,
       fetchedTotal: 0,
+      categoryCounts: {},
     };
   }
 
@@ -181,7 +249,7 @@ async function fetchAllSupplierPages(categoryIds, concurrency = 5, ifModifiedSin
     const pages = await Promise.all(
       slice.map((p) =>
         woocommerceStoreApiAdapter.fetchPage({
-          source: SUNRISE_DEFAULTS,
+          source,
           page: p,
           perPage: 100,
           categoryId: queryCategoryId,
@@ -207,6 +275,7 @@ async function fetchAllSupplierPages(categoryIds, concurrency = 5, ifModifiedSin
     filtered,
     skipped,
     fetchedTotal: allItems.length + skipped,
+    categoryCounts: {},
   };
 }
 
@@ -255,6 +324,7 @@ function buildEdgeCaller() {
 }
 
 async function runPushApply(opts) {
+  const source = getSupplierDefaults(opts.supplier);
   const todayICT = getBangkokDateString();
   const statePath = resolveStateFile(opts);
   const prevState = readSyncState(statePath);
@@ -274,10 +344,14 @@ async function runPushApply(opts) {
   const existingFilenames = new Set(Array.isArray(listRes.existing) ? listRes.existing : []);
   const remoteActiveIds = Array.isArray(listRes.config?.active_category_ids)
     ? listRes.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-    : [115];
+    : source.config.active_category_ids;
   const categoryIds = opts.categoryIds !== null ? opts.categoryIds : remoteActiveIds;
   const scopeKey = categoryIds.length > 0 ? [...categoryIds].sort((a, b) => a - b).join(",") : "ALL";
-  const canCheck304 = opts.mode === "delta" && prevState.scope === scopeKey && Boolean(prevState.lastModifiedHeader);
+  const canCheck304 =
+    source.adapter_type === "woocommerce_store_api" &&
+    opts.mode === "delta" &&
+    prevState.scope === scopeKey &&
+    Boolean(prevState.lastModifiedHeader);
 
   console.log(
     `[sync-local] Push/Ingest mode | supplier=${opts.supplier} | categories=${scopeKey} | existing_images=${existingFilenames.size}`,
@@ -285,6 +359,7 @@ async function runPushApply(opts) {
 
   // 2. Pull catalog pages locally from partner API (with 304 fast-path when unchanged)
   const { notModified, lastModified, totalPages, filtered, fetchedTotal } = await fetchAllSupplierPages(
+    source,
     categoryIds,
     opts.concurrency,
     canCheck304 ? prevState.lastModifiedHeader : null,
@@ -332,13 +407,24 @@ async function runPushApply(opts) {
     await Promise.all(
       slice.map(async (entry) => {
         try {
-          const imgRes = await fetch(entry.normalized, {
+          let imgRes = await fetch(entry.normalized, {
             method: "GET",
             redirect: "follow",
             referrerPolicy: "no-referrer",
             headers: { "User-Agent": "CoreBiz-Catalog-Sync/1.0" },
             signal: AbortSignal.timeout(15_000),
           });
+          if (imgRes.status === 403) {
+            imgRes = await fetch(entry.normalized, {
+              method: "GET",
+              redirect: "follow",
+              headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                Referer: `${source.base_url.replace(/\/+$/, "")}/`,
+              },
+              signal: AbortSignal.timeout(15_000),
+            });
+          }
           if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status}`);
           const bytes = Buffer.from(await imgRes.arrayBuffer());
           const contentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() ||
@@ -420,38 +506,56 @@ async function runPushApply(opts) {
 }
 
 async function runDryLocal(opts) {
-  const categoryIds = opts.categoryIds !== null ? opts.categoryIds : [115];
-  const { totalPages, filtered, skipped } = await fetchAllSupplierPages(categoryIds, opts.concurrency);
+  const source = getSupplierDefaults(opts.supplier);
+  const categoryIds = opts.categoryIds !== null ? opts.categoryIds : source.config.active_category_ids;
+  const { totalPages, filtered, skipped, categoryCounts } = await fetchAllSupplierPages(
+    source,
+    categoryIds,
+    opts.concurrency,
+  );
 
   const uniqueImageUrls = new Set();
+  let totalGalleryRefs = 0;
   const groupInputs = [];
   const activeSet = new Set(categoryIds.map(String));
+  const targetSlugCounts = {};
+
   for (const item of filtered) {
+    totalGalleryRefs += item.imageUrls.length;
     for (const img of item.imageUrls) uniqueImageUrls.add(img);
     const primary = item.imageUrls[0] ? await sha1Hex(normalizeExternalImageUrl(item.imageUrls[0])) : null;
-    const catExt = item.externalCategoryIds.find((cid) => activeSet.size === 0 || activeSet.has(cid));
+    const childMatch = item.externalCategoryIds.find((cid) => cid !== "2" && (activeSet.size === 0 || activeSet.has(cid)));
+    const catExt = childMatch ?? item.externalCategoryIds.find((cid) => activeSet.size === 0 || activeSet.has(cid));
+    const targetSlug = (catExt && CATEGORY_SLUG_BY_EXT_ID[catExt]) || "uncategorized";
+    targetSlugCounts[targetSlug] = (targetSlugCounts[targetSlug] ?? 0) + 1;
     groupInputs.push({
       sku: item.sku,
       nameTh: item.nameTh,
       brand: item.brand,
-      categorySlug: (catExt && CATEGORY_SLUG_BY_EXT_ID[catExt]) || "uncategorized",
+      categorySlug: targetSlug,
       primaryImageHash: primary,
       coverImageUrl: item.imageUrls[0] ?? null,
     });
   }
-  const groups = buildProductGroupPlans(SUNRISE_DEFAULTS.code, groupInputs);
+  const groups = source.config?.group_products === false
+    ? []
+    : buildProductGroupPlans(source.code, groupInputs);
 
-  const sample = filtered.slice(0, 3).map((item) => {
-    const srcPrice = pickSupplierSourcePrice(item.listPrice, item.webSalePrice, SUNRISE_DEFAULTS.price_basis);
-    const priced = computeSupplierPrice(srcPrice, SUNRISE_DEFAULTS);
+  const sample = filtered.slice(0, 5).map((item) => {
+    const srcPrice = pickSupplierSourcePrice(item.listPrice, item.webSalePrice, source.price_basis);
+    const priced = computeSupplierPrice(srcPrice, source);
     return {
       sku: item.sku,
       externalSku: item.externalSku,
       nameTh: item.nameTh,
+      nameEn: item.nameEn,
       brand: item.brand,
+      externalCategoryIds: item.externalCategoryIds,
       listPrice: item.listPrice,
       webSalePrice: item.webSalePrice,
+      sourcePriceUsed: srcPrice,
       computed: priced,
+      galleryCount: item.imageUrls.length,
       stockQty: item.stockQty,
       stockMode: item.stockMode,
     };
@@ -464,7 +568,10 @@ async function runDryLocal(opts) {
     totalPages,
     sellableItems: filtered.length,
     skippedNonSellable: skipped,
+    categoryCounts,
+    targetSlugCounts,
     uniqueImageUrls: uniqueImageUrls.size,
+    totalGalleryRefs,
     productGroupsPlanned: groups.length,
     sample,
   }, null, 2));

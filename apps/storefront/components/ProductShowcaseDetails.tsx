@@ -67,6 +67,7 @@ export default function ProductShowcaseDetails({
   const [selectedHoleId, setSelectedHoleId] = useState<string>(holeOptions[0]?.id ?? "");
   const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
   const isSupplierItem = product.spec?.is_supplier_item === true;
+  const isInquireOnly = product.spec?.supplier_stock_mode === "inquire_only";
   const hideSupplierQty = isSupplierStockHidden(product.spec);
   const showInfographic = shouldShowShowcaseInfographic(showcase, product);
   const imageSourceLabel = isSupplierItem ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC";
@@ -311,7 +312,9 @@ export default function ProductShowcaseDetails({
             </div>
 
             <p className="text-sm font-medium">
-              {product.in_stock && product.stock_qty > 0 ? (
+              {isInquireOnly ? (
+                <span className="text-[#0879BD]">✦ สอบถามสต็อก (ยืนยันสต็อกและกำหนดส่งในใบเสนอราคา)</span>
+              ) : product.in_stock && product.stock_qty > 0 ? (
                 <span className="text-green-700">
                   {hideSupplierQty
                     ? "● พร้อมจัดส่ง"

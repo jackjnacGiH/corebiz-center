@@ -33,6 +33,14 @@ export function StockBadge({
   const stockMode = typeof spec?.supplier_stock_mode === "string" ? spec.supplier_stock_mode : undefined;
   const qty = typeof stockQty === "number" ? stockQty : inStock ? 1 : 0;
 
+  if (stockMode === "inquire_only") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0879BD]">
+        ✦ สอบถามสต็อก
+      </span>
+    );
+  }
+
   if (inStock && qty > 0) {
     const isSupplierReady =
       stockMode === "in_stock_unbounded" || (isSupplierItem && stockMode === "exact") || isSupplierItem;
