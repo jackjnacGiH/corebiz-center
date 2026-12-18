@@ -30,6 +30,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   mdash: "-",
   deg: "\u00b0",
   plusmn: "\u00b1",
+  bull: "\u2022",
 };
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -75,10 +76,16 @@ export function sanitizeSupplierText(input: string | null | undefined): string {
   return text
     .replace(/https?:\/\/[^\s"'<>]*(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)[^\s"'<>]*/gi, "")
     .replace(/\b(?:www\.)?(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)\b[^\s"'<>]*/gi, "")
+    .replace(/^\s*สนใจ\s*ติดต่อ[-–—\s]*สอบถาม.*$/gim, "")
+    .replace(/^\s*(?:ไอดีไลน์|id\s*line|line\s*id)\s*[:：].*$/gim, "")
+    .replace(/^\s*(?:มือถือ|เบอร์โทร(?:ศัพท์)?|โทร(?:ศัพท์)?|เบอร์)\s*[:：]?\s*0\d[\d\s-]{6,}.*$/gim, "")
+    .replace(/\bcoeternity\w*\b/gi, "")
+    .replace(/โคเตอร์นิตี้|โคอีเทอร์นิตี้/g, "")
     .replace(/\bsunrise\b/gi, "")
     .replace(/\bctcthai\b/gi, "")
     .replace(/ซันไรส์/g, "")
     .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[ \t]+|[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
