@@ -13,6 +13,7 @@ import type {
   SupplierSourceConfig,
 } from "./adapters/types.ts";
 import { woocommerceStoreApiAdapter } from "./adapters/woocommerce-store-api.ts";
+import { lnwshopHtmlAdapter } from "./adapters/lnwshop-html.ts";
 import {
   SUPPLIER_CODE_RE,
   SupplierImageMirror,
@@ -177,9 +178,12 @@ async function fetchAllRows<T>(
   return rows;
 }
 
-function resolveAdapter(adapterType: string) {
-  if (adapterType === "woocommerce_store_api") return woocommerceStoreApiAdapter;
-  throw new Error(`Unsupported supplier adapter_type: ${adapterType}`);
+function resolveAdapter(source: SupplierSourceConfig) {
+  if (source.adapter_type === "woocommerce_store_api") return woocommerceStoreApiAdapter;
+  if (source.adapter_type === "custom_feed" && source.config?.provider === "lnwshop_html") {
+    return lnwshopHtmlAdapter;
+  }
+  throw new Error(`Unsupported supplier adapter_type: ${source.adapter_type}`);
 }
 
 async function loadSupplierSource(
@@ -347,111 +351,115 @@ async function processSupplierItems(params: {
     invByProductId.set(inv.product_id, inv);
   }
 
-  // Build deterministic product_groups plans combining existing supplier products + current batch
-  const groupCandidates = new Map<string, {
-    sku: string;
-    nameTh: string;
-    brand: string | null;
-    categorySlug: string;
-    primaryImageHash: string | null;
-    coverImageUrl: string | null;
-  }>();
-
-  for (const ep of existingProductsForSupplier) {
-    const catSlug = ep.category_id ? (categorySlugById.get(ep.category_id) ?? "uncategorized") : "uncategorized";
-    const firstImg = Array.isArray(ep.images) && ep.images.length > 0 ? ep.images[0] : null;
-    const primaryHashMatch = firstImg?.match(/\/([a-f0-9]{40})\.[a-z0-9]+$/i)?.[1] ??
-      (firstImg ? await sha1Hex(firstImg) : null);
-    groupCandidates.set(ep.sku, {
-      sku: ep.sku,
-      nameTh: ep.name_th,
-      brand: ep.brand,
-      categorySlug: catSlug,
-      primaryImageHash: primaryHashMatch,
-      coverImageUrl: firstImg,
-    });
-  }
-
-  for (const c of candidateItems) {
-    const bilingual = buildBilingualTitles(
-      c.item.nameTh,
-      categoryNameThById.get(c.targetCategoryId),
-      c.item.nameEn,
-    );
-    groupCandidates.set(c.item.sku, {
-      sku: c.item.sku,
-      nameTh: bilingual.nameTh,
-      brand: c.item.brand,
-      categorySlug: c.targetCategorySlug,
-      primaryImageHash: c.primaryHash,
-      coverImageUrl: c.mirroredUrls[0] ?? null,
-    });
-  }
-
-  const groupPlans = buildProductGroupPlans(source.code, [...groupCandidates.values()]);
+  const groupProducts = source.config?.group_products !== false;
   const groupIdBySku = new Map<string, string>();
 
-  if (groupPlans.length > 0) {
-    const { data: existingGroups } = await admin
-      .from("product_groups")
-      .select("id, name, cover_image");
-    const groupByName = new Map<string, { id: string; cover_image: string | null }>();
-    for (const g of (existingGroups ?? []) as Array<{ id: string; name: string; cover_image: string | null }>) {
-      groupByName.set(g.name, { id: g.id, cover_image: g.cover_image });
-    }
+  if (groupProducts) {
+    // Build deterministic product_groups plans combining existing supplier products + current batch
+    const groupCandidates = new Map<string, {
+      sku: string;
+      nameTh: string;
+      brand: string | null;
+      categorySlug: string;
+      primaryImageHash: string | null;
+      coverImageUrl: string | null;
+    }>();
 
-    for (const plan of groupPlans) {
-      let resolvedGroupId: string | null = null;
-      for (const sku of plan.skus) {
-        const ep = existingProductsBySku.get(sku);
-        if (ep?.group_id) {
-          resolvedGroupId = ep.group_id;
-          break;
-        }
-      }
-      if (!resolvedGroupId) {
-        const byName = groupByName.get(plan.name);
-        if (byName) resolvedGroupId = byName.id;
-      }
-
-      if (!resolvedGroupId && !dryRun) {
-        const { data: insertedGroup, error: grpErr } = await admin
-          .from("product_groups")
-          .insert({
-            name: plan.name,
-            cover_image: plan.coverImage,
-            is_active: true,
-            sort_order: 50,
-          })
-          .select("id")
-          .single();
-        if (grpErr) {
-          console.warn(`product_groups insert skipped for ${plan.name}:`, grpErr.message);
-        } else if (insertedGroup?.id) {
-          resolvedGroupId = insertedGroup.id as string;
-          groupByName.set(plan.name, { id: resolvedGroupId, cover_image: plan.coverImage });
-        }
-      }
-
-      if (resolvedGroupId) {
-        for (const sku of plan.skus) {
-          groupIdBySku.set(sku, resolvedGroupId);
-        }
-      }
-    }
-  }
-
-  // Backfill group_id on earlier supplier SKUs if a newly arrived SKU formed a 2+ group
-  if (!dryRun && groupIdBySku.size > 0) {
-    const candidateSkuSet = new Set(candidateSkus);
     for (const ep of existingProductsForSupplier) {
-      if (candidateSkuSet.has(ep.sku)) continue;
-      const targetGroupId = groupIdBySku.get(ep.sku) ?? null;
-      if (targetGroupId && ep.group_id !== targetGroupId) {
-        await admin
-          .from("products")
-          .update({ group_id: targetGroupId })
-          .eq("id", ep.id);
+      const catSlug = ep.category_id ? (categorySlugById.get(ep.category_id) ?? "uncategorized") : "uncategorized";
+      const firstImg = Array.isArray(ep.images) && ep.images.length > 0 ? ep.images[0] : null;
+      const primaryHashMatch = firstImg?.match(/\/([a-f0-9]{40})\.[a-z0-9]+$/i)?.[1] ??
+        (firstImg ? await sha1Hex(firstImg) : null);
+      groupCandidates.set(ep.sku, {
+        sku: ep.sku,
+        nameTh: ep.name_th,
+        brand: ep.brand,
+        categorySlug: catSlug,
+        primaryImageHash: primaryHashMatch,
+        coverImageUrl: firstImg,
+      });
+    }
+
+    for (const c of candidateItems) {
+      const bilingual = buildBilingualTitles(
+        c.item.nameTh,
+        categoryNameThById.get(c.targetCategoryId),
+        c.item.nameEn,
+      );
+      groupCandidates.set(c.item.sku, {
+        sku: c.item.sku,
+        nameTh: bilingual.nameTh,
+        brand: c.item.brand,
+        categorySlug: c.targetCategorySlug,
+        primaryImageHash: c.primaryHash,
+        coverImageUrl: c.mirroredUrls[0] ?? null,
+      });
+    }
+
+    const groupPlans = buildProductGroupPlans(source.code, [...groupCandidates.values()]);
+
+    if (groupPlans.length > 0) {
+      const { data: existingGroups } = await admin
+        .from("product_groups")
+        .select("id, name, cover_image");
+      const groupByName = new Map<string, { id: string; cover_image: string | null }>();
+      for (const g of (existingGroups ?? []) as Array<{ id: string; name: string; cover_image: string | null }>) {
+        groupByName.set(g.name, { id: g.id, cover_image: g.cover_image });
+      }
+
+      for (const plan of groupPlans) {
+        let resolvedGroupId: string | null = null;
+        for (const sku of plan.skus) {
+          const ep = existingProductsBySku.get(sku);
+          if (ep?.group_id) {
+            resolvedGroupId = ep.group_id;
+            break;
+          }
+        }
+        if (!resolvedGroupId) {
+          const byName = groupByName.get(plan.name);
+          if (byName) resolvedGroupId = byName.id;
+        }
+
+        if (!resolvedGroupId && !dryRun) {
+          const { data: insertedGroup, error: grpErr } = await admin
+            .from("product_groups")
+            .insert({
+              name: plan.name,
+              cover_image: plan.coverImage,
+              is_active: true,
+              sort_order: 50,
+            })
+            .select("id")
+            .single();
+          if (grpErr) {
+            console.warn(`product_groups insert skipped for ${plan.name}:`, grpErr.message);
+          } else if (insertedGroup?.id) {
+            resolvedGroupId = insertedGroup.id as string;
+            groupByName.set(plan.name, { id: resolvedGroupId, cover_image: plan.coverImage });
+          }
+        }
+
+        if (resolvedGroupId) {
+          for (const sku of plan.skus) {
+            groupIdBySku.set(sku, resolvedGroupId);
+          }
+        }
+      }
+    }
+
+    // Backfill group_id on earlier supplier SKUs if a newly arrived SKU formed a 2+ group
+    if (!dryRun && groupIdBySku.size > 0) {
+      const candidateSkuSet = new Set(candidateSkus);
+      for (const ep of existingProductsForSupplier) {
+        if (candidateSkuSet.has(ep.sku)) continue;
+        const targetGroupId = groupIdBySku.get(ep.sku) ?? null;
+        if (targetGroupId && ep.group_id !== targetGroupId) {
+          await admin
+            .from("products")
+            .update({ group_id: targetGroupId })
+            .eq("id", ep.id);
+        }
       }
     }
   }
@@ -465,13 +473,17 @@ async function processSupplierItems(params: {
       null;
     const existingInv = existingProduct ? invByProductId.get(existingProduct.id) ?? null : null;
 
-    const groupId = groupIdBySku.get(item.sku) ?? existingProduct?.group_id ?? null;
-    const groupKey = buildSupplierGroupKey({
-      supplierCode: source.code,
-      categorySlug: targetCategorySlug,
-      primaryImageHash: primaryHash,
-      brand: item.brand,
-    });
+    const groupId = groupProducts
+      ? (groupIdBySku.get(item.sku) ?? existingProduct?.group_id ?? null)
+      : null;
+    const groupKey = groupProducts
+      ? buildSupplierGroupKey({
+          supplierCode: source.code,
+          categorySlug: targetCategorySlug,
+          primaryImageHash: primaryHash,
+          brand: item.brand,
+        })
+      : null;
 
     const sourcePrice = pickSupplierSourcePrice(
       item.listPrice,
@@ -1167,14 +1179,16 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const adapter = resolveAdapter(source.adapter_type);
+    const adapter = resolveAdapter(source);
     const perPage = clampInt(source.config?.per_page, 100, 10, 100);
     const maxPagesPerCall = clampInt(body.max_pages_per_call, 8, 1, 25);
     const concurrency = clampInt(source.config?.concurrency, 5, 1, 5);
     const includeGallery = source.config?.include_gallery !== false;
 
     const queryCategoryId =
-      activeCategoryIds.length === 1
+      adapter.type === "lnwshop_html"
+        ? null
+        : activeCategoryIds.length === 1
         ? activeCategoryIds[0]
         : (source.config?.root_category_id ?? null);
 

@@ -36,6 +36,13 @@ function hideSupplierStockCount(p: SProduct): boolean {
 
 function Stock({ p }: { p: SProduct }) {
   const supplier = isSupplierProduct(p);
+  if (p.spec?.supplier_stock_mode === "inquire_only") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-[#0879BD]">
+        ✦ สอบถามสต็อก
+      </span>
+    );
+  }
   if (p.in_stock && p.stock_qty > 0) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
@@ -184,7 +191,9 @@ function CompactView({ products }: { products: SProduct[] }) {
                 <h3 className="text-[11px] text-neutral-800 leading-tight line-clamp-2 min-h-[1.9rem]">{p.name_th}</h3>
                 <div className="text-xs font-extrabold" style={{ color: BRAND }}>{formatTHB(effectivePrice(p))}</div>
                 <div className="text-[10px] leading-tight">
-                  {p.in_stock && p.stock_qty > 0 ? (
+                  {p.spec?.supplier_stock_mode === "inquire_only" ? (
+                    <span className="text-[#0879BD]">สอบถามสต็อก</span>
+                  ) : p.in_stock && p.stock_qty > 0 ? (
                     <span className="text-green-600">
                       {hideSupplierStockCount(p)
                         ? "พร้อมจัดส่ง"

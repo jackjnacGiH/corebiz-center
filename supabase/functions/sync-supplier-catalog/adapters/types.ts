@@ -22,6 +22,10 @@ export interface SupplierSourceConfig {
     include_gallery?: boolean;
     concurrency?: number;
     per_page?: number;
+    provider?: string;
+    sync_stock?: boolean;
+    stock_mode?: SupplierStockMode | string;
+    group_products?: boolean;
     [key: string]: unknown;
   };
   last_sync_at?: string | null;
@@ -43,7 +47,8 @@ export type SupplierStockMode =
   | "exact"
   | "in_stock_unbounded"
   | "backorder"
-  | "out_of_stock";
+  | "out_of_stock"
+  | "inquire_only";
 
 export interface NormalizedSupplierProduct {
   externalId: string;

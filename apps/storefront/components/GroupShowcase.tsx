@@ -51,7 +51,15 @@ function VariantStockBadge({
   spec?: Record<string, unknown> | null;
 }) {
   const isSupplier = spec?.is_supplier_item === true;
+  const stockMode = typeof spec?.supplier_stock_mode === "string" ? spec.supplier_stock_mode : undefined;
   const qty = typeof stockQty === "number" ? stockQty : inStock ? 1 : 0;
+  if (stockMode === "inquire_only") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-[#0879BD] shadow-sm">
+        ✦ สอบถามสต็อก
+      </span>
+    );
+  }
   if (inStock && qty > 0) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 shadow-sm">
@@ -606,7 +614,11 @@ export default function GroupShowcase({
             </div>
 
             <p className="text-xs font-medium">
-              {p.in_stock && p.stock_qty > 0 ? (
+              {p.spec?.supplier_stock_mode === "inquire_only" ? (
+                <span className="text-[#0879BD]">
+                  ✦ สอบถามสต็อก (ยืนยันราคาและกำหนดส่งในใบเสนอราคา)
+                </span>
+              ) : p.in_stock && p.stock_qty > 0 ? (
                 <span className="text-green-700">
                   {isSupplierStockHidden(p.spec)
                     ? "● พร้อมจัดส่ง"
