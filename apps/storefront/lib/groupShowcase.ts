@@ -31,6 +31,30 @@ export {
   type ShowcaseTip,
 } from "./showcaseFamilies";
 
+/**
+ * Reversible rollout gating for the compact-Hero + full-width 20-row SKU table layout.
+ * Piloted initially on the 9 groups of category "ตะไบเพชร"; flip
+ * ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS to true to roll out across all large (>6 sizes) groups.
+ */
+export const ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS = false;
+
+export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([
+  "4d8ad341-5582-41b0-bf54-60572d097f70", // ตะไบเพชร Diamond File
+  "d63c2050-76f4-44ae-a204-95a16b457895", // ตะไบเพชร Diamond Bent File
+  "6e82c0ea-5279-4c2e-88b4-6836fb8ccc9d", // ตะไบเพชร Diamond Machine File
+  "7682e588-3daa-4ac6-af81-e2d854e32f51", // ตะไบเพชร Thin Diamond Tip File
+  "32e86158-63c7-4aad-89df-6b7fbb13fcde", // ตะไบเพชร Diamond Tapered Machine File
+  "66dd9ceb-7856-4ef3-88fa-1c18c37657c1", // ตะไบเพชร Diamond Tip File
+  "d25ca092-2e74-4c2a-bbe2-e64fe55a3e66", // ตะไบเพชร Tapered Diamond File
+  "14b94ecd-c2c4-4672-ba54-96b073c0ed56", // ตะไบเพชร Thin Flat Diamond File
+  "de326d50-ec6b-46b7-bce9-43d255f447e7", // ตะไบเพชร Diamond Tapered File
+]);
+
+export function shouldUseFullWidthGroupLayout(groupId: string, sizeCount: number): boolean {
+  if (PILOT_FULLWIDTH_TABLE_GROUP_IDS.has(groupId)) return true;
+  return ENABLE_FULLWIDTH_TABLE_ALL_LARGE_GROUPS && sizeCount > 6;
+}
+
 export interface ParsedGroupVariant {
   product: SProduct;
   size: string;
@@ -151,7 +175,64 @@ function extractSizeFromText(raw: string): { size: string; sizeLabel: string } |
     return { size, sizeLabel: `${mMm[1]} มม.` };
   }
 
+  // 8. Unitless 3D fractional/decimal dimensions (e.g. 1/16x1/4x6, 5/32x5/32x6)
+  const mUnitless3d = withoutParen.match(
+    /(?:^|\s)(\d+(?:\/\d+|\.\d+)?)\s*x\s*(\d+(?:\/\d+|\.\d+)?)\s*x\s*(\d+(?:\/\d+|\.\d+)?)(?=\s|$)/i,
+  );
+  if (mUnitless3d) {
+    const size = `${mUnitless3d[1]}x${mUnitless3d[2]}x${mUnitless3d[3]}`;
+    return { size, sizeLabel: `${mUnitless3d[1]}×${mUnitless3d[2]}×${mUnitless3d[3]}` };
+  }
+
+  // 9. Unitless 2D dimensions (e.g. 5.5x0.5, 5.5x1.5)
+  const mUnitless2d = withoutParen.match(
+    /(?:^|\s)(\d+(?:\/\d+|\.\d+)?)\s*x\s*(\d+(?:\/\d+|\.\d+)?)(?=\s|$)/i,
+  );
+  if (mUnitless2d) {
+    const size = `${mUnitless2d[1]}x${mUnitless2d[2]}`;
+    return { size, sizeLabel: `${mUnitless2d[1]}×${mUnitless2d[2]}` };
+  }
+
+  // 10. Metric shank/diameter specs (e.g. D0.3x2-4x35L)
+  const mShankD = raw.match(/\b(D\d+(?:\.\d+)?(?:\s*x\s*[\d.-]+)+L?)\b/i);
+  if (mShankD) {
+    const size = mShankD[1].replace(/\s+/g, "");
+    return { size, sizeLabel: size.replace(/x/gi, "×") };
+  }
+
   return null;
+}
+
+function extractModelToken(product: Pick<SProduct, "name_th" | "name_en">): string | null {
+  const th = normalizeRawText(product.name_th);
+  const en = normalizeRawText(product.name_en);
+  const mTh = th.match(/\b([A-Z]{1,6}-\d+[A-Z0-9-]*)\b/);
+  if (mTh) return mTh[1];
+  const mEn = en.match(/\b([A-Z]{1,6}-\d+[A-Z0-9-]*)\b/);
+  if (mEn) return mEn[1];
+  return null;
+}
+
+function extractModelCodeLabel(
+  product: Pick<SProduct, "sku" | "name_th" | "name_en" | "spec">,
+): { size: string; sizeLabel: string } {
+  const th = normalizeRawText(product.name_th);
+  const en = normalizeRawText(product.name_en);
+  const token = extractModelToken(product);
+  const rawSpec = product.spec as Record<string, unknown> | null | undefined;
+  const mfgSku =
+    typeof rawSpec?.manufacturer_sku === "string" ? rawSpec.manufacturer_sku.trim() : "";
+  const code = token || mfgSku || product.sku.trim().replace(/^SR-/i, "");
+
+  const packMatch =
+    th.match(/\((\d+)\s*pcs\.?\/set\)/i) ?? en.match(/\((\d+)\s*pcs\.?\/set\)/i);
+  if (packMatch) {
+    return {
+      size: `${code}-${packMatch[1]}pcs`,
+      sizeLabel: `${code} (${packMatch[1]} ชิ้น/ชุด)`,
+    };
+  }
+  return { size: code, sizeLabel: code };
 }
 
 function extractGritFromText(raw: string): number | null {
@@ -400,7 +481,25 @@ export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[]
     }
   }
 
-  // Collision-proof pass 2: guarantee 100% uniqueness via SKU suffix if identical names ever exist
+  // Model-code promotion: replace generic "มาตรฐาน" with explicit model codes (e.g. BF-600, PTF-12F, MBF-600)
+  // when variants collide, mix sized + unsized items, or carry explicit model tokens.
+  if (
+    variants.length > 1 &&
+    variants.some((v) => v.size === "มาตรฐาน") &&
+    (hasMatrixCollisions(variants) ||
+      variants.some((v) => v.size !== "มาตรฐาน") ||
+      variants.some((v) => extractModelToken(v.product) !== null))
+  ) {
+    for (const v of variants) {
+      if (v.size === "มาตรฐาน") {
+        const modelInfo = extractModelCodeLabel(v.product);
+        v.size = modelInfo.size;
+        v.sizeLabel = modelInfo.sizeLabel;
+      }
+    }
+  }
+
+  // Collision-proof pass 2: guarantee 100% uniqueness via model code or SKU if identical names ever exist
   if (hasMatrixCollisions(variants)) {
     const buckets = new Map<string, ParsedGroupVariant[]>();
     for (const v of variants) {
@@ -414,11 +513,17 @@ export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[]
       const usedSuffixes = new Set<string>();
       for (const v of group) {
         const skuClean = v.product.sku.trim();
-        let suffix = skuClean.slice(-4) || skuClean;
+        const modelInfo = extractModelCodeLabel(v.product);
+        let suffix = extractModelToken(v.product) || modelInfo.size || skuClean.replace(/^SR-/i, "");
         if (usedSuffixes.has(suffix)) suffix = skuClean;
         usedSuffixes.add(suffix);
-        v.size = `${v.size} (${suffix})`;
-        v.sizeLabel = `${v.sizeLabel} (${suffix})`;
+        if (v.size === "มาตรฐาน") {
+          v.size = suffix;
+          v.sizeLabel = suffix === modelInfo.size ? modelInfo.sizeLabel : suffix;
+        } else {
+          v.size = `${v.size} (${suffix})`;
+          v.sizeLabel = `${v.sizeLabel} (${suffix})`;
+        }
       }
     }
   }
@@ -532,6 +637,14 @@ function buildContext(group: SGroup, products: SProduct[]): { ctx: FamilyBuildCo
         : `#${grits[0]} – #${grits[grits.length - 1]} (ครบ ${grits.length} เบอร์)`
       : "";
 
+  const cleanSizeLabels = sizeLabels.filter((s) => s !== "มาตรฐาน");
+  const sizeListText =
+    cleanSizeLabels.length === 0
+      ? ""
+      : cleanSizeLabels.length <= 4
+        ? cleanSizeLabels.join(", ")
+        : `ครบ ${cleanSizeLabels.length} รุ่น / ขนาด`;
+
   const ctx: FamilyBuildContext = {
     groupId: group.id,
     title: group.name,
@@ -544,7 +657,7 @@ function buildContext(group: SGroup, products: SProduct[]): { ctx: FamilyBuildCo
     gritMin: grits.length > 0 ? grits[0] : null,
     gritMax: grits.length > 0 ? grits[grits.length - 1] : null,
     gritListText,
-    sizeListText: sizeLabels.filter((s) => s !== "มาตรฐาน").join(", "),
+    sizeListText,
     unitLabel,
   };
 
