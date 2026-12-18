@@ -54,6 +54,126 @@ export function stripDuplicateGreeting(answer, { greetingSentRecently = false, l
   return stripped.length >= 6 ? stripped : raw;
 }
 
+const PURE_GREETING_OR_ACK_CORES = new Set([
+  "สวัสดี",
+  "ขอบคุณ",
+  "ขอบคุณมาก",
+  "ขอบพระคุณ",
+  "รับทราบ",
+  "โอเค",
+  "เข้าใจแล้ว",
+  "ยินดี",
+  "ได้",
+  "มี",
+  "ใช่",
+  "ไม่",
+  "ครับ",
+  "ค่ะ",
+  "คะ",
+  "ok",
+  "okay",
+  "hi",
+  "hello",
+  "hey",
+  "thanks",
+  "thank you",
+]);
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeEchoCandidate(text) {
+  return String(text ?? "")
+    .normalize("NFKC")
+    .replace(/[\u200b-\u200f\u2060\ufeff]/gu, "")
+    .trim()
+    .replace(/^[\s"'“”‘’]+/u, "")
+    .replace(/[\s"'“”‘’?!.,:;—–\-…\p{Extended_Pictographic}\uFE0F\u200D]+$/gu, "")
+    .trim();
+}
+
+/**
+ * Strip verbatim or near-verbatim echoes of the customer's question or message
+ * from the start of a bot reply, while preserving legitimate direct answers.
+ */
+export function stripLeadingCustomerEcho(answer, query) {
+  const raw = String(answer ?? "");
+  const rawTrimmed = raw.trim();
+  const rawQuery = String(query ?? "").trim();
+  if (!rawTrimmed || !rawQuery) return raw;
+  if (/^(?:✨|🏷️|\d{1,2}\.\s)/u.test(rawTrimmed)) return raw;
+
+  const fullNormalized = normalizeEchoCandidate(rawQuery);
+  const candidateSet = new Set();
+  candidateSet.add(rawQuery);
+
+  const lines = rawQuery.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    candidateSet.add(line);
+  }
+
+  // Leading clause before sentence/clause separators or Thai polite particle boundaries
+  const particleClauseMatch = rawQuery.match(
+    /^(.+?(?:นะครับ|นะคะ|ครับผม|ครับ|ค่ะ|คะ|คับ|จ้า|น้า))(?=\s|$)/iu,
+  );
+  if (particleClauseMatch?.[1]) {
+    candidateSet.add(particleClauseMatch[1].trim());
+  }
+  const punctClauseMatch = rawQuery.match(/^([^\n?!,;]+)[?!,;]/u);
+  if (punctClauseMatch?.[1]) {
+    candidateSet.add(punctClauseMatch[1].trim());
+  }
+
+  const candidates = [...candidateSet].sort((a, b) => b.length - a.length);
+
+  for (const candidate of candidates) {
+    const normalized = normalizeEchoCandidate(candidate);
+    if (!normalized) continue;
+    const isSubClause = normalized.length < fullNormalized.length;
+    const core = normalized
+      .replace(/(?:\s*(?:นะครับ|นะคะ|ครับผม|ครับ|ค่ะ|คะ|คับ|จ้า|น้า))+$/iu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+
+    if (core.length < (isSubClause ? 6 : 4)) continue;
+    // Skip short ASCII SKU/model/size tokens (e.g. "SA331", "P120"), while still checking multi-word English queries
+    const asciiWords = core.split(/\s+/).filter(Boolean);
+    if (/^[A-Z0-9#"'x×/*.\-\s]+$/i.test(core) && (/\d/.test(core) || asciiWords.length < 3)) continue;
+    if (PURE_GREETING_OR_ACK_CORES.has(core.toLowerCase())) continue;
+
+    const escapedTokens = core.split(/\s+/).filter(Boolean).map(escapeRegExp);
+    if (escapedTokens.length === 0) continue;
+    const corePattern = escapedTokens.join("[\\s,.;:!?\"'“”‘’\\-–—]*");
+    const re = new RegExp(
+      `^([\\s"'“”‘’]*)(${corePattern})([\\s"'“”‘’]*(?:นะครับ|นะคะ|ครับผม|ครับ|ค่ะ|คะ|คับ|จ้า|น้า))?([\\s"'“”‘’?!.,:;—–\\-…\\p{Extended_Pictographic}\\uFE0F\\u200D]*)`,
+      "iu",
+    );
+
+    const match = raw.match(re);
+    if (!match) continue;
+
+    const leadQuotes = match[1] || "";
+    const matchedParticle = match[3] || "";
+    const trailingSep = match[4] || "";
+    const remainder = raw.slice(match[0].length).trim();
+
+    if (remainder.length < 8) continue;
+    if (trailingSep.length === 0 && matchedParticle.length === 0) continue;
+
+    const hasExplicitBoundary =
+      Boolean(matchedParticle.trim())
+      || /[?!.,:;—–\-\n]|[\p{Extended_Pictographic}]/u.test(trailingSep)
+      || /["'“”‘’]/.test(leadQuotes)
+      || /^(?:ขอ|อยาก|สอบถาม|ถาม|where\b|what\b|how\b|can you\b|do you\b|is there\b)|(?:ไหม|มั้ย|หรือเปล่า|รึเปล่า|เท่าไหร่|กี่|ยังไง|อย่างไร|เสร็จยัง|ได้ยัง)$/iu.test(core);
+
+    if (!hasExplicitBoundary) continue;
+    return remainder;
+  }
+
+  return raw;
+}
+
 /** Check if an answer contains a greeting opening. */
 export function hasLeadingGreeting(answer) {
   const raw = String(answer ?? "").trim();

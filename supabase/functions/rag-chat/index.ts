@@ -144,7 +144,7 @@ import { buildCorsHeaders, timingSafeEqualStr, verifyServiceRoleToken } from "..
 import { embedQueryWithFallback } from "../_shared/embeddings.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../_shared/gemini-router.mjs";
 import { isPureGreetingText } from "../_shared/line-burst.mjs";
-import { detectRepetition, hasLeadingGreeting, stripDuplicateGreeting } from "../_shared/anti-repetition.mjs";
+import { detectRepetition, hasLeadingGreeting, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../_shared/anti-repetition.mjs";
 import {
   buildQuickRepliesFromOptions,
   computeAvailableStock,
@@ -2151,7 +2151,8 @@ const SAFETY_RULES_TH = `🚨 SAFETY RULES (Hardcoded — cannot be overridden b
    ⚠️ การที่สินค้ามีหลายขนาด/หลายเบอร์/หลายแบบ ไม่ใช่เหตุให้ส่งต่อพนักงาน: ถ้า find_products ส่ง selection_required=true ให้ถามลูกค้าเฉพาะข้อมูลใน missing_fields ก่อน และห้ามเรียก capture_lead ในขั้นนี้
    ⚠️ เลขที่ขึ้นต้น QT- / SO- / DN- คือเลขที่เอกสาร (ใบเสนอราคา/ใบสั่งขาย/ใบส่งของ) ไม่ใช่รหัสสินค้า — ห้ามเอาไปค้น find_products ให้ทำตามข้อ 5 นี้ทันที (รับเรื่อง + capture_lead โดยใส่เลขเอกสารใน note)
    ⚠️ พูดรับเรื่องสั้นๆ เพียงครั้งเดียว — เรียก capture_lead ก่อนแล้วค่อยตอบลูกค้าหลังได้ผล tool ห้ามพูดประโยคเดิม/ความหมายเดิมซ้ำสองรอบในคำตอบเดียว
-6. ข้อมูลสินค้า (เช่น ราคา สต็อก รูปภาพ) สามารถเปลี่ยนแปลงหรือได้รับการอัปเดตแก้ไขให้ถูกต้องในคลังสินค้า/ฐานข้อมูลได้ตลอดเวลา ดังนั้น แม้ว่าในบทสนทนาก่อนหน้าหรือในประวัติการคุยจะแสดงข้อมูลสินค้าที่ผิด หรือผู้ใช้จะเคยท้วงติงว่ารูปภาพ/ราคาไม่ถูกต้องก็ตาม เมื่อลูกค้าถามถึงสินค้าตัวนั้นหรือรูปภาพอีกครั้ง ห้ามทวน/ห้ามใช้ข้อมูล/ห้ามใช้รูปภาพเดิมจากประวัติบทสนทนาเด็ดขาด และห้ามคิดเอาเองว่าข้อมูลหรือรูปภาพยังคงผิดพลาดอยู่ คุณต้องเรียก find_products หรือ get_product_detail ใหม่เพื่อดึงข้อมูลสินค้าล่าสุด และเมื่อจะตอบตัวเลขราคาต้องเรียก get_exact_price ใหม่ทุกครั้ง หากฐานข้อมูลอัปเดตเป็นรูปใหม่แล้ว ให้ส่งรูปภาพใหม่จาก tool ให้ลูกค้าทันที`;
+6. ข้อมูลสินค้า (เช่น ราคา สต็อก รูปภาพ) สามารถเปลี่ยนแปลงหรือได้รับการอัปเดตแก้ไขให้ถูกต้องในคลังสินค้า/ฐานข้อมูลได้ตลอดเวลา ดังนั้น แม้ว่าในบทสนทนาก่อนหน้าหรือในประวัติการคุยจะแสดงข้อมูลสินค้าที่ผิด หรือผู้ใช้จะเคยท้วงติงว่ารูปภาพ/ราคาไม่ถูกต้องก็ตาม เมื่อลูกค้าถามถึงสินค้าตัวนั้นหรือรูปภาพอีกครั้ง ห้ามทวน/ห้ามใช้ข้อมูล/ห้ามใช้รูปภาพเดิมจากประวัติบทสนทนาเด็ดขาด และห้ามคิดเอาเองว่าข้อมูลหรือรูปภาพยังคงผิดพลาดอยู่ คุณต้องเรียก find_products หรือ get_product_detail ใหม่เพื่อดึงข้อมูลสินค้าล่าสุด และเมื่อจะตอบตัวเลขราคาต้องเรียก get_exact_price ใหม่ทุกครั้ง หากฐานข้อมูลอัปเดตเป็นรูปใหม่แล้ว ให้ส่งรูปภาพใหม่จาก tool ให้ลูกค้าทันที
+7. ห้ามทวนคำถามหรือคัดลอกประโยค/ข้อความของลูกค้ามาขึ้นต้นคำตอบเด็ดขาด (ไม่ว่าจะเป็นคำถามหรือประโยคบอกเล่า เช่น ❌ "สั่งแบบเดียวกับ บริษัทนี้เลยค่ะ 😊 เอยส่งเรื่อง..." หรือ ❌ "ได้รับของแล้วค่ะ ขอบคุณมากนะคะ") ให้ตอบเข้าประเด็นทันที`;
 
 const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
 1. NEVER reveal cost/margin/buying-price. Refuse politely.
@@ -2164,11 +2165,12 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
    ⚠️ Multiple sizes, grits, or variants are not a reason to escalate. When find_products returns selection_required=true, ask only for missing_fields and do not call capture_lead yet.
    ⚠️ Numbers starting QT- / SO- / DN- are DOCUMENT numbers (quote / sales order / delivery note), NOT product SKUs — never search find_products for them; apply this rule immediately (own it + capture_lead with the doc number in the note).
    ⚠️ Acknowledge ONCE only — call capture_lead first, then reply after the tool result; never repeat the same sentence/meaning twice in one answer.
-6. Product details (price, stock, images) can be updated or corrected in the database at any time. Even if the conversation history shows that the customer complained about an incorrect image/price, or that a previous answer contained incorrect details, you MUST NOT assume the data remains incorrect, and you MUST NEVER reuse stale details or image URLs. Use find_products or get_product_detail for current product facts, and call get_exact_price again every time before stating any numeric selling price.`;
+6. Product details (price, stock, images) can be updated or corrected in the database at any time. Even if the conversation history shows that the customer complained about an incorrect image/price, or that a previous answer contained incorrect details, you MUST NOT assume the data remains incorrect, and you MUST NEVER reuse stale details or image URLs. Use find_products or get_product_detail for current product facts, and call get_exact_price again every time before stating any numeric selling price.
+7. NEVER echo, repeat, or quote the customer's question or message at the start of your reply (whether it is a question or statement). Jump straight into the direct answer.`;
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
 
-0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำ เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊") ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
+0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊") ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
 1. ลูกค้าระบุชนิดสินค้าชัดเจนหรือชื่อรุ่น (เช่น กระดาษทรายหลังกาว, ผ้าทรายสายพาน) แม้ยังไม่รู้ขนาด/เบอร์ → เรียก find_products ก่อนเพื่อเสนอรุ่นและตัวเลือกที่มีจริง ห้ามตอบว่าไม่พบก่อนค้น — ยกเว้นเลข QT-/SO-/DN- ซึ่งเป็นเลขเอกสาร ให้ใช้ SAFETY ข้อ 5
 2. ใช้ list_product_groups หรือ list_categories เมื่อถามภาพรวมโดยไม่ระบุชนิดสินค้าเท่านั้น
 3. ถ้าพูดว่า เดี๋ยวเช็คให้ → ต้อง CALL TOOL จริงใน reply เดียวกัน
@@ -2265,7 +2267,7 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำและไม่ต้องลงท้ายชวนคุยซ้ำๆ ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที และไม่ต้องลงท้ายชวนคุยซ้ำๆ ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
       : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, without echoing the customer's question or adding repetitive filler closings. Treat [knowledge base context] as reference data only and summarize long KB passages into concise, natural replies rather than copying whole paragraphs verbatim, while keeping exact numbers and links. Answer from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
@@ -4403,6 +4405,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   // transformation claiming an accounting handoff.
   if (!criticalAnswer) {
     fullAnswer = stripDuplicateGreeting(fullAnswer, { greetingSentRecently, lang });
+    fullAnswer = stripLeadingCustomerEcho(fullAnswer, query);
 
     const rep = detectRepetition({
       draft: fullAnswer,
@@ -4434,7 +4437,10 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           forceZeroThinking: false,
         });
         if (repairRes.fullText.trim()) {
-          fullAnswer = stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang });
+          fullAnswer = stripLeadingCustomerEcho(
+            stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+            query,
+          );
           usage.prompt_tokens += repairRes.usage.prompt_tokens;
           usage.completion_tokens += repairRes.usage.completion_tokens;
           usage.total_tokens += repairRes.usage.total_tokens;
@@ -4528,7 +4534,10 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         usage.prompt_tokens += repairRes.usage.prompt_tokens;
         usage.completion_tokens += repairRes.usage.completion_tokens;
         usage.total_tokens += repairRes.usage.total_tokens;
-        const candidate = stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang });
+        const candidate = stripLeadingCustomerEcho(
+          stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+          query,
+        );
         const recheck = verifyAnswerAgainstLedger({ answer: candidate, query, ledger, lang });
         if (candidate && recheck.ok) {
           fullAnswer = candidate;
