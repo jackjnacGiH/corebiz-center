@@ -256,7 +256,7 @@ export function parseLnwshopProductHtml(
   const ldDesc = sanitizeSupplierText(stripHtmlToText(ld?.description ?? ""));
   const descriptionTh = (fullTextDesc.length >= ldDesc.length ? fullTextDesc : ldDesc) || null;
 
-  // Deduplicated high-res lnwfile.com gallery images (JSON-LD first, then HTML _raw)
+  // Deduplicated high-res lnwfile.com gallery images (JSON-LD first, then product detail _raw only)
   const imageUrls: string[] = [];
   const addImage = (u: string) => {
     const clean = String(u ?? "").trim();
@@ -268,8 +268,10 @@ export function parseLnwshopProductHtml(
   } else if (typeof ld?.image === "string") {
     addImage(ld.image);
   }
-  for (const m of html.matchAll(/https?:\/\/[a-z0-9-]+\.lnwfile\.com\/_\/[^"'\s<>]+\/_raw\/[^"'\s<>]+/gi)) {
-    addImage(m[0]);
+  if (cleanedDetailHtml) {
+    for (const m of cleanedDetailHtml.matchAll(/https?:\/\/[a-z0-9-]+\.lnwfile\.com\/_\/[^"'\s<>]+\/_raw\/[^"'\s<>]+/gi)) {
+      addImage(m[0]);
+    }
   }
 
   const finalImages = opts.includeGallery === false ? imageUrls.slice(0, 1) : imageUrls;
