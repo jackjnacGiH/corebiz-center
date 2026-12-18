@@ -17,10 +17,13 @@ import {
   extractProductBullets,
   resolveProductOptionPicker,
   shouldShowShowcaseInfographic,
+  shouldUseFullWidthGroupLayout,
   sortShowcaseVariants,
 } from "@/lib/groupShowcase";
 import { isSupplierStockHidden } from "@/components/ui";
 import type { SGroup, SProduct } from "@/lib/products";
+
+const INITIAL_VISIBLE_TABLE_ROWS = 20;
 
 type GallerySlide = {
   id: string;
@@ -181,6 +184,12 @@ export default function GroupShowcase({
   const [addedHero, setAddedHero] = useState<boolean>(false);
   const [addedRowSku, setAddedRowSku] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
+  const [tableQuery, setTableQuery] = useState<string>("");
+  const [gritFilter, setGritFilter] = useState<string>("ALL");
+  const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
+  const [showAllRows, setShowAllRows] = useState<boolean>(false);
+
+  const useFullWidthTableLayout = shouldUseFullWidthGroupLayout(group.id, matrix.sizes.length);
 
   const sizeVariants = useMemo(
     () => variants.filter((v) => v.size === selectedSize),
@@ -202,7 +211,10 @@ export default function GroupShowcase({
     const seenSrc = new Set<string>();
     const selectedLabel = matrix.sizeLabels[selectedSize] ?? selectedSize;
 
-    const primarySizeRep = variants.find((v) => v.size === selectedSize && v.product.images?.[0]);
+    const primarySizeRep =
+      activeVariant?.product.images?.[0]
+        ? activeVariant
+        : variants.find((v) => v.size === selectedSize && v.product.images?.[0]);
     if (primarySizeRep?.product.images?.[0]) {
       const src = primarySizeRep.product.images[0];
       seenSrc.add(src);
@@ -268,7 +280,7 @@ export default function GroupShowcase({
     }
 
     return out;
-  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, showcase, group.name, groupShowInfographic]);
+  }, [variants, matrix.sizes, matrix.sizeLabels, selectedSize, activeVariant, showcase, group.name, groupShowInfographic]);
 
   if (!activeVariant) return null;
 
@@ -305,6 +317,38 @@ export default function GroupShowcase({
   const filteredDetailedVariants = activeStageObj
     ? variants.filter((v) => v.hasGrit && v.grit >= activeStageObj.range[0] && v.grit <= activeStageObj.range[1])
     : variants;
+
+  const availableNumericGrits = Array.from(
+    new Set(variants.filter((v) => v.hasGrit).map((v) => v.grit)),
+  ).sort((a, b) => a - b);
+
+  const filteredTableVariants = useFullWidthTableLayout
+    ? filteredDetailedVariants.filter((v) => {
+        if (gritFilter !== "ALL") {
+          const targetGrit = Number(gritFilter);
+          if (!v.hasGrit || v.grit !== targetGrit) return false;
+        }
+        const item = v.product;
+        if (onlyInStock) {
+          const stockNum = typeof item.stock_qty === "number" ? item.stock_qty : item.in_stock ? 1 : 0;
+          if (!item.in_stock || stockNum <= 0 || item.spec?.supplier_stock_mode === "backorder") {
+            return false;
+          }
+        }
+        const q = tableQuery.trim().toLowerCase();
+        if (q) {
+          const rawSpec = item.spec as Record<string, unknown> | null | undefined;
+          const mfg = typeof rawSpec?.manufacturer_sku === "string" ? rawSpec.manufacturer_sku : "";
+          const hay = `${item.sku} ${mfg} ${v.sizeLabel} ${v.rowLabel} ${item.name_th} ${item.name_en ?? ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+    : filteredDetailedVariants;
+
+  const visibleTableVariants = showAllRows
+    ? filteredTableVariants
+    : filteredTableVariants.slice(0, INITIAL_VISIBLE_TABLE_ROWS);
 
   const hasMultiSizes = matrix.sizes.length > 1;
   const stepTwoNum = hasMultiSizes ? "2." : "1.";
@@ -386,10 +430,26 @@ export default function GroupShowcase({
   return (
     <div className="mt-8 space-y-10">
       {/* SECTION 1: HERO VISUAL GALLERY + VARIANT QUICK-ORDER PANEL */}
-      <section className="grid lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+      <section
+        className={
+          useFullWidthTableLayout
+            ? "grid md:grid-cols-12 gap-6 lg:gap-8 items-start"
+            : "grid lg:grid-cols-12 gap-6 lg:gap-10 items-start"
+        }
+      >
         {/* Left: Visual Gallery */}
-        <div className="lg:col-span-6 space-y-3 min-w-0">
-          <div className="relative aspect-square rounded-2xl border border-neutral-200 bg-white overflow-hidden flex items-center justify-center shadow-xs">
+        <div
+          className={
+            useFullWidthTableLayout
+              ? "md:col-span-5 space-y-3 min-w-0 max-w-[380px] w-full"
+              : "lg:col-span-6 space-y-3 min-w-0"
+          }
+        >
+          <div
+            className={`relative rounded-2xl border border-neutral-200 bg-white overflow-hidden flex items-center justify-center shadow-xs ${
+              useFullWidthTableLayout ? "aspect-[4/3]" : "aspect-square"
+            }`}
+          >
             {currentSlide ? (
               <button
                 type="button"
@@ -415,7 +475,7 @@ export default function GroupShowcase({
                 <span className="rounded-full bg-[#0C3C63] text-white px-3 py-1 text-xs font-bold shadow">
                   {activeSizeMeta
                     ? `ขนาด ${activeSizeMeta.label} (${activeSizeMeta.mmLabel})`
-                    : `ขนาด ${activeVariant.sizeLabel}`}
+                    : `${useFullWidthTableLayout ? "รุ่น" : "ขนาด"} ${activeVariant.sizeLabel}`}
                 </span>
               )}
               <VariantStockBadge inStock={p.in_stock} stockQty={p.stock_qty} spec={p.spec} />
@@ -440,7 +500,13 @@ export default function GroupShowcase({
           )}
 
           {slides.length > 1 && (
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+            <div
+              className={
+                useFullWidthTableLayout
+                  ? "grid grid-cols-3 gap-2"
+                  : "grid grid-cols-3 sm:grid-cols-6 gap-2.5"
+              }
+            >
               {slides.map((slide, idx) => {
                 const active = idx === activeSlideIndex;
                 return (
@@ -472,7 +538,13 @@ export default function GroupShowcase({
         </div>
 
         {/* Right: Quick-Order Decision Panel */}
-        <div className="lg:col-span-6 space-y-5 min-w-0">
+        <div
+          className={
+            useFullWidthTableLayout
+              ? "md:col-span-7 space-y-4 min-w-0"
+              : "lg:col-span-6 space-y-5 min-w-0"
+          }
+        >
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="rounded-md bg-[#0C3C63] px-2.5 py-1 text-xs font-bold text-white tracking-wide">
@@ -595,6 +667,71 @@ export default function GroupShowcase({
             </div>
           </div>
 
+          {useFullWidthTableLayout ? (
+            <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 sm:p-4 space-y-2.5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-neutral-800">
+                  เลือกด่วนด้านขวา ({showcase.primaryDimLabel} &amp; {showcase.secondaryDimLabel})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById("sku-overview-section")
+                      ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                  }
+                  className="font-bold text-[#0879BD] hover:text-[#0C3C63] underline underline-offset-2"
+                >
+                  ดูตารางครบทุก SKU ด้านล่าง ({variants.length}) ↓
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                <div className="sm:col-span-7">
+                  <select
+                    aria-label={showcase.primaryDimLabel}
+                    value={selectedSize}
+                    onChange={(e) => handleSelectSize(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#1696F4]"
+                  >
+                    {matrix.sizes.map((sz) => {
+                      const sample = variants.find((v) => v.size === sz);
+                      const szMeta = showcase.sizeSpecs.find((s) => s.size === sz);
+                      const label = szMeta
+                        ? `${szMeta.label} (${szMeta.mmLabel})`
+                        : (matrix.sizeLabels[sz] ?? sz);
+                      const priceTag = sample ? ` · ${formatTHB(effectivePrice(sample.product))}` : "";
+                      return (
+                        <option key={sz} value={sz}>
+                          {label}
+                          {priceTag}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="sm:col-span-5 flex flex-wrap gap-1.5">
+                  {sizeVariants.map((v) => {
+                    const active = v.rowKey === activeVariant.rowKey;
+                    return (
+                      <button
+                        key={v.product.sku}
+                        type="button"
+                        onClick={() => handleSelectRow(v.rowKey)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                          active
+                            ? "border-[#0C3C63] bg-[#0C3C63] text-white"
+                            : "border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-[#1696F4]"
+                        }`}
+                      >
+                        {v.rowLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Step 1: Size Picker OR Single-Size Spec Pill */}
           {hasMultiSizes ? (
             <div className="space-y-2">
@@ -704,6 +841,8 @@ export default function GroupShowcase({
               })}
             </div>
           </div>
+            </>
+          )}
 
           {/* Step 3: Configurable Special Option Picker (per-SKU override or family default) */}
           {activeOptionPicker && effectiveHole && (
@@ -848,6 +987,253 @@ export default function GroupShowcase({
           )}
         </div>
       </section>
+
+      {/* FULL-WIDTH MULTI-VARIANT TABLE IMMEDIATELY BELOW HERO (Option 1 Piloted Groups) */}
+      {useFullWidthTableLayout && (
+        <section
+          id="sku-overview-section"
+          className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-neutral-900">
+                ตารางเลือกรุ่น / ขนาด {group.name} (ครบ {variants.length} SKU)
+              </h2>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                คลิกที่แถวเพื่อสลับดูรูปภาพและรายละเอียดด้านบนทันที หรือกด + ใส่ตะกร้าจากแถวที่ต้องการได้ทันที
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {stageFilterId && (
+                <button
+                  type="button"
+                  onClick={() => setStageFilterId(null)}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-[#0879BD] hover:bg-sky-100"
+                >
+                  ล้างตัวกรองช่วงเบอร์ ✕
+                </button>
+              )}
+              <span className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs font-bold text-neutral-700 tabular-nums">
+                แสดง {visibleTableVariants.length} จาก {filteredTableVariants.length} รายการ
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+              <input
+                type="search"
+                value={tableQuery}
+                onChange={(e) => setTableQuery(e.target.value)}
+                placeholder="ค้นหารุ่น หรือ รหัส SKU เช่น BF-601, #200..."
+                className="flex-1 min-w-[200px] max-w-sm rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#1696F4]"
+              />
+              {availableNumericGrits.length >= 2 && availableNumericGrits.length <= 14 ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setGritFilter("ALL")}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                      gritFilter === "ALL"
+                        ? "bg-[#0C3C63] text-white border-[#0C3C63]"
+                        : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                    }`}
+                  >
+                    ทุกเบอร์
+                  </button>
+                  {availableNumericGrits.map((g) => {
+                    const key = String(g);
+                    const active = gritFilter === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setGritFilter(key)}
+                        className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                          active
+                            ? "bg-[#0C3C63] text-white border-[#0C3C63]"
+                            : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                        }`}
+                      >
+                        #{g}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : availableNumericGrits.length > 14 ? (
+                <select
+                  aria-label="กรองตามเบอร์"
+                  value={gritFilter}
+                  onChange={(e) => setGritFilter(e.target.value)}
+                  className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-800"
+                >
+                  <option value="ALL">ทุกเบอร์ ({availableNumericGrits.length})</option>
+                  {availableNumericGrits.map((g) => (
+                    <option key={g} value={String(g)}>
+                      #{g}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+
+            <label className="inline-flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-800 cursor-pointer select-none hover:bg-neutral-100">
+              <input
+                type="checkbox"
+                checked={onlyInStock}
+                onChange={(e) => setOnlyInStock(e.target.checked)}
+                className="accent-[#1696F4]"
+              />
+              <span>เฉพาะพร้อมจัดส่ง</span>
+            </label>
+          </div>
+
+          {visibleTableVariants.length > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-neutral-200">
+              <table className="min-w-full divide-y divide-neutral-200 text-xs sm:text-sm">
+                <thead className="bg-neutral-50">
+                  <tr className="text-left text-xs uppercase text-neutral-600">
+                    <th className="px-3 py-3 font-bold whitespace-nowrap">รุ่น / ขนาด</th>
+                    <th className="px-3 py-3 font-bold whitespace-nowrap">เบอร์ / ตัวเลือก</th>
+                    <th className="px-3 py-3 font-bold whitespace-nowrap">รหัส SKU</th>
+                    <th className="px-3 py-3 font-bold whitespace-nowrap">สถานะ</th>
+                    <th className="px-3 py-3 font-bold text-right whitespace-nowrap">ราคา/{unit}</th>
+                    <th className="px-3 py-3 font-bold text-right whitespace-nowrap">สั่งซื้อ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200 bg-white">
+                  {visibleTableVariants.map((v) => {
+                    const item = v.product;
+                    const isSelected = item.sku === p.sku;
+                    const isAdded = addedRowSku === item.sku;
+                    const itemEff = effectivePrice(item);
+                    const itemList = Number(item.price || 0);
+                    const itemHasDisc = itemEff < itemList && itemList > 0;
+                    const itemDiscPct = itemHasDisc
+                      ? Math.round(((itemList - itemEff) / itemList) * 100)
+                      : 0;
+                    return (
+                      <tr
+                        key={item.sku}
+                        onClick={() => {
+                          setSelectedSize(v.size);
+                          setSelectedRowKey(v.rowKey);
+                          setActiveSlideIndex(0);
+                          setQty((prev) => Math.max(item.min_order_qty ?? 1, prev));
+                        }}
+                        className={`cursor-pointer transition ${
+                          isSelected
+                            ? "bg-sky-50 border-l-2 border-l-[#1696F4]"
+                            : "hover:bg-neutral-50"
+                        }`}
+                      >
+                        <td className="px-3 py-2.5 font-bold text-neutral-900 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-block h-2 w-2 rounded-full ${
+                                isSelected ? "bg-[#1696F4]" : "bg-transparent"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{v.sizeLabel}</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-extrabold text-[#0879BD] whitespace-nowrap">
+                          {v.rowLabel}
+                          {v.rowSubLabel && (
+                            <span className="ml-1.5 text-[11px] font-medium text-neutral-500">
+                              ({v.rowSubLabel})
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <Link
+                            href={`/p/${encodeURIComponent(item.sku.trim())}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono text-xs font-semibold text-neutral-800 hover:text-[#0879BD] underline underline-offset-2"
+                          >
+                            {item.sku}
+                          </Link>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <VariantStockBadge
+                            inStock={item.in_stock}
+                            stockQty={item.stock_qty}
+                            spec={item.spec}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">
+                          <div className="inline-flex items-baseline gap-1.5">
+                            {itemHasDisc && (
+                              <>
+                                <span className="text-xs text-neutral-400 line-through">
+                                  {formatTHB(itemList)}
+                                </span>
+                                <span className="rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[11px] font-bold text-rose-700">
+                                  -{itemDiscPct}%
+                                </span>
+                              </>
+                            )}
+                            <span className="font-extrabold text-[#0879BD]">
+                              {formatTHB(itemEff)}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAddQuickSku(item);
+                            }}
+                            style={{ background: isAdded ? "#16a34a" : "#0C3C63" }}
+                            className="rounded-lg px-2.5 py-1.5 text-xs font-bold text-white hover:brightness-110 transition"
+                          >
+                            {isAdded ? "เพิ่มแล้ว ✓" : "+ ใส่ตะกร้า"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 py-8 text-center space-y-2 text-xs text-neutral-500">
+              <p>ไม่พบรายการ SKU ที่ตรงกับเงื่อนไขการค้นหา</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTableQuery("");
+                  setGritFilter("ALL");
+                  setOnlyInStock(false);
+                  setStageFilterId(null);
+                }}
+                className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-bold text-neutral-800 hover:bg-neutral-100"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            </div>
+          )}
+
+          {filteredTableVariants.length > INITIAL_VISIBLE_TABLE_ROWS && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-neutral-500">
+                แสดง {visibleTableVariants.length} จาก {filteredTableVariants.length} รายการ
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAllRows((prev) => !prev)}
+                className="rounded-xl border border-neutral-300 bg-white hover:border-[#1696F4] hover:bg-sky-50/40 px-4 py-2 text-xs font-bold text-neutral-900 transition"
+              >
+                {showAllRows
+                  ? `ย่อเหลือ ${INITIAL_VISIBLE_TABLE_ROWS} แถว`
+                  : `แสดงทั้งหมด (${filteredTableVariants.length} รายการ)`}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* SECTION 2: VISUAL SPEC INFOGRAPHICS (guarded for non-sandpaper items) */}
       <section className="space-y-6">
@@ -1169,6 +1555,7 @@ export default function GroupShowcase({
       </section>
 
       {/* SECTION 3: COMPACT SKU OVERVIEW MATRIX (SSR VISIBLE, ALL N SKU LINKS) */}
+      {!useFullWidthTableLayout && (
       <section
         id="sku-overview-section"
         className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs"
@@ -1362,6 +1749,7 @@ export default function GroupShowcase({
           </div>
         )}
       </section>
+      )}
 
       {/* SECTION 4: TECHNICAL SPECIFICATIONS TABLE (ALWAYS VISIBLE IN SSR HTML) */}
       <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-4 shadow-xs">

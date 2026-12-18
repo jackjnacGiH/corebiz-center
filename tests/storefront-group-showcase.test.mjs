@@ -687,3 +687,100 @@ test('sanitizePublicProduct in apps/storefront/lib/products.ts preserves valid s
   assert.equal(products.publicSpecEntries(fetched.spec).some(([k]) => k === 'storefront_options'), false);
   assert.ok(!products.featuresOf(fetched).some((v) => v.includes('[object Object]')));
 });
+
+test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and Mirka compatibility', () => {
+  const gs = loadGroupShowcase();
+
+  // Pilot allowlist activates full-width layout only for the 9 Diamond File category groups
+  const pilotIds = [
+    '4d8ad341-5582-41b0-bf54-60572d097f70',
+    'd63c2050-76f4-44ae-a204-95a16b457895',
+    '6e82c0ea-5279-4c2e-88b4-6836fb8ccc9d',
+    '7682e588-3daa-4ac6-af81-e2d854e32f51',
+    '32e86158-63c7-4aad-89df-6b7fbb13fcde',
+    '66dd9ceb-7856-4ef3-88fa-1c18c37657c1',
+    'd25ca092-2e74-4c2a-bbe2-e64fe55a3e66',
+    '14b94ecd-c2c4-4672-ba54-96b073c0ed56',
+    'de326d50-ec6b-46b7-bce9-43d255f447e7',
+  ];
+  for (const id of pilotIds) {
+    assert.equal(gs.shouldUseFullWidthGroupLayout(id, 2), true, `Expected pilot group ${id} enabled`);
+  }
+  assert.equal(gs.shouldUseFullWidthGroupLayout(gs.MIRKA_GOLD_GROUP_ID, 2), false);
+  assert.equal(gs.shouldUseFullWidthGroupLayout('non-pilot-large-group', 30), false);
+
+  // 1) Diamond Bent File (72-SKU pattern: BF-600..BF-602, BF-800) -> zero "มาตรฐาน (-" & compact quickSpecs
+  const bentProducts = [
+    { id: 'b1', sku: 'SR-16BF-600', name_th: 'ตะไบเพชร Diamond Bent File BF-600 #150 (5pcs./set)', brand: 'SRT', price: 1710, unit: 'ชิ้น', in_stock: true, stock_qty: 1, spec: { manufacturer_sku: '16BF-600' } },
+    { id: 'b2', sku: 'SR-16BF-600F', name_th: 'ตะไบเพชร Diamond Bent File BF-600F #200 (5pcs./set)', brand: 'SRT', price: 1710, unit: 'ชิ้น', in_stock: true, stock_qty: 1, spec: { manufacturer_sku: '16BF-600F' } },
+    { id: 'b3', sku: 'SR-16BF-601', name_th: 'ตะไบเพชร Diamond Bent File BF-601 #150', brand: 'SRT', price: 360, unit: 'ชิ้น', in_stock: true, stock_qty: 1, spec: { manufacturer_sku: '16BF-601' } },
+    { id: 'b4', sku: 'SR-16BF-602F', name_th: 'ตะไบเพชร Diamond Bent File BF-602F #200', brand: 'SRT', price: 360, unit: 'ชิ้น', in_stock: false, stock_qty: 0, spec: { manufacturer_sku: '16BF-602F', supplier_stock_mode: 'backorder' } },
+    { id: 'b5', sku: 'SR-16BF-800', name_th: 'ตะไบเพชร Diamond Bent File BF-800 #200 (6pcs./set)', brand: 'SRT', price: 5220, unit: 'ชิ้น', in_stock: true, stock_qty: 1, spec: { manufacturer_sku: '16BF-800' } },
+  ];
+  const bentVariants = gs.sortShowcaseVariants(bentProducts);
+  assert.equal(bentVariants.length, 5);
+  assert.ok(bentVariants.every((v) => !v.sizeLabel.includes('มาตรฐาน (-')), 'Must never emit มาตรฐาน (-...)');
+  assert.ok(bentVariants.some((v) => v.sizeLabel === 'BF-600 (5 ชิ้น/ชุด)'));
+  assert.ok(bentVariants.some((v) => v.sizeLabel === 'BF-601'));
+  const bentShowcase = gs.getGroupShowcase(
+    { id: 'd63c2050-76f4-44ae-a204-95a16b457895', name: 'ตะไบเพชร Diamond Bent File', cover_image: null, description: null },
+    bentProducts,
+  );
+  const bentSizeSpec = bentShowcase.quickSpecs.find((q) => q.label.includes('รุ่น'));
+  assert.ok(bentSizeSpec && bentSizeSpec.value.startsWith('ครบ '), `Expected concise size spec, got ${bentSizeSpec?.value}`);
+
+  // 2) Diamond Tapered File (PTF-12F..PTF-16X) & Machine File (MBF-600..MBF-900F)
+  const taperedVariants = gs.sortShowcaseVariants([
+    { id: 't1', sku: 'SR-16PTF-12F', name_th: 'ตะไบเพชร Diamond Tapered File PTF-12F #200', brand: 'SRT', price: 420, unit: 'ชิ้น' },
+    { id: 't2', sku: 'SR-16PTF-14V', name_th: 'ตะไบเพชร Diamond Tapered File PTF-14V #400', brand: 'SRT', price: 420, unit: 'ชิ้น' },
+  ]);
+  assert.ok(taperedVariants.some((v) => v.sizeLabel === 'PTF-12F'));
+  assert.ok(taperedVariants.every((v) => !v.sizeLabel.includes('มาตรฐาน')));
+
+  const machineVariants = gs.sortShowcaseVariants([
+    { id: 'm1', sku: 'SR-16MBF-600', name_th: 'ตะไบเพชร Diamond Machine File MBF-600 #150 (5pcs/set)', brand: 'SRT', price: 1500, unit: 'ชิ้น' },
+    { id: 'm2', sku: 'SR-16MBF-601', name_th: 'ตะไบเพชร Diamond Machine File MBF-601 #150', brand: 'SRT', price: 320, unit: 'ชิ้น' },
+  ]);
+  assert.ok(machineVariants.some((v) => v.sizeLabel === 'MBF-600 (5 ชิ้น/ชุด)'));
+  assert.ok(machineVariants.some((v) => v.sizeLabel === 'MBF-601'));
+
+  // 3) Unitless 2D (5.5x1.5) + collision disambiguation via model code (PF-101 vs PF-101L)
+  const flatFileVariants = gs.sortShowcaseVariants([
+    { id: 'f1', sku: 'SR-16PF-100L', name_th: 'ตะไบเพชร Diamond File PF-100L #120 (10pcs/set)', brand: 'SRT', price: 2500, unit: 'ชิ้น' },
+    { id: 'f2', sku: 'SR-16PF-101', name_th: 'ตะไบเพชร Diamond File PF-101 #120 5.5×1.5', brand: 'SRT', price: 260, unit: 'ชิ้น' },
+    { id: 'f3', sku: 'SR-16PF-101L', name_th: 'ตะไบเพชร Diamond File PF-101L #120 5.5×1.5', brand: 'SRT', price: 310, unit: 'ชิ้น' },
+  ]);
+  assert.equal(flatFileVariants.length, 3);
+  assert.ok(flatFileVariants.some((v) => v.sizeLabel === '5.5×1.5 (PF-101)'));
+  assert.ok(flatFileVariants.some((v) => v.sizeLabel === '5.5×1.5 (PF-101L)'));
+
+  // 4) BORIDE fractional 3D dimensions (1/16x1/4x6, 5/32x5/32x6)
+  const borideVariants = gs.sortShowcaseVariants([
+    { id: 'r1', sku: 'SR-16023210', name_th: 'หินขัดแม่พิมพ์ BORIDE Polishing Stone AM-2 #100 1/16×1/4×6', brand: 'BORIDE', price: 150, unit: 'แท่ง' },
+    { id: 'r2', sku: 'SR-16023270', name_th: 'หินขัดแม่พิมพ์ BORIDE Polishing Stone AM-2 #100 5/32×5/32×6', brand: 'BORIDE', price: 180, unit: 'แท่ง' },
+  ]);
+  assert.ok(borideVariants.some((v) => v.size === '1/16x1/4x6' && v.sizeLabel === '1/16×1/4×6'));
+  assert.ok(borideVariants.some((v) => v.size === '5/32x5/32x6' && v.sizeLabel === '5/32×5/32×6'));
+
+  // 5) Classic Mirka Gold [5", 6"] small group preserves sizeSpecs & classic layout unchanged
+  const mirkaShowcase = gs.getGroupShowcase(
+    { id: gs.MIRKA_GOLD_GROUP_ID, name: 'กระดาษทรายกลมสักหลาด MIRKA GOLD [5",6"] #80-#500', cover_image: null, description: null },
+    [
+      { id: 'mg1', sku: '2020003698', name_th: 'กระดาษทรายกลมสักหลาด MIRKA GOLD 5" #80', brand: 'Mirka', price: 16, unit: 'ชิ้น' },
+      { id: 'mg2', sku: '2020003699', name_th: 'กระดาษทรายกลมสักหลาด MIRKA GOLD 6" #80', brand: 'Mirka', price: 19, unit: 'ชิ้น' },
+    ],
+  );
+  assert.deepEqual([...mirkaShowcase.sizeSpecs.map((s) => s.size)], ['5', '6']);
+  assert.equal(mirkaShowcase.quickSpecs[0].label, 'เม็ดทราย');
+
+  // 6) Small universal fallback (<=4 sizes) preserves "ช่วงขนาด" list rather than "ครบ N รุ่น / ขนาด"
+  const smallFallback = gs.getGroupShowcase(
+    { id: 'small-universal', name: 'เครื่องมือขัดรุ่นทดลอง', cover_image: null, description: null },
+    [
+      { id: 'su1', sku: 'SU-1', name_th: 'หินเจียรแกน 3mm #120', brand: 'SRT', price: 50, unit: 'ชิ้น' },
+      { id: 'su2', sku: 'SU-2', name_th: 'หินเจียรแกน 6mm #120', brand: 'SRT', price: 60, unit: 'ชิ้น' },
+    ],
+  );
+  const smallSizeSpec = smallFallback.quickSpecs.find((q) => q.label === 'ช่วงขนาด');
+  assert.ok(smallSizeSpec && smallSizeSpec.value.includes('3 มม.'), `Expected small list, got ${smallSizeSpec?.value}`);
+});

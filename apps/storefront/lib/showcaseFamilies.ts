@@ -3166,7 +3166,10 @@ export function buildFamilyShowcase(
         ],
         quickSpecs: [
           { label: "แบรนด์", value: brandLabel },
-          { label: "ช่วงขนาด", value: ctx.sizeListText || "มาตรฐานอุตสาหกรรม" },
+          {
+            label: ctx.sizeListText.startsWith("ครบ ") ? "รุ่น / ขนาด" : "ช่วงขนาด",
+            value: ctx.sizeListText || "มาตรฐานอุตสาหกรรม",
+          },
           { label: nonSandpaper ? "มาตรฐาน" : "ช่วงเบอร์", value: universalRangeLabel },
           { label: "หน่วยจำหน่าย", value: ctx.unitLabel },
         ],
@@ -3249,7 +3252,10 @@ export function buildFamilyShowcase(
         specRows: [
           { label: "กลุ่มสินค้า", value: ctx.title },
           { label: "แบรนด์", value: brandLabel },
-          { label: "ขนาดที่มีจำหน่าย", value: ctx.sizeListText || "ดูรายการ SKU ด้านบน" },
+          {
+            label: ctx.sizeListText.startsWith("ครบ ") ? "รุ่น / ขนาดที่มีจำหน่าย" : "ขนาดที่มีจำหน่าย",
+            value: ctx.sizeListText || "ดูรายการ SKU ด้านบน",
+          },
           { label: nonSandpaper ? "มาตรฐาน / สเปก" : "ช่วงเบอร์ / สเปก", value: ctx.gritListText || universalRangeLabel },
           { label: "หน่วย / ขนาดบรรจุ", value: pkg },
         ],
