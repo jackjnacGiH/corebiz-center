@@ -209,7 +209,7 @@ export default function CncPortfolioGallery({ shopBasePath = "" }: CncPortfolioG
               <button
                 type="button"
                 onClick={showPrev}
-                aria-label="ArrowLeft"
+                aria-label="ภาพก่อนหน้า"
                 className="absolute left-3 top-1/2 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-[#0C3C63] shadow-md transition hover:bg-white cursor-pointer"
               >
                 <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
@@ -220,7 +220,7 @@ export default function CncPortfolioGallery({ shopBasePath = "" }: CncPortfolioG
               <button
                 type="button"
                 onClick={showNext}
-                aria-label="ArrowRight"
+                aria-label="ภาพถัดไป"
                 className="absolute right-3 top-1/2 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-[#0C3C63] shadow-md transition hover:bg-white cursor-pointer"
               >
                 <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>

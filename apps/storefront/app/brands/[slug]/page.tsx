@@ -14,11 +14,13 @@ import { effectivePrice } from "@/lib/format";
 import { imagesOf } from "@/lib/products";
 import {
   SHOP,
+  DEFAULT_OG_IMAGE,
   breadcrumbLd,
   compactSeoTitle,
   faqLd,
   itemListLd,
   ld,
+  pageOpenGraph,
 } from "@/lib/seo";
 
 export const revalidate = 1800;
@@ -43,11 +45,17 @@ export async function generateMetadata({
     title: compactSeoTitle(page.shortTitle),
     description: page.description,
     alternates: { canonical: `/brands/${page.slug}` },
-    openGraph: {
+    openGraph: pageOpenGraph({
       type: "website",
       url: `/brands/${page.slug}`,
       title: `${page.title} | JNAC`,
       description: page.description,
+    }),
+    twitter: {
+      card: "summary_large_image",
+      title: `${page.title} | JNAC`,
+      description: page.description,
+      images: [DEFAULT_OG_IMAGE],
     },
   };
 }
@@ -189,11 +197,12 @@ export default async function BrandIndustryDetailPage({
                   priceMax={priceMax.get(g.id) ?? null}
                   inStock={anyStock.get(g.id) ?? false}
                   inquireOnly={!(anyStock.get(g.id) ?? false) && (anyInquireOnly.get(g.id) ?? false)}
-                  priority={idx < 2}
+                  priority={idx === 0}
+                  eager={idx === 1}
                 />
               ))}
               {ungrouped.slice(0, Math.max(0, 24 - matchedGroups.slice(0, 12).length)).map((p, idx) => (
-                <ProductCard key={p.id} p={p} priority={matchedGroups.length === 0 && idx < 2} />
+                <ProductCard key={p.id} p={p} priority={matchedGroups.length === 0 && idx === 0} eager={matchedGroups.length === 0 && idx === 1} />
               ))}
             </div>
           </section>

@@ -9,8 +9,10 @@ import {
   SITE,
   breadcrumbLd,
   compactSeoTitle,
+  DEFAULT_OG_IMAGE,
   getOrg,
   ld,
+  pageOpenGraph,
 } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
@@ -20,11 +22,16 @@ export const revalidate = 3600;
 const NAVY = "#0C3C63";
 const BRAND = "#0879BD";
 
+const ABOUT_TITLE = compactSeoTitle("เกี่ยวกับ บริษัท เจ แนค (ประเทศไทย) จำกัด (JNAC)");
+const ABOUT_DESC =
+  "รู้จัก บจก. เจ แนค (ประเทศไทย) ผู้นำเข้าและจัดจำหน่ายวัสดุงานขัด ตัด เจียร MIRKA KLINGSPOR SA331 เครื่องมือ พลาสติกวิศวกรรม และบริการงาน CNC ครบวงจร";
+
 export const metadata: Metadata = {
-  title: compactSeoTitle("เกี่ยวกับ บริษัท เจ แนค (ประเทศไทย) จำกัด (JNAC)"),
-  description:
-    "รู้จัก บจก. เจ แนค (ประเทศไทย) ผู้นำเข้าและจัดจำหน่ายวัสดุงานขัด ตัด เจียร MIRKA KLINGSPOR SA331 เครื่องมือ พลาสติกวิศวกรรม และบริการงาน CNC ครบวงจร",
+  title: ABOUT_TITLE,
+  description: ABOUT_DESC,
   alternates: { canonical: "/about" },
+  openGraph: pageOpenGraph({ title: ABOUT_TITLE, description: ABOUT_DESC, url: "/about" }),
+  twitter: { card: "summary_large_image", title: ABOUT_TITLE, description: ABOUT_DESC, images: [DEFAULT_OG_IMAGE] },
 };
 
 const HIGHLIGHTS = [

@@ -7,12 +7,13 @@ import type { CatalogImageVariant } from "@/lib/catalogImages";
 // and p-3 image padding. srcSet still lets high-DPR screens select a sharp file.
 export const CARD_IMAGE_SIZES = "(min-width: 1280px) 205px, (min-width: 1024px) calc((100vw - 216px) / 4), (min-width: 640px) calc((100vw - 158px) / 3), calc((100vw - 100px) / 2)";
 
-export default function CatalogImage({ src, alt, variant, sizes = CARD_IMAGE_SIZES, priority = false, className = "" }: {
+export default function CatalogImage({ src, alt, variant, sizes = CARD_IMAGE_SIZES, priority = false, eager = false, className = "" }: {
   src: string;
   alt: string;
   variant?: CatalogImageVariant;
   sizes?: string;
   priority?: boolean;
+  eager?: boolean;
   className?: string;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
@@ -31,10 +32,10 @@ export default function CatalogImage({ src, alt, variant, sizes = CARD_IMAGE_SIZ
       src={useVariant ? fallback?.src ?? src : src}
       srcSet={useVariant ? variant.sources.map(image => `${image.src} ${image.width}w`).join(", ") : undefined}
       sizes={useVariant ? sizes : undefined}
-      width={variant?.width}
-      height={variant?.height}
+      width={variant?.width ?? 640}
+      height={variant?.height ?? 640}
       alt={alt}
-      loading={priority ? "eager" : "lazy"}
+      loading={priority || eager ? "eager" : "lazy"}
       fetchPriority={priority ? "high" : "auto"}
       decoding="async"
       onError={() => useVariant ? setFailedSource(src) : setFailedOriginal(src)}

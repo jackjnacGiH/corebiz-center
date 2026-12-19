@@ -9,21 +9,22 @@
  */
 import { supabase } from './supabase';
 import { optimizeProductImage } from './optimize-product-image';
+import { buildSeoUploadPath, resolveImageExtension } from './seo-upload-path';
 
 const BUCKET = 'products';
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 function extFor(file: File): string {
-    // Prefer real extension from filename, fall back to MIME map
-    const m = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
-    if (m) return m[1];
-    switch (file.type) {
-        case 'image/jpeg': return 'jpg';
-        case 'image/png':  return 'png';
-        case 'image/webp': return 'webp';
-        case 'image/gif':  return 'gif';
-        default: return 'bin';
+    return resolveImageExtension(file);
+}
+
+/** Validate only MIME type (used before client-side compression so >5 MB raw photos succeed). */
+export function validateImageType(file: File): void {
+    if (!ALLOWED_TYPES.includes(file.type)) {
+        throw new Error(
+            `ไฟล์ ${file.name} ไม่รองรับ — ใช้ได้แค่ JPG / PNG / WebP / GIF`,
+        );
     }
 }
 
@@ -31,11 +32,7 @@ function extFor(file: File): string {
  * Validate a file before upload. Throws if invalid.
  */
 export function validateImage(file: File): void {
-    if (!ALLOWED_TYPES.includes(file.type)) {
-        throw new Error(
-            `ไฟล์ ${file.name} ไม่รองรับ — ใช้ได้แค่ JPG / PNG / WebP / GIF`,
-        );
-    }
+    validateImageType(file);
     if (file.size > MAX_FILE_SIZE) {
         throw new Error(
             `ไฟล์ ${file.name} ใหญ่เกิน 5 MB (ตอนนี้ ${(file.size / 1024 / 1024).toFixed(1)} MB)`,
@@ -43,19 +40,39 @@ export function validateImage(file: File): void {
     }
 }
 
-/**
- * Upload one image and return its public URL.
- *
- * `productKey` is used to namespace files (typically the product `id` for
- * existing products, or `pending-{random}` for unsaved drafts).
- */
-export async function uploadProductImage(file: File, productKey: string): Promise<string> {
-    validateImage(file);
-    file = await optimizeProductImage(file);
+export interface ProductImageSeoMeta {
+    brand?: string | null;
+    nameEn?: string | null;
+    nameTh?: string | null;
+    sku?: string | null;
+    index?: number;
+}
 
-    const ext = extFor(file);
-    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const path = `${productKey}/${stamp}.${ext}`;
+/**
+ * Upload one image and return its public URL using the unified SEO slug helper
+ * and uniform WebP standard (max 1200px, <= 200 KB target). Validates size
+ * AFTER compression so raw >5 MB photos succeed automatically.
+ */
+export async function uploadProductImage(
+    file: File,
+    productKey: string,
+    seoMeta?: ProductImageSeoMeta,
+): Promise<string> {
+    validateImageType(file);
+    file = await optimizeProductImage(file);
+    validateImage(file);
+
+    const path = buildSeoUploadPath({
+        folder: 'seo',
+        brand: seoMeta?.brand,
+        nameEn: seoMeta?.nameEn,
+        nameTh: seoMeta?.nameTh,
+        sku: seoMeta?.sku,
+        filename: file.name,
+        fallback: productKey || 'jnac-product',
+        index: seoMeta?.index,
+        ext: extFor(file),
+    });
 
     const { error: uploadErr } = await supabase.storage
         .from(BUCKET)
@@ -73,10 +90,15 @@ export async function uploadProductImage(file: File, productKey: string): Promis
 
 /** Upload the company logo (for quotation/bill headers) → returns public URL. */
 export async function uploadOrgLogo(file: File): Promise<string> {
+    validateImageType(file);
+    file = await optimizeProductImage(file);
     validateImage(file);
-    const ext = extFor(file);
-    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const path = `org/logo-${stamp}.${ext}`;
+    const path = buildSeoUploadPath({
+        folder: 'org',
+        nameEn: 'jnac-logo',
+        fallback: 'jnac-logo',
+        ext: extFor(file),
+    });
     const { error: uploadErr } = await supabase.storage
         .from(BUCKET)
         .upload(path, file, { cacheControl: '31536000', upsert: false, contentType: file.type });

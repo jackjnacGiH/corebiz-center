@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { getOrg } from "@/lib/seo";
+import { getOrg, pageOpenGraph, DEFAULT_OG_IMAGE } from "@/lib/seo";
 import OpenChatButton from "@/components/OpenChatButton";
 import { BRAND_INDUSTRY_PAGES } from "@/lib/brandIndustryPages";
 
@@ -15,12 +15,20 @@ export const metadata: Metadata = {
   description:
     "JNAC จำหน่ายสินค้าอุตสาหกรรมสำหรับงานขัด ตัด เจียร เครื่องมือ พลาสติกวิศวกรรม และบริการ CNC พร้อมข้อมูลสินค้าและช่องทางขอใบเสนอราคา",
   alternates: { canonical: "/" },
-  openGraph: {
+  openGraph: pageOpenGraph({
     type: "website",
     url: "/",
     title: "JNAC ศูนย์รวมสินค้าอุตสาหกรรม ขัด ตัด เจียร และ CNC",
     description:
       "สินค้าอุตสาหกรรม เครื่องมือ Tool พลาสติกวิศวกรรม และบริการ CNC จาก J NAC (Thailand) พร้อมข้อมูลช่วยเลือกสินค้าและขอใบเสนอราคา",
+    images: [{ url: DEFAULT_OG_IMAGE, alt: "JNAC ศูนย์รวมสินค้าอุตสาหกรรม ขัด ตัด เจียร และ CNC" }],
+  }),
+  twitter: {
+    card: "summary_large_image",
+    title: "JNAC ศูนย์รวมสินค้าอุตสาหกรรม ขัด ตัด เจียร และ CNC",
+    description:
+      "สินค้าอุตสาหกรรม เครื่องมือ Tool พลาสติกวิศวกรรม และบริการ CNC จาก J NAC (Thailand) พร้อมข้อมูลช่วยเลือกสินค้าและขอใบเสนอราคา",
+    images: [DEFAULT_OG_IMAGE],
   },
 };
 

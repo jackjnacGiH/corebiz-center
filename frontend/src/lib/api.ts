@@ -391,15 +391,33 @@ export const productGroupsApi = {
 
   /**
    * Upload a cover image into the `product-groups` storage bucket and return
-   * its public URL. File is renamed to `<groupId>-<timestamp>.<ext>` so
-   * re-uploads don't collide and old images can be safely cleaned up later.
+   * its public URL. Automatically compresses any large upload to the uniform
+   * standard (WebP, max 1200px, <= 200 KB target) using a unified SEO slug path
+   * with `upsert: false` and safe extension mapping.
    */
   async uploadCover(groupId: string, file: File): Promise<string> {
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? 'png';
-    const path = `${groupId}-${Date.now()}.${ext}`;
+    const [{ optimizeProductImage }, { validateImage, validateImageType }, { buildSeoUploadPath, resolveImageExtension }] =
+      await Promise.all([
+        import('./optimize-product-image'),
+        import('./storage'),
+        import('./seo-upload-path'),
+      ]);
+    validateImageType(file);
+    const optimized = await optimizeProductImage(file);
+    validateImage(optimized);
+    const path = buildSeoUploadPath({
+      folder: 'seo',
+      nameEn: groupId,
+      fallback: 'group-cover',
+      ext: resolveImageExtension(optimized),
+    });
     const { error } = await supabase.storage
       .from('product-groups')
-      .upload(path, file, { upsert: true, cacheControl: '3600' });
+      .upload(path, optimized, {
+        upsert: false,
+        cacheControl: '31536000',
+        contentType: optimized.type || undefined,
+      });
     if (error) throw error;
     const { data } = supabase.storage.from('product-groups').getPublicUrl(path);
     return data.publicUrl;

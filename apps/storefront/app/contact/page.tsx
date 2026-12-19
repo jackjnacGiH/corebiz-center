@@ -10,8 +10,10 @@ import {
   SITE,
   breadcrumbLd,
   compactSeoTitle,
+  DEFAULT_OG_IMAGE,
   getOrg,
   ld,
+  pageOpenGraph,
 } from "@/lib/seo";
 import { Breadcrumb, MAP_URL } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
@@ -21,11 +23,16 @@ export const revalidate = 3600;
 const NAVY = "#0C3C63";
 const BRAND = "#0879BD";
 
+const CONTACT_TITLE = compactSeoTitle("ติดต่อเรา บริษัท เจ แนค (ประเทศไทย) จำกัด");
+const CONTACT_DESC =
+  "ช่องทางติดต่อ บจก. เจ แนค (ประเทศไทย) โทร 02-101-5587, 08-0016-1700, 08-1144-2000 LINE OA @jnac อีเมล info@jnac.co.th แผนที่สมุทรปราการ และขอใบเสนอราคาออนไลน์";
+
 export const metadata: Metadata = {
-  title: compactSeoTitle("ติดต่อเรา บริษัท เจ แนค (ประเทศไทย) จำกัด"),
-  description:
-    "ช่องทางติดต่อ บจก. เจ แนค (ประเทศไทย) โทร 02-101-5587, 08-0016-1700, 08-1144-2000 LINE OA @jnac อีเมล info@jnac.co.th แผนที่สมุทรปราการ และขอใบเสนอราคาออนไลน์",
+  title: CONTACT_TITLE,
+  description: CONTACT_DESC,
   alternates: { canonical: "/contact" },
+  openGraph: pageOpenGraph({ title: CONTACT_TITLE, description: CONTACT_DESC, url: "/contact" }),
+  twitter: { card: "summary_large_image", title: CONTACT_TITLE, description: CONTACT_DESC, images: [DEFAULT_OG_IMAGE] },
 };
 
 export default async function ContactPage() {

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getOrg, ld, faqLd, howToLd, SHOP, breadcrumbLd } from "@/lib/seo";
+import { getOrg, ld, faqLd, howToLd, pageOpenGraph, DEFAULT_OG_IMAGE, SHOP, breadcrumbLd } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
 
@@ -9,11 +9,16 @@ export const revalidate = 3600;
 const NAVY = "#0C3C63";
 const BRAND = "#1696F4";
 
+const HTO_TITLE = "วิธีการสั่งซื้อ — สั่งซื้อ/ขอใบเสนอราคาออนไลน์กับ JNAC";
+const HTO_DESC =
+  "วิธีสั่งซื้อสินค้ากับ JNAC ผ่าน jnac.online ใน 6 ขั้นตอน ตั้งแต่เลือกสินค้า ใส่ตะกร้า ส่งคำขอใบเสนอราคา จนถึงรอทีมงานติดต่อกลับ";
+
 export const metadata: Metadata = {
-  title: "วิธีการสั่งซื้อ — สั่งซื้อ/ขอใบเสนอราคาออนไลน์กับ JNAC",
-  description:
-    "วิธีสั่งซื้อสินค้ากับ JNAC ผ่าน jnac.online ใน 6 ขั้นตอน ตั้งแต่เลือกสินค้า ใส่ตะกร้า ส่งคำขอใบเสนอราคา จนถึงรอทีมงานติดต่อกลับ",
+  title: HTO_TITLE,
+  description: HTO_DESC,
   alternates: { canonical: "/how-to-order" },
+  openGraph: pageOpenGraph({ title: HTO_TITLE, description: HTO_DESC, url: "/how-to-order" }),
+  twitter: { card: "summary_large_image", title: HTO_TITLE, description: HTO_DESC, images: [DEFAULT_OG_IMAGE] },
 };
 
 const STEPS: [string, string][] = [

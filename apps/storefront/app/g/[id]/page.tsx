@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { keywordsFromProducts, collectionArticle } from "@/lib/products";
 import { getCatalogGroupById as getGroupById, getCatalogProductsByGroup as getProductsByGroup } from "@/lib/catalogPages";
 import { getPrerenderGroupParams } from "@/lib/buildCatalog";
-import { compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, faqLd, SHOP, groupUrl } from "@/lib/seo";
+import { buildGroupImageAlt, compactSeoText, compactSeoTitle, getOrg, ld, itemListLd, pageOpenGraph, productGroupLd, breadcrumbLd, faqLd, SHOP, groupUrl } from "@/lib/seo";
 import CollectionArticle from "@/components/CollectionArticle";
 import { Breadcrumb } from "@/components/ui";
 import ProductViews from "@/components/ProductViews";
@@ -30,9 +30,11 @@ export async function generateMetadata({
   const groupId = decodeURIComponent(id);
   const [group, products] = await Promise.all([getGroupById(groupId), getProductsByGroup(groupId)]);
   if (!group) return { title: "ไม่พบกลุ่มสินค้า" };
-  const desc =
+  const desc = compactSeoText(
     (group.description && group.description.trim()) ||
-    `รวมสินค้ากลุ่ม ${group.name} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`;
+      `รวมสินค้ากลุ่ม ${group.name} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`,
+    155,
+  );
   const title = compactSeoTitle(`${group.name} – กลุ่มสินค้า`);
   const showcase = products.length > 0 ? getGroupShowcase(group, products) : null;
   const showInfographic = showcase ? shouldShowShowcaseInfographic(showcase, products[0]) : false;
@@ -47,14 +49,19 @@ export async function generateMetadata({
   ).slice(0, 4);
   return {
     title,
-    description: desc.slice(0, 155),
+    description: desc,
     keywords: keywordsFromProducts(products, [group.name]),
     alternates: { canonical: `/g/${encodeURIComponent(group.id)}` },
-    openGraph: {
+    openGraph: pageOpenGraph({
       title,
-      description: desc.slice(0, 155),
+      description: desc,
       url: groupUrl(group.id),
-      type: "website",
+      images: ogImages.map((url) => ({ url, alt: buildGroupImageAlt(group.name) })),
+    }),
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: desc,
       ...(ogImages.length ? { images: ogImages } : {}),
     },
   };

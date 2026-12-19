@@ -557,8 +557,16 @@ async function runPushApply(opts) {
             }
             if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status}`);
             bytes = Buffer.from(await imgRes.arrayBuffer());
-            contentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() ||
-              (entry.ext === "png" ? "image/png" : entry.ext === "webp" ? "image/webp" : "image/jpeg");
+            if (bytes.length > 5 * 1024 * 1024) throw new Error(`image_too_large_${bytes.length}`);
+            const responseContentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() || "";
+            const resolvedExt = extractImageExtension(entry.normalized, responseContentType);
+            entry.ext = resolvedExt;
+            entry.filename = `${entry.hash}.${resolvedExt}`;
+            entry.publicUrl = `${supabaseUrl}/storage/v1/object/public/products/suppliers/${opts.supplier}/${entry.filename}`;
+            imageMetaByRaw.set(entry.rawUrl, entry);
+            contentType = responseContentType.startsWith("image/")
+              ? responseContentType
+              : (resolvedExt === "png" ? "image/png" : resolvedExt === "webp" ? "image/webp" : "image/jpeg");
           }
           const uploadRes = await callEdge({
             action: "upload_image",
