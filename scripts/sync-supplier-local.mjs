@@ -111,8 +111,8 @@ const CTC_DEFAULTS = {
   warehouse_id: "SUP-CTCTHAI",
   price_basis: "web_sale_price",
   markup_percent: 50,
-  discount_percent: 30,
-  price_rounding_step: 10,
+  discount_percent: 35,
+  price_rounding_step: 50,
   price_rounding_mode: "ceil",
   cost_discount_percent: 0,
   schedule_cron: "",
@@ -124,6 +124,8 @@ const CTC_DEFAULTS = {
     sync_stock: false,
     stock_mode: "inquire_only",
     group_products: false,
+    net_price_rounding_step: 50,
+    net_price_rounding_mode: "ceil",
     active_category_ids: [111, 9, 8, 10, 11, 12, 14, 15, 16, 17, 18, 20, 21, 2],
   },
 };
@@ -543,7 +545,11 @@ async function runDryLocal(opts) {
 
   const sample = filtered.slice(0, 5).map((item) => {
     const srcPrice = pickSupplierSourcePrice(item.listPrice, item.webSalePrice, source.price_basis);
-    const priced = computeSupplierPrice(srcPrice, source);
+    const priced = computeSupplierPrice(srcPrice, {
+      ...source,
+      net_price_rounding_step: source.config?.net_price_rounding_step,
+      net_price_rounding_mode: source.config?.net_price_rounding_mode,
+    });
     return {
       sku: item.sku,
       externalSku: item.externalSku,

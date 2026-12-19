@@ -44,33 +44,60 @@ function loadTs(rel, deps = {}, globals = {}) {
   return exports;
 }
 
-test("CTC Thai pricing engine (+50% ceil step 10, -30% discount, web_sale_price basis)", () => {
+test("CTC Thai pricing engine (+50% ceil step 50, -35% discount, net ceil step 50, web_sale_price basis)", () => {
   const pricing = loadTs("supabase/functions/sync-supplier-catalog/pricing.ts");
   const ctcConfig = {
     price_basis: "web_sale_price",
     markup_percent: 50,
-    discount_percent: 30,
-    price_rounding_step: 10,
+    discount_percent: 35,
+    price_rounding_step: 50,
     price_rounding_mode: "ceil",
+    net_price_rounding_step: 50,
+    net_price_rounding_mode: "ceil",
     cost_discount_percent: 0,
   };
 
   assert.equal(pricing.pickSupplierSourcePrice(3000, 2500, "web_sale_price"), 2500);
   assert.equal(pricing.pickSupplierSourcePrice(3000, null, "web_sale_price"), 3000);
 
+  // Also verify ceil-50 rounding behavior directly (e.g. 8,780 -> 8,800)
+  const directRound = pricing.computeSupplierPrice(8780, {
+    markup_percent: 0,
+    discount_percent: 0,
+    price_rounding_step: 50,
+    price_rounding_mode: "ceil",
+    cost_discount_percent: 0,
+  });
+  assert.equal(directRound.price, 8800);
+
   const cases = [
-    [2500, 3750, 2625],
-    [4200, 6300, 4410],
-    [6580, 9870, 6909],
-    [101, 160, 112],
+    [2500, 3750, 2450],
+    [4200, 6300, 4100],
+    [6580, 9900, 6450],
+    [4800, 7250, 4700],
   ];
   for (const [sourcePrice, expectedList, expectedNet] of cases) {
     const res = pricing.computeSupplierPrice(sourcePrice, ctcConfig);
     assert.equal(res.price, expectedList, `list price for ${sourcePrice}`);
-    assert.equal(res.discount_type, "percent");
-    assert.equal(res.discount_value, 30);
+    assert.equal(res.discount_type, "fixed");
+    assert.equal(res.discount_value, expectedList - expectedNet);
     assert.equal(res.net_price, expectedNet, `net price for ${sourcePrice}`);
+    assert.equal(res.price % 50, 0, `list price % 50 for ${sourcePrice}`);
+    assert.equal(res.net_price % 50, 0, `net price % 50 for ${sourcePrice}`);
   }
+
+  // Sunrise (no net_price_rounding_step) remains percent-based and untouched
+  const sunriseRes = pricing.computeSupplierPrice(1000, {
+    markup_percent: 80,
+    discount_percent: 15,
+    price_rounding_step: 10,
+    price_rounding_mode: "ceil",
+    cost_discount_percent: 0,
+  });
+  assert.equal(sunriseRes.price, 1800);
+  assert.equal(sunriseRes.discount_type, "percent");
+  assert.equal(sunriseRes.discount_value, 15);
+  assert.equal(sunriseRes.net_price, 1530);
 
   assert.equal(pricing.sanitizeSupplierSku("TW-100", "CTC-"), "CTC-TW-100");
   assert.equal(pricing.sanitizeSupplierSku("CTC-200", "CTC-"), "CTC-200");
@@ -140,7 +167,7 @@ test("StockBadge and ProductCard render ✦ สอบถามสต็อก fo
     ).includes("● พร้อมส่ง"),
   );
 
-  // ProductCard renders ✦ สอบถามสต็อก + -30% discount badge + active add-to-cart button
+  // ProductCard renders ✦ สอบถามสต็อก + -35% discount badge + active add-to-cart button
   const cardHtml = renderToStaticMarkup(
     React.createElement(ui.ProductCard, {
       p: {
@@ -148,8 +175,8 @@ test("StockBadge and ProductCard render ✦ สอบถามสต็อก fo
         sku: "CTC-AT-100",
         name_th: "เครื่องเจียรลม CTC AT-100",
         price: 3750,
-        discount_type: "percent",
-        discount_value: 30,
+        discount_type: "fixed",
+        discount_value: 1300,
         unit: "เครื่อง",
         images: ["https://owoedccmuqnzdtxvywgt.supabase.co/storage/v1/object/public/products/suppliers/ctcthai/test.jpg"],
         spec: { is_supplier_item: true, supplier_stock_mode: "inquire_only" },
@@ -160,7 +187,7 @@ test("StockBadge and ProductCard render ✦ สอบถามสต็อก fo
     }),
   );
   assert.ok(cardHtml.includes("✦ สอบถามสต็อก"));
-  assert.ok(cardHtml.includes("-30%"));
+  assert.ok(cardHtml.includes("-35%"));
   assert.ok(cardHtml.includes('data-add-sku="CTC-AT-100"'));
 });
 
