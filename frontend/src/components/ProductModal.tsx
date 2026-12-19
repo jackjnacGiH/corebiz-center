@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import type { Category } from '../lib/database.types';
 import type { ProductWithInventory } from '../lib/api';
-import { uploadProductImage, deleteProductImage, validateImage } from '../lib/storage';
+import { deleteProductImage, validateImage } from '../lib/storage';
+import { supabase } from '../lib/supabase';
+import { optimizeProductImage } from '../lib/optimize-product-image';
 import { useAuth } from '../lib/AuthProvider';
 import { canWrite } from '../lib/permissions';
 import { buildCategoryHierarchyOptions, isSupplierProduct } from '../lib/supplier-sync-api';
@@ -236,10 +238,83 @@ function ProductModalForm({
             return;
         }
 
+        /** Build a clean ASCII SEO filename prefix for NEW product image uploads only.
+            Existing DB image URLs and Storage objects are never renamed or moved. */
+        function buildUploadSeoSlug(index: number): string {
+            const toTokens = (value: string) =>
+                value
+                    .normalize('NFKD')
+                    .replace(/(\d+(?:\.\d+)?)\s*(?:["″”]|inch(?:es)?|นิ้ว)(?=$|[^a-zA-Z0-9])/gi, '$1in')
+                    .toLowerCase()
+                    .replace(/['’`#]/g, ' ')
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .trim()
+                    .split(/\s+/)
+                    .filter(Boolean);
+            const tokens: string[] = [];
+            const seen = new Set<string>();
+            const pushUnique = (list: string[]) => {
+                for (const token of list) {
+                    if (!seen.has(token)) {
+                        seen.add(token);
+                        tokens.push(token);
+                    }
+                }
+            };
+            pushUnique(toTokens(form.brand));
+            const nameEnTokens = toTokens(form.name_en);
+            const skuTokens = toTokens(form.sku);
+            if (nameEnTokens.length > 0) {
+                pushUnique(nameEnTokens);
+                if (skuTokens.length > 0 && tokens.length < 8 && !tokens.join('-').includes(skuTokens.join('-'))) {
+                    pushUnique(skuTokens);
+                }
+            } else {
+                pushUnique(toTokens(form.name_th));
+                pushUnique(skuTokens);
+            }
+            const suffix = index > 0 ? `-${index + 1}` : '';
+            const raw = tokens.length > 0 ? tokens.join('-') : (productKeyRef.current || 'jnac-product');
+            const maxBase = Math.max(16, 72 - suffix.length);
+            const trimmed = raw.length > maxBase ? raw.slice(0, maxBase).replace(/-+$/g, '') : raw;
+            return `${trimmed || 'jnac-product'}${suffix}`;
+        }
+
+        function fileExtFor(file: File): string {
+            const m = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
+            if (m) return m[1];
+            switch (file.type) {
+                case 'image/jpeg': return 'jpg';
+                case 'image/png': return 'png';
+                case 'image/webp': return 'webp';
+                case 'image/gif': return 'gif';
+                default: return 'bin';
+            }
+        }
+
+        async function uploadSeoProductImage(file: File, index: number): Promise<string> {
+            validateImage(file);
+            const optimized = await optimizeProductImage(file);
+            const ext = fileExtFor(optimized);
+            const slug = buildUploadSeoSlug(index);
+            const path = `${slug}-${Date.now()}.${ext}`;
+            const { error: uploadErr } = await supabase.storage
+                .from('products')
+                .upload(path, optimized, {
+                    cacheControl: '31536000',
+                    upsert: false,
+                    contentType: optimized.type,
+                });
+            if (uploadErr) throw uploadErr;
+            const { data } = supabase.storage.from('products').getPublicUrl(path);
+            return data.publicUrl;
+        }
+
         setUploadingCount(toUpload.length);
         try {
+            const baseIndex = form.images.length;
             const urls = await Promise.all(
-                toUpload.map((f) => uploadProductImage(f, productKeyRef.current)),
+                toUpload.map((f, i) => uploadSeoProductImage(f, baseIndex + i)),
             );
             setForm((prev) => ({ ...prev, images: [...prev.images, ...urls] }));
         } catch (e) {

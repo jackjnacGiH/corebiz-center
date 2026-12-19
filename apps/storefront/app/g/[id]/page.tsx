@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { keywordsFromProducts, collectionArticle } from "@/lib/products";
 import { getCatalogGroupById as getGroupById, getCatalogProductsByGroup as getProductsByGroup } from "@/lib/catalogPages";
 import { getPrerenderGroupParams } from "@/lib/buildCatalog";
-import { compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, faqLd, SHOP, groupUrl } from "@/lib/seo";
+import { buildGroupImageAlt, compactSeoTitle, getOrg, ld, itemListLd, productGroupLd, breadcrumbLd, faqLd, SHOP, groupUrl } from "@/lib/seo";
 import CollectionArticle from "@/components/CollectionArticle";
 import { Breadcrumb } from "@/components/ui";
 import ProductViews from "@/components/ProductViews";
@@ -55,7 +55,9 @@ export async function generateMetadata({
       description: desc.slice(0, 155),
       url: groupUrl(group.id),
       type: "website",
-      ...(ogImages.length ? { images: ogImages } : {}),
+      ...(ogImages.length
+        ? { images: ogImages.map((url) => ({ url, alt: buildGroupImageAlt(group.name) })) }
+        : {}),
     },
   };
 }

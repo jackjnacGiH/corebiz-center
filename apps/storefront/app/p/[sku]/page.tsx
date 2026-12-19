@@ -15,6 +15,7 @@ import {
   productArticle,
 } from "@/lib/products";
 import {
+  buildProductImageAlt,
   compactSeoTitle,
   getOrg,
   ld,
@@ -72,7 +73,10 @@ export async function generateMetadata({
       description: desc,
       url: productUrl(p.sku),
       type: "website",
-      images: ogImages,
+      images: ogImages.map((url) => ({
+        url,
+        alt: url === infographicUrl ? buildProductImageAlt(p, 2) : buildProductImageAlt(p, 0),
+      })),
     },
   };
 }
@@ -99,7 +103,7 @@ export default async function ProductPage({
   const heroImageNode = imgs[0] ? (
     <CatalogImage
       src={imgs[0]}
-      alt={p.name_th}
+      alt={buildProductImageAlt(p, 0)}
       variant={catalogImageVariant(imgs[0])}
       priority
       sizes="(min-width: 1024px) 600px, 100vw"

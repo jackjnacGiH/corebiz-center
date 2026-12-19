@@ -194,6 +194,60 @@ export function websiteLd() {
   };
 }
 
+export interface SeoImageObject {
+  "@type": "ImageObject";
+  url: string;
+  contentUrl: string;
+  name: string;
+  caption: string;
+}
+
+const PRODUCT_IMAGE_ROLES = [
+  "ภาพสินค้าหลัก",
+  "ภาพรายละเอียดและมุมมองด้านข้าง",
+  "ภาพอินโฟกราฟิกสเปกและการใช้งาน",
+  "ภาพตัวอย่างขนาดและบรรจุภัณฑ์",
+] as const;
+
+/** Build a structured ImageObject for JSON-LD Product / ProductGroup schema. */
+export function seoImageObject(url: string, caption: string): SeoImageObject {
+  const cleanCaption = caption.replace(/\s+/g, " ").trim();
+  return {
+    "@type": "ImageObject",
+    url,
+    contentUrl: url,
+    name: cleanCaption,
+    caption: cleanCaption,
+  };
+}
+
+/** Build descriptive Thai + brand/model alt text for a product gallery image. */
+export function buildProductImageAlt(
+  p: Pick<SProduct, "name_th" | "name_en" | "brand" | "sku">,
+  index = 0,
+): string {
+  const baseName = (p.name_th || p.name_en || p.sku || "สินค้าอุตสาหกรรม JNAC").replace(/\s+/g, " ").trim();
+  const brand = (p.brand || "").replace(/\s+/g, " ").trim();
+  const nameEn = (p.name_en || "").replace(/\s+/g, " ").trim();
+  const parts = [baseName];
+  if (brand && !baseName.toLowerCase().includes(brand.toLowerCase())) {
+    parts.push(brand);
+  }
+  if (nameEn && nameEn.toLowerCase() !== baseName.toLowerCase() && !baseName.toLowerCase().includes(nameEn.toLowerCase())) {
+    parts.push(`(${nameEn})`);
+  }
+  const role =
+    PRODUCT_IMAGE_ROLES[index] ??
+    `ภาพรายละเอียดสินค้าเพิ่มเติมมุมมองที่ ${index + 1}`;
+  return `${parts.join(" ")} — ${role}`.slice(0, 220);
+}
+
+/** Build descriptive Thai alt text for a product group cover image. */
+export function buildGroupImageAlt(groupName: string): string {
+  const clean = groupName.replace(/\s+/g, " ").trim();
+  return `${clean} — ภาพรวมกลุ่มสินค้าอุตสาหกรรม JNAC`.slice(0, 220);
+}
+
 export function productLd(
   p: SProduct,
   org: OrgInfo,
@@ -202,12 +256,22 @@ export function productLd(
 ) {
   const price = effectivePrice(p);
   const url = productUrl(p.sku);
+  const baseImages = Array.isArray(p.images)
+    ? p.images.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : [];
+  const baseImageSet = new Set(baseImages);
   const images = Array.from(
     new Set(
       [
-        ...(Array.isArray(p.images) ? p.images : []),
+        ...baseImages,
         ...extraImages,
       ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
+    ),
+  );
+  const imageObjects = images.map((imgUrl, idx) =>
+    seoImageObject(
+      imgUrl,
+      baseImageSet.has(imgUrl) ? buildProductImageAlt(p, idx) : buildProductImageAlt(p, 2),
     ),
   );
   const additionalProperty = (specs ?? [])
@@ -223,7 +287,7 @@ export function productLd(
     "@type": "Product",
     name: p.name_th,
     url,
-    ...(images.length ? { image: images } : {}),
+    ...(imageObjects.length ? { image: imageObjects } : {}),
     description: (p.description_th || p.name_th).slice(0, 500),
     sku: normalizeSku(p.sku),
     ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
@@ -274,6 +338,10 @@ export function productGroupLd(
     ),
   ).slice(0, 6);
 
+  const groupImageObjects = groupImages.map((imgUrl) =>
+    seoImageObject(imgUrl, buildGroupImageAlt(group.name)),
+  );
+
   return {
     "@context": "https://schema.org",
     "@type": "ProductGroup",
@@ -283,11 +351,7 @@ export function productGroupLd(
       `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
     url,
     productGroupID: group.id,
-    ...(groupImages.length === 1
-      ? { image: groupImages[0] }
-      : groupImages.length > 1
-        ? { image: groupImages }
-        : {}),
+    ...(groupImageObjects.length ? { image: groupImageObjects } : {}),
     ...(brands.length === 1 ? { brand: { "@type": "Brand", name: brands[0] } } : {}),
     ...(prices.length > 0
       ? {

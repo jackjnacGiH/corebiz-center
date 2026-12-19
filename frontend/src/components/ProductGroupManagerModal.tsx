@@ -457,10 +457,23 @@ function GroupDetailPanel({
         }
     }
 
+    function buildGroupSeoSlug(rawName: string): string {
+        const cleaned = rawName
+            .normalize('NFKD')
+            .replace(/(\d+(?:\.\d+)?)\s*(?:["″”]|inch(?:es)?|นิ้ว)(?=$|[^a-zA-Z0-9])/gi, '$1in')
+            .toLowerCase()
+            .replace(/['’`#]/g, ' ')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+        if (!cleaned) return group.id;
+        return cleaned.length > 64 ? cleaned.slice(0, 64).replace(/-+$/g, '') : cleaned;
+    }
+
     async function handleUploadCover(file: File) {
         setUploading(true);
         try {
-            const url = await productGroupsApi.uploadCover(group.id, file);
+            const seoPrefix = buildGroupSeoSlug(name || group.name);
+            const url = await productGroupsApi.uploadCover(seoPrefix, file);
             setCoverUrl(url);
             await productGroupsApi.update(group.id, { cover_image: url });
             await onChanged();

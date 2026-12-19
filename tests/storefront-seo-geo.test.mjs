@@ -192,7 +192,10 @@ test('robots.ts allows major AI crawlers and blocks private paths /account, /api
     '@/lib/seo': { SHOP: 'https://www.jnac.online' },
   });
   const cfg = JSON.parse(JSON.stringify(mod.default()));
-  assert.equal(cfg.sitemap, 'https://www.jnac.online/sitemap.xml');
+  assert.deepEqual(cfg.sitemap, [
+    'https://www.jnac.online/sitemap.xml',
+    'https://www.jnac.online/image-sitemap.xml',
+  ]);
   const aiRule = cfg.rules.find((r) => Array.isArray(r.userAgent));
   for (const bot of ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended']) {
     assert.ok(aiRule.userAgent.includes(bot), `Missing AI bot ${bot}`);
