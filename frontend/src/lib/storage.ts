@@ -27,15 +27,19 @@ function extFor(file: File): string {
     }
 }
 
-/**
- * Validate a file before upload. Throws if invalid.
- */
-export function validateImage(file: File): void {
+export function validateImageType(file: File): void {
     if (!ALLOWED_TYPES.includes(file.type)) {
         throw new Error(
             `ไฟล์ ${file.name} ไม่รองรับ — ใช้ได้แค่ JPG / PNG / WebP / GIF`,
         );
     }
+}
+
+/**
+ * Validate a file before upload. Throws if invalid.
+ */
+export function validateImage(file: File): void {
+    validateImageType(file);
     if (file.size > MAX_FILE_SIZE) {
         throw new Error(
             `ไฟล์ ${file.name} ใหญ่เกิน 5 MB (ตอนนี้ ${(file.size / 1024 / 1024).toFixed(1)} MB)`,
@@ -46,12 +50,17 @@ export function validateImage(file: File): void {
 /**
  * Upload one image and return its public URL.
  *
+ * Accepts arbitrarily large JPG / PNG / WebP originals and compresses them
+ * automatically to the uniform standard (WebP, max 1200px, <= 200 KB target)
+ * BEFORE checking the 5 MB bucket limit.
+ *
  * `productKey` is used to namespace files (typically the product `id` for
  * existing products, or `pending-{random}` for unsaved drafts).
  */
 export async function uploadProductImage(file: File, productKey: string): Promise<string> {
-    validateImage(file);
+    validateImageType(file);
     file = await optimizeProductImage(file);
+    validateImage(file);
 
     const ext = extFor(file);
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
