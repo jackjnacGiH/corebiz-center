@@ -26,6 +26,8 @@ export interface SupplierSourceConfig {
     sync_stock?: boolean;
     stock_mode?: SupplierStockMode | string;
     group_products?: boolean;
+    net_price_rounding_step?: number;
+    net_price_rounding_mode?: PriceRoundingMode | string;
     [key: string]: unknown;
   };
   last_sync_at?: string | null;

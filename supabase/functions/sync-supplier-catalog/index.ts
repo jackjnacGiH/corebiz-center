@@ -490,7 +490,11 @@ async function processSupplierItems(params: {
       item.webSalePrice,
       source.price_basis,
     );
-    const computed = computeSupplierPrice(sourcePrice, source);
+    const computed = computeSupplierPrice(sourcePrice, {
+      ...source,
+      net_price_rounding_step: source.config?.net_price_rounding_step,
+      net_price_rounding_mode: source.config?.net_price_rounding_mode,
+    });
 
     const effectivePriceToWrite =
       existingLink?.manual_price_override && existingProduct

@@ -6,6 +6,8 @@ export interface SupplierPricingConfig {
   discount_percent?: number | string | null;
   price_rounding_step?: number | string | null;
   price_rounding_mode?: PriceRoundingMode | string | null;
+  net_price_rounding_step?: number | string | null;
+  net_price_rounding_mode?: PriceRoundingMode | string | null;
   cost_discount_percent?: number | string | null;
   price_basis?: SupplierPriceBasis | string | null;
 }
@@ -126,6 +128,20 @@ export function pickSupplierSourcePrice(
   return listPrice;
 }
 
+function applyStepRounding(value: number, step: number, mode: PriceRoundingMode): number {
+  let rounded: number;
+  if (mode === "ceil") {
+    rounded = Math.ceil(value / step) * step;
+  } else if (mode === "round") {
+    rounded = Math.round(value / step) * step;
+  } else if (mode === "floor") {
+    rounded = Math.floor(value / step) * step;
+  } else {
+    rounded = round2(value);
+  }
+  return Math.max(0, round2(rounded));
+}
+
 export function computeSupplierPrice(
   sourcePrice: number,
   cfg: SupplierPricingConfig,
@@ -139,28 +155,37 @@ export function computeSupplierPrice(
   const discountPct = Math.max(0, Math.min(100, Number(cfg.discount_percent ?? 0)));
   const step = Math.max(1, Math.round(Number(cfg.price_rounding_step ?? 10)));
   const mode = (cfg.price_rounding_mode ?? "ceil") as PriceRoundingMode;
+  const netStepRaw = Number(cfg.net_price_rounding_step ?? 0);
+  const netStep = Number.isFinite(netStepRaw) && netStepRaw > 0 ? Math.round(netStepRaw) : 0;
+  const netMode = (cfg.net_price_rounding_mode ?? mode) as PriceRoundingMode;
   const costDiscPct = Math.max(0, Math.min(100, Number(cfg.cost_discount_percent ?? 0)));
 
   const markedUp = round6(base * (1 + markupPct / 100));
-  let price: number;
-  if (mode === "ceil") {
-    price = Math.ceil(markedUp / step) * step;
-  } else if (mode === "round") {
-    price = Math.round(markedUp / step) * step;
-  } else if (mode === "floor") {
-    price = Math.floor(markedUp / step) * step;
-  } else {
-    price = round2(markedUp);
+  const baseList = applyStepRounding(markedUp, step, mode);
+  const cost = round2(Math.max(0, base * (1 - costDiscPct / 100)));
+
+  if (netStep > 0 && discountPct > 0) {
+    const rawNet = round6(baseList * (1 - discountPct / 100));
+    const netPrice = applyStepRounding(rawNet, netStep, netMode);
+    const keepRatio = 1 - discountPct / 100;
+    const alignedList = keepRatio > 0
+      ? Math.max(baseList, Math.round(round6(netPrice / keepRatio) / step) * step)
+      : baseList;
+    return {
+      price: alignedList,
+      discount_type: "fixed",
+      discount_value: round2(Math.max(0, alignedList - netPrice)),
+      net_price: netPrice,
+      cost,
+    };
   }
-  price = Math.max(0, round2(price));
 
   const discountType: "percent" | "fixed" = discountPct > 0 ? "percent" : "fixed";
   const discountValue = discountPct > 0 ? round2(discountPct) : 0;
-  const netPrice = round2(Math.max(0, price - (price * discountValue) / 100));
-  const cost = round2(Math.max(0, base * (1 - costDiscPct / 100)));
+  const netPrice = round2(Math.max(0, baseList - (baseList * discountValue) / 100));
 
   return {
-    price,
+    price: baseList,
     discount_type: discountType,
     discount_value: discountValue,
     net_price: netPrice,
