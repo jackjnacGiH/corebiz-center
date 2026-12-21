@@ -34,8 +34,23 @@ function stripTrailingVariantTokens(title: string): string {
     .replace(/\s+\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)?(?:\s*mm)?\b.*$/iu, "")
     .replace(/\s+#\d+\b.*$/u, "")
     .replace(/\s+(?:grit|เบอร์)\s*\d+\b.*$/iu, "")
+    .replace(/\s+(?:ขนาด|เบอร์|รุ่น|สี|grit|size|no\.?)\s*$/iu, "")
     .replace(/[\s\-–—,/]+$/u, "")
     .trim();
+}
+
+function isTooShortOrTruncatedPrefix(prefix: string, fullTitle: string): boolean {
+  const clean = prefix.trim();
+  if (clean.length < 12) return true;
+  // Bare inch/size prefix like "10 นิ้ว", "7 นิ้ว", "12x2นิ้ว", "4x2\"100x50x31.75"
+  if (/^\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)?\s*(?:นิ้ว|"|inch|in|mm|มิล\.?|cm)?(?:\s+\d+(?:\.\d+)?[x×*]\d+.*)?$/iu.test(clean)) {
+    return true;
+  }
+  // If prefix lost the main Thai product noun (dropped more than 45% of title length)
+  if (fullTitle.length > 18 && clean.length < fullTitle.length * 0.55) {
+    return true;
+  }
+  return false;
 }
 
 export function deriveFamilyTitle(titles: string[], brand: string | null): string {
@@ -43,6 +58,9 @@ export function deriveFamilyTitle(titles: string[], brand: string | null): strin
     .map((t) => sanitizeSupplierText(t).replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (cleaned.length === 0) return brand ? `${brand} Series` : "Product Group";
+
+  // Pick shortest title as the canonical base (least likely to have trailing variant suffix)
+  const baseCandidate = [...cleaned].sort((a, b) => a.length - b.length)[0];
 
   if (cleaned.length >= 2) {
     const tokenLists = cleaned.map((t) => t.split(" ").filter(Boolean));
@@ -57,14 +75,14 @@ export function deriveFamilyTitle(titles: string[], brand: string | null): strin
       }
     }
     const prefixTitle = stripTrailingVariantTokens(common.join(" "));
-    if (prefixTitle.length >= 8) {
+    if (!isTooShortOrTruncatedPrefix(prefixTitle, baseCandidate)) {
       return prefixTitle.slice(0, 140);
     }
   }
 
-  const stripped = stripTrailingVariantTokens(cleaned[0]);
-  const base = stripped.length >= 6 ? stripped : cleaned[0];
-  return base.slice(0, 140);
+  const stripped = stripTrailingVariantTokens(baseCandidate);
+  const base = !isTooShortOrTruncatedPrefix(stripped, baseCandidate) ? stripped : baseCandidate;
+  return base.replace(/\s+(?:ขนาด|เบอร์|รุ่น)\s*$/iu, "").trim().slice(0, 140);
 }
 
 /**

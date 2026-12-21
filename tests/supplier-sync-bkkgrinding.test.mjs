@@ -328,3 +328,20 @@ test("images.ts SEO filename validation & ingest.ts domain filter", () => {
   assert.equal(magento2.BKK_CATEGORY_INFO["carbide-grinding"].priority, 30);
   assert.equal(magento2.BKK_CATEGORY_INFO["carbide-grinding"].nameEn, "Carbide Grinding Wheel");
 });
+
+test("deriveFamilyTitle preserves full descriptive Thai grinding wheel & stick titles", async () => {
+  const grouping = await import("../supabase/functions/sync-supplier-catalog/grouping.ts");
+  const title1 = grouping.deriveFamilyTitle([
+    "10 นิ้ว 250x25x32 มิล. เบอร์80-100 หินเจียรราบ สีเขียว",
+    "10 นิ้ว 255x25x25.4 เบอร์ 60 หินเจียรราบ สีขาว",
+  ], "Phoenix");
+  assert.ok(!/^10\s*นิ้ว$/u.test(title1), `Should not truncate to bare size, got: ${title1}`);
+  assert.ok(title1.includes("หินเจียรราบ"), `Should retain product noun, got: ${title1}`);
+
+  const title2 = grouping.deriveFamilyTitle([
+    "หินแท่งสีขาว ขนาด 25x50x150 มิล. Phoenix เบอร์80-400",
+    "หินแท่งสีขาว ขนาด 25x50x150 มิล. Phoenix เบอร์80-400 เบอร์ 220",
+  ], "Phoenix");
+  assert.ok(!/ขนาด\s*$/u.test(title2), `Should not leave dangling ขนาด, got: ${title2}`);
+  assert.ok(title2.includes("25x50x150"), `Should keep stick dimensions, got: ${title2}`);
+});

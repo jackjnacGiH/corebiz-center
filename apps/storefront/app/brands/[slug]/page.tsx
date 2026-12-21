@@ -71,6 +71,7 @@ export default async function BrandIndustryDetailPage({
   const priceMin = new Map<string, number>();
   const priceMax = new Map<string, number>();
   const anyStock = new Map<string, boolean>();
+  const anyInquireOnly = new Map<string, boolean>();
   for (const p of matchedProducts) {
     if (!p.group_id) continue;
     groupCounts.set(p.group_id, (groupCounts.get(p.group_id) ?? 0) + 1);
@@ -82,6 +83,9 @@ export default async function BrandIndustryDetailPage({
     priceMin.set(p.group_id, Math.min(priceMin.get(p.group_id) ?? Infinity, eff));
     priceMax.set(p.group_id, Math.max(priceMax.get(p.group_id) ?? -Infinity, eff));
     anyStock.set(p.group_id, (anyStock.get(p.group_id) ?? false) || p.in_stock);
+    if (p.spec?.supplier_stock_mode === "inquire_only") {
+      anyInquireOnly.set(p.group_id, true);
+    }
   }
   const matchedGroups = groups.filter((g) => (groupCounts.get(g.id) ?? 0) > 0);
   const ungrouped = matchedProducts.filter((p) => !p.group_id);
@@ -184,6 +188,7 @@ export default async function BrandIndustryDetailPage({
                   priceMin={priceMin.get(g.id) ?? null}
                   priceMax={priceMax.get(g.id) ?? null}
                   inStock={anyStock.get(g.id) ?? false}
+                  inquireOnly={!(anyStock.get(g.id) ?? false) && (anyInquireOnly.get(g.id) ?? false)}
                   priority={idx < 2}
                 />
               ))}
