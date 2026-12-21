@@ -24,6 +24,7 @@ export type CatalogEntryItem =
       priceMin: number | null;
       priceMax: number | null;
       inStock: boolean;
+      inquireOnly?: boolean;
       categorySlugs: string[];
     }
   | {
@@ -272,11 +273,13 @@ export default function ProductsCatalogClient({
                         ) : (
                           <span className="text-neutral-300 text-sm px-2 text-center">{entry.name}</span>
                         )}
-                        <span className="absolute top-2 left-2 rounded-full bg-white/90 border border-neutral-200 px-2 py-0.5 text-[10px] font-semibold text-neutral-500">
-                          กลุ่ม
-                        </span>
                       </div>
                       <div className="p-3 space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-[#0879BD]">
+                            กลุ่มสินค้า
+                          </span>
+                        </div>
                         <h3 className="text-xs sm:text-sm text-neutral-800 leading-snug line-clamp-none sm:line-clamp-2 min-h-[2.25rem] sm:min-h-[2.5rem]">
                           {entry.name}
                         </h3>
@@ -286,7 +289,14 @@ export default function ProductsCatalogClient({
                           </div>
                         )}
                         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                          <StockBadge inStock={entry.inStock} />
+                          <StockBadge
+                            inStock={entry.inStock}
+                            spec={
+                              entry.inquireOnly
+                                ? { is_supplier_item: true, supplier_stock_mode: "inquire_only" }
+                                : undefined
+                            }
+                          />
                           <span className="text-[11px] text-neutral-400 whitespace-nowrap">{entry.count} รายการ</span>
                         </div>
                       </div>

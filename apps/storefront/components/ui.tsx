@@ -191,11 +191,13 @@ export function GroupCard({
         ) : (
           <span className="text-neutral-300 text-sm px-2 text-center">{name}</span>
         )}
-        <span className="absolute top-2 left-2 rounded-full bg-white/90 border border-neutral-200 px-2 py-0.5 text-[10px] font-semibold text-neutral-500">
-          กลุ่ม
-        </span>
       </div>
       <div className="p-3 space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-[#0879BD]">
+            กลุ่มสินค้า
+          </span>
+        </div>
         <h3 className="text-xs sm:text-sm text-neutral-800 leading-snug line-clamp-none sm:line-clamp-2 min-h-[2.25rem] sm:min-h-[2.5rem]">
           {name}
         </h3>
