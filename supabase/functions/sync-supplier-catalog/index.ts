@@ -14,6 +14,7 @@ import type {
 } from "./adapters/types.ts";
 import { woocommerceStoreApiAdapter } from "./adapters/woocommerce-store-api.ts";
 import { lnwshopHtmlAdapter } from "./adapters/lnwshop-html.ts";
+import { magento2HtmlAdapter } from "./adapters/magento2-html.ts";
 import {
   SUPPLIER_CODE_RE,
   SupplierImageMirror,
@@ -35,7 +36,7 @@ interface SyncRequestBody {
   resume_run_id?: string;
   run_id?: string;
   max_pages_per_call?: number;
-  category_ids?: number[];
+  category_ids?: Array<number | string>;
   dry_run?: boolean;
   // upload_image fields
   filename?: string;
@@ -183,7 +184,29 @@ function resolveAdapter(source: SupplierSourceConfig) {
   if (source.adapter_type === "custom_feed" && source.config?.provider === "lnwshop_html") {
     return lnwshopHtmlAdapter;
   }
+  if (source.adapter_type === "custom_feed" && source.config?.provider === "magento2_html") {
+    return magento2HtmlAdapter;
+  }
   throw new Error(`Unsupported supplier adapter_type: ${source.adapter_type}`);
+}
+
+function resolveActiveCategoryScope(
+  bodyCategoryIds: Array<number | string> | undefined,
+  source: SupplierSourceConfig,
+): { activeCategoryIds: string[]; activeCategorySet: Set<string>; scopeKey: string } {
+  const rawList = Array.isArray(bodyCategoryIds)
+    ? bodyCategoryIds
+    : Array.isArray(source.config?.active_category_ids)
+    ? source.config.active_category_ids
+    : [];
+  const activeCategoryIds = rawList
+    .map((v) => String(v ?? "").trim())
+    .filter((v) => v.length > 0 && v !== "0");
+  const activeCategorySet = new Set(activeCategoryIds);
+  const scopeKey = activeCategoryIds.length > 0
+    ? [...activeCategoryIds].sort().join(",")
+    : `root:${source.config?.root_category_id ?? "all"}`;
+  return { activeCategoryIds, activeCategorySet, scopeKey };
 }
 
 async function loadSupplierSource(
@@ -368,7 +391,7 @@ async function processSupplierItems(params: {
     for (const ep of existingProductsForSupplier) {
       const catSlug = ep.category_id ? (categorySlugById.get(ep.category_id) ?? "uncategorized") : "uncategorized";
       const firstImg = Array.isArray(ep.images) && ep.images.length > 0 ? ep.images[0] : null;
-      const primaryHashMatch = firstImg?.match(/\/([a-f0-9]{40})\.[a-z0-9]+$/i)?.[1] ??
+      const primaryHashMatch = firstImg?.match(/\/([a-z0-9-]+)\.[a-z0-9]+$/i)?.[1]?.toLowerCase() ??
         (firstImg ? await sha1Hex(firstImg) : null);
       groupCandidates.set(ep.sku, {
         sku: ep.sku,
@@ -797,15 +820,7 @@ async function handleIngestBatch(params: {
   }
 
   const { categorySlugById, categoryNameThById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
-  const activeCategoryIds: number[] = Array.isArray(body.category_ids)
-    ? body.category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-    : Array.isArray(source.config?.active_category_ids)
-    ? source.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-    : [];
-  const activeCategorySet = new Set(activeCategoryIds.map(String));
-  const scopeKey = activeCategoryIds.length > 0
-    ? [...activeCategoryIds].sort((a, b) => a - b).join(",")
-    : `root:${source.config?.root_category_id ?? "all"}`;
+  const { activeCategorySet, scopeKey } = resolveActiveCategoryScope(body.category_ids, source);
 
   let runId = (body.run_id ?? body.resume_run_id)?.trim() || null;
   let fetchedCount = 0;
@@ -1080,16 +1095,7 @@ Deno.serve(async (req: Request) => {
 
   // Default pull mode
   const { categorySlugById, categoryNameThById, categoryMapByExtId } = await loadCategoryMappings(admin, source.id);
-
-  const activeCategoryIds: number[] = Array.isArray(body.category_ids)
-    ? body.category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-    : Array.isArray(source.config?.active_category_ids)
-    ? source.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-    : [];
-  const activeCategorySet = new Set(activeCategoryIds.map(String));
-  const scopeKey = activeCategoryIds.length > 0
-    ? [...activeCategoryIds].sort((a, b) => a - b).join(",")
-    : `root:${source.config?.root_category_id ?? "all"}`;
+  const { activeCategoryIds, activeCategorySet, scopeKey } = resolveActiveCategoryScope(body.category_ids, source);
 
   let runId = body.resume_run_id?.trim() || null;
   let startPage = 1;
@@ -1190,7 +1196,7 @@ Deno.serve(async (req: Request) => {
     const includeGallery = source.config?.include_gallery !== false;
 
     const queryCategoryId =
-      adapter.type === "lnwshop_html"
+      adapter.type === "lnwshop_html" || adapter.type === "magento2_html"
         ? null
         : activeCategoryIds.length === 1
         ? activeCategoryIds[0]

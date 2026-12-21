@@ -22,6 +22,7 @@ type ProductSlide = {
   id: string;
   label: string;
   title: string;
+  alt: string;
   source: string;
   src: string;
   variant?: CatalogImageVariant;
@@ -30,6 +31,7 @@ type ProductSlide = {
 export interface ProductImageSlideInput {
   src: string;
   variant?: CatalogImageVariant;
+  alt?: string;
 }
 
 /**
@@ -75,14 +77,31 @@ export default function ProductShowcaseDetails({
   const slides: ProductSlide[] = useMemo(() => {
     const out: ProductSlide[] = [];
     const seen = new Set<string>();
+    const trimmedBrand = product.brand?.trim() ?? "";
+    const hasBrandInName =
+      Boolean(trimmedBrand) &&
+      (product.name_th || "").toLowerCase().includes(`(${trimmedBrand.toLowerCase()})`);
+    const brandSuffix = trimmedBrand && !hasBrandInName ? ` (${trimmedBrand})` : "";
+    const seoName = `${product.name_th}${brandSuffix}`;
+    const isSpecCoverUrl = (src: string) => /-spec\.webp(?:[?#]|$)/i.test(src);
+
+    let realPhotoIndex = 0;
+    let prevWasSpecCover = false;
 
     if (images[0]?.src) {
       seen.add(images[0].src);
+      const heroIsSpec = isSpecCoverUrl(images[0].src);
+      if (heroIsSpec) {
+        prevWasSpecCover = true;
+      } else {
+        realPhotoIndex = 1;
+      }
       out.push({
         id: "hero-0",
-        label: "รูปสินค้าจริง",
-        title: product.name_th,
-        source: imageSourceLabel,
+        label: heroIsSpec ? "ภาพหน้าปก J-NaC" : "รูปสินค้าจริง",
+        title: heroIsSpec ? `${seoName} — ภาพหน้าปก J-NaC` : `${seoName} — มุมที่ 1`,
+        alt: images[0].alt || (heroIsSpec ? `ภาพหน้าปก J-NaC ${seoName}` : `${seoName} — มุมที่ 1`),
+        source: heroIsSpec ? "ภาพหน้าปก J-NaC Online" : imageSourceLabel,
         src: images[0].src,
         variant: images[0].variant,
       });
@@ -93,6 +112,7 @@ export default function ProductShowcaseDetails({
         id: "infographic",
         label: "อินโฟกราฟิก",
         title: showcase.infographicCaption,
+        alt: showcase.infographicAlt || `ภาพสเปกสินค้า ${product.name_th} — J-NaC Online`,
         source: showcase.infographicSourceLabel,
         src: showcase.infographicSrc,
       });
@@ -102,10 +122,31 @@ export default function ProductShowcaseDetails({
     images.slice(1).forEach((img, idx) => {
       if (!img.src || seen.has(img.src)) return;
       seen.add(img.src);
+      const isSpec = isSpecCoverUrl(img.src);
+      if (isSpec) {
+        prevWasSpecCover = true;
+        out.push({
+          id: `img-${idx + 1}`,
+          label: "ภาพหน้าปก J-NaC",
+          title: `${seoName} — ภาพหน้าปก J-NaC`,
+          alt: img.alt || `ภาพหน้าปก J-NaC ${seoName}`,
+          source: "ภาพหน้าปก J-NaC Online",
+          src: img.src,
+          variant: img.variant,
+        });
+        return;
+      }
+
+      realPhotoIndex += 1;
+      const isFirstRealAfterSpec = prevWasSpecCover && realPhotoIndex === 1;
+      prevWasSpecCover = false;
+      const label = isFirstRealAfterSpec ? "รูปสินค้าจริง" : `มุมที่ ${realPhotoIndex}`;
+      const viewLabel = isFirstRealAfterSpec ? "รูปสินค้าจริง" : `มุมที่ ${realPhotoIndex}`;
       out.push({
         id: `img-${idx + 1}`,
-        label: `รูปที่ ${idx + 2}`,
-        title: `${product.name_th} — รูปที่ ${idx + 2}`,
+        label,
+        title: `${seoName} — ${viewLabel}`,
+        alt: img.alt || `${seoName} — ${viewLabel}`,
         source: imageSourceLabel,
         src: img.src,
         variant: img.variant,
@@ -116,8 +157,10 @@ export default function ProductShowcaseDetails({
   }, [
     images,
     imageSourceLabel,
+    product.brand,
     product.name_th,
     showInfographic,
+    showcase.infographicAlt,
     showcase.infographicCaption,
     showcase.infographicSourceLabel,
     showcase.infographicSrc,
@@ -180,7 +223,7 @@ export default function ProductShowcaseDetails({
                 ) : (
                   <CatalogImage
                     src={currentSlide.src}
-                    alt={currentSlide.title}
+                    alt={currentSlide.alt}
                     variant={currentSlide.variant}
                     priority
                     sizes="(min-width: 1024px) 580px, 100vw"
@@ -243,7 +286,7 @@ export default function ProductShowcaseDetails({
                     <div className="aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-neutral-50">
                       <CatalogImage
                         src={slide.src}
-                        alt={slide.label}
+                        alt={slide.alt}
                         variant={slide.variant}
                         sizes="120px"
                         className="w-full h-full object-contain"
@@ -728,7 +771,7 @@ export default function ProductShowcaseDetails({
             <div className="max-h-[75vh] overflow-hidden flex items-center justify-center">
               <CatalogImage
                 src={currentSlide.src}
-                alt={currentSlide.title}
+                alt={currentSlide.alt}
                 sizes="(min-width: 768px) 672px, 95vw"
                 className="max-h-[75vh] w-auto object-contain mx-auto"
               />

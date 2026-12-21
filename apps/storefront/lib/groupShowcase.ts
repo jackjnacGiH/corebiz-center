@@ -48,6 +48,15 @@ export const FULLWIDTH_TABLE_CATEGORY_SLUGS = new Set<string>([
   "carbide-burrs", // หัวเจียรคาร์ไบด์
   "abrasive-compounds", // อุปกรณ์ขัดแบบครีม
   "ceramic-fiber-polishing-brush", // แปรงเซรามิกไฟเบอร์
+  "cup-wheels", // หินถ้วย
+  "internal-grinding-wheels", // หินเจียรรูใน
+  "stick-grinding-stones", // หินแท่ง
+  "resin-bond-diamond-wheels", // หินเพชรเรซินบอนด์
+  "polishing-brushes", // แปรงขัดเงา
+  "diamond-stones", // หินเพชร
+  "diamond-needles", // เข็มเพชร
+  "technician-files", // ตะไบช่าง
+  "rubber-polishing-points", // ลูกยางขัดเงา
 ]);
 
 export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([

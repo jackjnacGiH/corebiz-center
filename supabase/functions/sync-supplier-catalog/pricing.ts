@@ -76,11 +76,16 @@ export function sanitizeSupplierText(input: string | null | undefined): string {
   const text = String(input ?? "").trim();
   if (!text) return "";
   return text
-    .replace(/https?:\/\/[^\s"'<>]*(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)[^\s"'<>]*/gi, "")
-    .replace(/\b(?:www\.)?(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)\b[^\s"'<>]*/gi, "")
+    .replace(/https?:\/\/[^\s"'<>]*(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com|xn--12cmd3dk3a4acg0f1eo5a7if\.com|facebook\.com|fb\.com|line\.me|lin\.ee)[^\s"'<>]*/gi, "")
+    .replace(/\b(?:www\.)?(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com|xn--12cmd3dk3a4acg0f1eo5a7if\.com)\b[^\s"'<>]*/gi, "")
     .replace(/^\s*สนใจ\s*ติดต่อ[-–—\s]*สอบถาม.*$/gim, "")
-    .replace(/^\s*(?:ไอดีไลน์|id\s*line|line\s*id)\s*[:：].*$/gim, "")
-    .replace(/^\s*(?:มือถือ|เบอร์โทร(?:ศัพท์)?|โทร(?:ศัพท์)?|เบอร์)\s*[:：]?\s*0\d[\d\s-]{6,}.*$/gim, "")
+    .replace(/^\s*(?:ไอดีไลน์|id\s*line|line\s*id|line|ไลน์)\s*[:：@].*$/gim, "")
+    .replace(/^\s*(?:facebook|fb|เพจ|เฟซบุ๊ก|เฟสบุ๊ค)\s*[:：].*$/gim, "")
+    .replace(/^\s*(?:มือถือ|เบอร์โทร(?:ศัพท์)?|โทร(?:ศัพท์)?|เบอร์|tel)\s*[:：]?\s*0\d[\d\s-]{6,}.*$/gim, "")
+    .replace(/นี่คือราคามาต(?:ร|รา)ฐาน/g, "")
+    .replace(/กรุณา\s*เข้าสู่ระบบ\s*เพื่อดูราคาจริง/g, "")
+    .replace(/กรุงเทพ\s*หินเจียร/g, "")
+    .replace(/\bbkkgrinding\b/gi, "")
     .replace(/\bcoeternity\w*\b/gi, "")
     .replace(/โคเตอร์นิตี้|โคอีเทอร์นิตี้/g, "")
     .replace(/\bsunrise\b/gi, "")

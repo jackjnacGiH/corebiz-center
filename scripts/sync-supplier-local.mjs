@@ -16,6 +16,7 @@ import {
 } from "../supabase/functions/sync-supplier-catalog/pricing.ts";
 import { woocommerceStoreApiAdapter } from "../supabase/functions/sync-supplier-catalog/adapters/woocommerce-store-api.ts";
 import { crawlLnwshopCategories } from "../supabase/functions/sync-supplier-catalog/adapters/lnwshop-html.ts";
+import { crawlMagento2Categories } from "../supabase/functions/sync-supplier-catalog/adapters/magento2-html.ts";
 import { buildProductGroupPlans } from "../supabase/functions/sync-supplier-catalog/grouping.ts";
 import {
   extractImageExtension,
@@ -53,6 +54,8 @@ function parseArgs(argv) {
     dryRun: true,
     dailyOnce: false,
     stateFile: null,
+    cleanedManifest: null,
+    dumpRaw: null,
     batchSize: 100,
     concurrency: 5,
   };
@@ -61,6 +64,8 @@ function parseArgs(argv) {
     else if (raw === "--dry-run") args.dryRun = true;
     else if (raw === "--daily-once") args.dailyOnce = true;
     else if (raw.startsWith("--state-file=")) args.stateFile = raw.slice("--state-file=".length).trim();
+    else if (raw.startsWith("--cleaned-manifest=")) args.cleanedManifest = raw.slice("--cleaned-manifest=".length).trim();
+    else if (raw.startsWith("--dump-raw=")) args.dumpRaw = raw.slice("--dump-raw=".length).trim();
     else if (raw.startsWith("--supplier=")) args.supplier = raw.slice("--supplier=".length).trim();
     else if (raw.startsWith("--mode=")) args.mode = raw.slice("--mode=".length) === "full" ? "full" : "delta";
     else if (raw.startsWith("--batch-size=")) {
@@ -74,8 +79,12 @@ function parseArgs(argv) {
       } else {
         args.categoryIds = rawVal
           .split(",")
-          .map((x) => Number(x.trim()))
-          .filter((n) => Number.isFinite(n) && n > 0);
+          .map((x) => {
+            const t = x.trim();
+            if (!t) return null;
+            return /^\d+$/.test(t) ? Number(t) : t;
+          })
+          .filter((v) => v !== null && v !== 0);
       }
     }
   }
@@ -130,8 +139,53 @@ const CTC_DEFAULTS = {
   },
 };
 
+const BKKGRINDING_DEFAULTS = {
+  id: "local-bkkgrinding",
+  code: "bkkgrinding",
+  name: "BKK Grinding (Abrasives & Diamond Tools)",
+  adapter_type: "custom_feed",
+  base_url: "https://xn--12cmd3dk3a4acg0f1eo5a7if.com",
+  sku_prefix: "BKK-",
+  warehouse_id: "SUP-BKKGRINDING",
+  price_basis: "list_price",
+  markup_percent: 50,
+  discount_percent: 20,
+  price_rounding_step: 10,
+  price_rounding_mode: "ceil",
+  cost_discount_percent: 0,
+  schedule_cron: "",
+  is_active: true,
+  config: {
+    provider: "magento2_html",
+    include_gallery: true,
+    concurrency: 5,
+    sync_stock: false,
+    stock_mode: "inquire_only",
+    group_products: true,
+    net_price_rounding_step: 10,
+    net_price_rounding_mode: "ceil",
+    active_category_ids: [
+      "grinding-stone",
+      "cup-wheel",
+      "inside-grinding-wheel",
+      "stick-gringding",
+      "resin-bond-diamond-wheel",
+      "diamond-dresser",
+      "diamond-file",
+      "polishing-brush",
+      "diamond-stone",
+      "carbide-grinding",
+      "diamond-needle",
+      "technician-file",
+      "diamond-polishing-cream-diamond-powder",
+      "polished-rubber-ball",
+    ],
+  },
+};
+
 function getSupplierDefaults(code) {
   if (code === "ctcthai") return CTC_DEFAULTS;
+  if (code === "bkkgrinding") return BKKGRINDING_DEFAULTS;
   return SUNRISE_DEFAULTS;
 }
 
@@ -163,6 +217,21 @@ const CATEGORY_SLUG_BY_EXT_ID = {
   "20": "air-grinders",
   "21": "other-air-tools",
   "2": "other-air-tools",
+  // BKK Grinding
+  "grinding-stone": "grinding-wheels",
+  "cup-wheel": "cup-wheels",
+  "inside-grinding-wheel": "internal-grinding-wheels",
+  "stick-gringding": "stick-grinding-stones",
+  "resin-bond-diamond-wheel": "resin-bond-diamond-wheels",
+  "diamond-dresser": "grinding-wheel-dressers",
+  "diamond-file": "diamond-files",
+  "polishing-brush": "polishing-brushes",
+  "diamond-stone": "diamond-stones",
+  "carbide-grinding": "grinding-wheels",
+  "diamond-needle": "diamond-needles",
+  "technician-file": "technician-files",
+  "diamond-polishing-cream-diamond-powder": "abrasive-compounds",
+  "polished-rubber-ball": "rubber-polishing-points",
 };
 
 function getBangkokDateString(date = new Date()) {
@@ -214,6 +283,26 @@ async function fetchAllSupplierPages(source, categoryIds, concurrency = 5, ifMod
       skipped: res.skippedCount,
       fetchedTotal: res.items.length + res.skippedCount,
       categoryCounts: res.categoryCounts,
+      uniqueUrlCount: res.items.length,
+    };
+  }
+
+  if (source.config?.provider === "magento2_html") {
+    const res = await crawlMagento2Categories({
+      source,
+      categorySlugs: categoryIds.map(String),
+      includeGallery: source.config?.include_gallery !== false,
+      concurrency: Math.min(concurrency, source.config?.concurrency ?? 5),
+    });
+    return {
+      notModified: false,
+      lastModified: null,
+      totalPages: res.totalPages,
+      filtered: res.items,
+      skipped: res.skippedCount,
+      fetchedTotal: res.items.length + res.skippedCount,
+      categoryCounts: res.categoryCounts,
+      uniqueUrlCount: res.uniqueUrlCount,
     };
   }
 
@@ -345,10 +434,10 @@ async function runPushApply(opts) {
   });
   const existingFilenames = new Set(Array.isArray(listRes.existing) ? listRes.existing : []);
   const remoteActiveIds = Array.isArray(listRes.config?.active_category_ids)
-    ? listRes.config.active_category_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+    ? listRes.config.active_category_ids.map((v) => String(v ?? "").trim()).filter(Boolean)
     : source.config.active_category_ids;
   const categoryIds = opts.categoryIds !== null ? opts.categoryIds : remoteActiveIds;
-  const scopeKey = categoryIds.length > 0 ? [...categoryIds].sort((a, b) => a - b).join(",") : "ALL";
+  const scopeKey = categoryIds.length > 0 ? [...categoryIds].map(String).sort().join(",") : "ALL";
   const canCheck304 =
     source.adapter_type === "woocommerce_store_api" &&
     opts.mode === "delta" &&
@@ -360,7 +449,7 @@ async function runPushApply(opts) {
   );
 
   // 2. Pull catalog pages locally from partner API (with 304 fast-path when unchanged)
-  const { notModified, lastModified, totalPages, filtered, fetchedTotal } = await fetchAllSupplierPages(
+  const { notModified, lastModified, totalPages, filtered, skipped, fetchedTotal, categoryCounts, uniqueUrlCount } = await fetchAllSupplierPages(
     source,
     categoryIds,
     opts.concurrency,
@@ -377,9 +466,21 @@ async function runPushApply(opts) {
     console.log("[sync-local] Source returned 304 Not Modified; skipping batch push.");
     return;
   }
+  if (opts.dumpRaw) {
+    writeDumpRaw(opts.dumpRaw, {
+      supplier: opts.supplier,
+      totalPages,
+      uniqueUrlCount,
+      sellableItems: filtered.length,
+      skippedNonSellable: skipped,
+      categoryCounts,
+      items: filtered,
+    });
+  }
   console.log(`[sync-local] Fetched ${filtered.length} sellable items (${totalPages} pages). Mirroring missing images...`);
 
-  // 3. Deduplicate & mirror missing images locally -> upload_image
+  // 3. Deduplicate & mirror missing images locally -> upload_image (supports --cleaned-manifest)
+  const cleanedManifest = opts.cleanedManifest ? loadCleanedManifest(opts.cleanedManifest) : null;
   const uniqueRawUrls = new Set();
   for (const item of filtered) {
     for (const rawUrl of item.imageUrls) uniqueRawUrls.add(rawUrl);
@@ -390,6 +491,27 @@ async function runPushApply(opts) {
   for (const rawUrl of uniqueRawUrls) {
     try {
       const normalized = normalizeExternalImageUrl(rawUrl);
+      const cleanEntry = cleanedManifest
+        ? (cleanedManifest[rawUrl] ?? cleanedManifest[normalized] ?? null)
+        : null;
+      if (cleanedManifest && cleanEntry) {
+        const filename = String(cleanEntry.seoFilename ?? "").trim();
+        const webpPath = String(cleanEntry.webpPath ?? "").trim();
+        if (!filename || !webpPath) continue;
+        const hash = await sha1Hex(filename);
+        const ext = filename.split(".").pop()?.toLowerCase() || "webp";
+        const publicUrl = `${supabaseUrl}/storage/v1/object/public/products/suppliers/${opts.supplier}/${filename}`;
+        imageMetaByRaw.set(rawUrl, { normalized, hash, ext, filename, publicUrl, localFilePath: webpPath });
+        if (!existingFilenames.has(filename)) {
+          missingToUpload.push({ rawUrl, normalized, hash, ext, filename, publicUrl, localFilePath: webpPath });
+        }
+        continue;
+      }
+      if (cleanedManifest && !cleanEntry) {
+        console.warn(`[sync-local] No cleaned-manifest entry for ${rawUrl}; skipping uncleaned image.`);
+        continue;
+      }
+
       const hash = await sha1Hex(normalized);
       const ext = extractImageExtension(normalized);
       const filename = `${hash}.${ext}`;
@@ -409,28 +531,35 @@ async function runPushApply(opts) {
     await Promise.all(
       slice.map(async (entry) => {
         try {
-          let imgRes = await fetch(entry.normalized, {
-            method: "GET",
-            redirect: "follow",
-            referrerPolicy: "no-referrer",
-            headers: { "User-Agent": "CoreBiz-Catalog-Sync/1.0" },
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (imgRes.status === 403) {
-            imgRes = await fetch(entry.normalized, {
+          let bytes;
+          let contentType;
+          if (entry.localFilePath) {
+            bytes = readFileSync(entry.localFilePath);
+            contentType = entry.ext === "png" ? "image/png" : entry.ext === "jpg" || entry.ext === "jpeg" ? "image/jpeg" : "image/webp";
+          } else {
+            let imgRes = await fetch(entry.normalized, {
               method: "GET",
               redirect: "follow",
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                Referer: `${source.base_url.replace(/\/+$/, "")}/`,
-              },
+              referrerPolicy: "no-referrer",
+              headers: { "User-Agent": "CoreBiz-Catalog-Sync/1.0" },
               signal: AbortSignal.timeout(15_000),
             });
+            if (imgRes.status === 403) {
+              imgRes = await fetch(entry.normalized, {
+                method: "GET",
+                redirect: "follow",
+                headers: {
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                  Referer: `${source.base_url.replace(/\/+$/, "")}/`,
+                },
+                signal: AbortSignal.timeout(15_000),
+              });
+            }
+            if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status}`);
+            bytes = Buffer.from(await imgRes.arrayBuffer());
+            contentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() ||
+              (entry.ext === "png" ? "image/png" : entry.ext === "webp" ? "image/webp" : "image/jpeg");
           }
-          if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status}`);
-          const bytes = Buffer.from(await imgRes.arrayBuffer());
-          const contentType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() ||
-            (entry.ext === "png" ? "image/png" : entry.ext === "webp" ? "image/webp" : "image/jpeg");
           const uploadRes = await callEdge({
             action: "upload_image",
             supplier_code: opts.supplier,
@@ -507,10 +636,26 @@ async function runPushApply(opts) {
   console.log("Push/Ingest sync complete:", JSON.stringify(finalResponse, null, 2));
 }
 
+function loadCleanedManifest(manifestPath) {
+  const abs = resolve(process.cwd(), manifestPath);
+  const raw = JSON.parse(readFileSync(abs, "utf8"));
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw.entries && typeof raw.entries === "object" ? raw.entries : raw;
+  }
+  throw new Error(`Invalid cleaned-manifest format at ${abs}`);
+}
+
+function writeDumpRaw(dumpPath, payload) {
+  const abs = resolve(process.cwd(), dumpPath);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, `${JSON.stringify({ crawledAt: new Date().toISOString(), ...payload }, null, 2)}\n`, "utf8");
+  console.log(`[sync-local] Wrote raw catalog dump to ${abs}`);
+}
+
 async function runDryLocal(opts) {
   const source = getSupplierDefaults(opts.supplier);
   const categoryIds = opts.categoryIds !== null ? opts.categoryIds : source.config.active_category_ids;
-  const { totalPages, filtered, skipped, categoryCounts } = await fetchAllSupplierPages(
+  const { totalPages, filtered, skipped, categoryCounts, uniqueUrlCount } = await fetchAllSupplierPages(
     source,
     categoryIds,
     opts.concurrency,
@@ -526,7 +671,9 @@ async function runDryLocal(opts) {
     totalGalleryRefs += item.imageUrls.length;
     for (const img of item.imageUrls) uniqueImageUrls.add(img);
     const primary = item.imageUrls[0] ? await sha1Hex(normalizeExternalImageUrl(item.imageUrls[0])) : null;
-    const childMatch = item.externalCategoryIds.find((cid) => cid !== "2" && (activeSet.size === 0 || activeSet.has(cid)));
+    const childMatch = item.externalCategoryIds.find(
+      (cid) => cid !== "2" && cid !== "grinding-stone" && cid !== "carbide-grinding" && (activeSet.size === 0 || activeSet.has(cid)),
+    );
     const catExt = childMatch ?? item.externalCategoryIds.find((cid) => activeSet.size === 0 || activeSet.has(cid));
     const targetSlug = (catExt && CATEGORY_SLUG_BY_EXT_ID[catExt]) || "uncategorized";
     targetSlugCounts[targetSlug] = (targetSlugCounts[targetSlug] ?? 0) + 1;
@@ -542,6 +689,20 @@ async function runDryLocal(opts) {
   const groups = source.config?.group_products === false
     ? []
     : buildProductGroupPlans(source.code, groupInputs);
+
+  if (opts.dumpRaw) {
+    writeDumpRaw(opts.dumpRaw, {
+      supplier: opts.supplier,
+      totalPages,
+      uniqueUrlCount,
+      sellableItems: filtered.length,
+      skippedNonSellable: skipped,
+      categoryCounts,
+      targetSlugCounts,
+      uniqueImageUrls: [...uniqueImageUrls],
+      items: filtered,
+    });
+  }
 
   const sample = filtered.slice(0, 5).map((item) => {
     const srcPrice = pickSupplierSourcePrice(item.listPrice, item.webSalePrice, source.price_basis);

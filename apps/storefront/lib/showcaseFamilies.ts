@@ -394,6 +394,15 @@ export const NON_SANDPAPER_CATEGORY_SLUGS = new Set([
   "carbide-burrs",
   "abrasive-compounds",
   "ceramic-fiber-polishing-brush",
+  "cup-wheels",
+  "internal-grinding-wheels",
+  "stick-grinding-stones",
+  "resin-bond-diamond-wheels",
+  "polishing-brushes",
+  "diamond-stones",
+  "diamond-needles",
+  "technician-files",
+  "rubber-polishing-points",
 ]);
 
 export const NON_SANDPAPER_TEXT_RE =
