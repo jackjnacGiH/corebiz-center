@@ -155,6 +155,7 @@ export function GroupCard({
   priceMin,
   priceMax,
   inStock,
+  inquireOnly = false,
   priority = false,
 }: {
   id: string;
@@ -164,6 +165,7 @@ export function GroupCard({
   priceMin: number | null;
   priceMax: number | null;
   inStock: boolean;
+  inquireOnly?: boolean;
   priority?: boolean;
 }) {
   const priceLabel =
@@ -203,7 +205,10 @@ export function GroupCard({
           </div>
         )}
         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-          <StockBadge inStock={inStock} />
+          <StockBadge
+            inStock={inStock}
+            spec={inquireOnly ? { is_supplier_item: true, supplier_stock_mode: "inquire_only" } : undefined}
+          />
           <span className="text-[11px] text-neutral-400 whitespace-nowrap">{count} รายการ</span>
         </div>
       </div>

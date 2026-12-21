@@ -125,6 +125,7 @@ export default function CategoryCatalogView({
   const priceMin = new Map<string, number>();
   const priceMax = new Map<string, number>();
   const anyStock = new Map<string, boolean>();
+  const anyInquireOnly = new Map<string, boolean>();
   for (const p of products) {
     if (!p.group_id) continue;
     counts.set(p.group_id, (counts.get(p.group_id) ?? 0) + 1);
@@ -136,6 +137,9 @@ export default function CategoryCatalogView({
     priceMin.set(p.group_id, Math.min(priceMin.get(p.group_id) ?? Infinity, eff));
     priceMax.set(p.group_id, Math.max(priceMax.get(p.group_id) ?? -Infinity, eff));
     anyStock.set(p.group_id, (anyStock.get(p.group_id) ?? false) || p.in_stock);
+    if (p.spec?.supplier_stock_mode === "inquire_only") {
+      anyInquireOnly.set(p.group_id, true);
+    }
   }
   const visibleGroups = groups.filter((g) => (counts.get(g.id) ?? 0) > 0);
   const ungrouped = products.filter((p) => !p.group_id);
@@ -154,6 +158,7 @@ export default function CategoryCatalogView({
           priceMin={priceMin.get(g.id) ?? null}
           priceMax={priceMax.get(g.id) ?? null}
           inStock={anyStock.get(g.id) ?? false}
+          inquireOnly={!(anyStock.get(g.id) ?? false) && (anyInquireOnly.get(g.id) ?? false)}
         />
       ),
     })),
