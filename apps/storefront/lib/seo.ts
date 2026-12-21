@@ -42,6 +42,13 @@ export const KNOWS_ABOUT = [
   "กระดาษทรายกลมและแผ่น MIRKA และ KLINGSPOR",
   "กระดาษทรายกลมหลังไฟเบอร์ Fiber Disc",
   "ใยขัดสังเคราะห์สก๊อตไบร์ทและขนแกะขัดเงา",
+  "หินเจียรไน",
+  "หินถ้วย",
+  "หินเพชรเรซินบอนด์",
+  "หินเจียรคาร์ไบด์",
+  "เพชรแต่งหิน",
+  "เข็มเพชร",
+  "ลูกยางขัดเงา",
   "เครื่องมือช่างและโรงงาน (Tools)",
   "พลาสติกวิศวกรรม (Engineering Plastics)",
   "บริการงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ CNC ครบวงจร",
@@ -194,6 +201,16 @@ export function websiteLd() {
   };
 }
 
+export function seoImageObject(url: string, caption: string) {
+  return {
+    "@type": "ImageObject" as const,
+    url,
+    contentUrl: url,
+    name: caption,
+    caption,
+  };
+}
+
 export function productLd(
   p: SProduct,
   org: OrgInfo,
@@ -210,6 +227,17 @@ export function productLd(
       ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
     ),
   );
+  const trimmedBrand = p.brand?.trim() ?? "";
+  const hasBrandInName =
+    Boolean(trimmedBrand) &&
+    (p.name_th || "").toLowerCase().includes(`(${trimmedBrand.toLowerCase()})`);
+  const imageCaptionBase = `${p.name_th}${trimmedBrand && !hasBrandInName ? ` (${trimmedBrand})` : ""}`;
+  const imageObjects = images.map((imgUrl, idx) =>
+    seoImageObject(
+      imgUrl,
+      idx === 0 ? imageCaptionBase : `${imageCaptionBase} — มุมที่ ${idx + 1}`,
+    ),
+  );
   const additionalProperty = (specs ?? [])
     .filter(([k, v]) => k !== "รหัสสินค้า (SKU)" && v.trim() !== "")
     .map(([name, value]) => ({
@@ -223,7 +251,7 @@ export function productLd(
     "@type": "Product",
     name: p.name_th,
     url,
-    ...(images.length ? { image: images } : {}),
+    ...(imageObjects.length ? { image: imageObjects } : {}),
     description: (p.description_th || p.name_th).slice(0, 500),
     sku: normalizeSku(p.sku),
     ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
@@ -273,6 +301,12 @@ export function productGroupLd(
         .filter((x): x is string => typeof x === "string" && x.trim().length > 0),
     ),
   ).slice(0, 6);
+  const groupImageObjects = groupImages.map((imgUrl, idx) =>
+    seoImageObject(
+      imgUrl,
+      idx === 0 ? group.name : `${group.name} — มุมที่ ${idx + 1}`,
+    ),
+  );
 
   return {
     "@context": "https://schema.org",
@@ -283,10 +317,10 @@ export function productGroupLd(
       `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
     url,
     productGroupID: group.id,
-    ...(groupImages.length === 1
-      ? { image: groupImages[0] }
-      : groupImages.length > 1
-        ? { image: groupImages }
+    ...(groupImageObjects.length === 1
+      ? { image: groupImageObjects[0] }
+      : groupImageObjects.length > 1
+        ? { image: groupImageObjects }
         : {}),
     ...(brands.length === 1 ? { brand: { "@type": "Brand", name: brands[0] } } : {}),
     ...(prices.length > 0
@@ -312,7 +346,9 @@ export function productGroupLd(
         sku: normalizeSku(p.sku),
         name: p.name_th,
         url: productUrl(p.sku),
-        ...(variantImages.length ? { image: variantImages.slice(0, 1) } : {}),
+        ...(variantImages.length
+          ? { image: [seoImageObject(variantImages[0], `${p.name_th}${p.brand ? ` (${p.brand})` : ""}`)] }
+          : {}),
       };
     }),
   };

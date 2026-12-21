@@ -230,7 +230,11 @@ export function detailBullets(p: SProduct): string[] {
 export function productSummary(p: SProduct, orgName: string): string {
   const bullets = descriptionBullets(p);
   const usage = bullets.find((b) => /เหมาะ|ใช้สำหรับ|สำหรับงาน|ขัด|ลบรอย|สร้างลาย|เก็บผิว/.test(b) && !SPECISH.test(b));
-  const brand = p.brand ? ` (${p.brand})` : "";
+  const trimmedBrand = p.brand?.trim() ?? "";
+  const hasBrandInName =
+    Boolean(trimmedBrand) &&
+    (p.name_th || "").toLowerCase().includes(`(${trimmedBrand.toLowerCase()})`);
+  const brand = trimmedBrand && !hasBrandInName ? ` (${trimmedBrand})` : "";
   const lead = `${p.name_th}${brand} จาก ${orgName}`;
   if (usage) {
     const u = usage.replace(/^เหมาะสำหรับ\s*/u, "").trim();

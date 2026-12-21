@@ -29,6 +29,7 @@ type GallerySlide = {
   id: string;
   label: string;
   title: string;
+  alt: string;
   source: string;
   src: string;
   variant?: CatalogImageVariant;
@@ -230,15 +231,21 @@ export default function GroupShowcase({
     if (primarySizeRep?.product.images?.[0]) {
       const src = primarySizeRep.product.images[0];
       seenSrc.add(src);
+      const repBrand = primarySizeRep.product.brand?.trim();
+      const seoPrefix = `${group.name}${repBrand ? ` (${repBrand})` : ""}`;
       out.push({
         id: `size-${selectedSize}`,
-        label: matrix.sizes.length > 1 ? `${selectedLabel} จริง` : "รูปสินค้าจริง",
+        label: matrix.sizes.length > 1 ? selectedLabel : "รูปสินค้าหลัก",
         title:
           matrix.sizes.length > 1
             ? useFullWidthTableLayout
               ? `รูปสินค้าจริง ${selectedLabel}`
               : `รูปสินค้าจริงขนาด ${selectedLabel}`
             : `รูปสินค้าจริง ${group.name}`,
+        alt:
+          matrix.sizes.length > 1
+            ? `${seoPrefix} — ${selectedLabel} มุมที่ 1`
+            : `${seoPrefix} — มุมที่ 1`,
         source: primarySizeRep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
         src,
         variant: primarySizeRep.product.card_image,
@@ -250,6 +257,7 @@ export default function GroupShowcase({
         id: "infographic",
         label: "อินโฟกราฟิก",
         title: showcase.infographicCaption,
+        alt: showcase.infographicAlt || `ภาพสเปกสินค้า ${group.name} — J-NaC Online`,
         source: showcase.infographicSourceLabel,
         src: showcase.infographicSrc,
       });
@@ -263,10 +271,13 @@ export default function GroupShowcase({
       const lbl = matrix.sizeLabels[sz] ?? sz;
       if (rep && src && !seenSrc.has(src)) {
         seenSrc.add(src);
+        const repBrand = rep.product.brand?.trim();
+        const seoPrefix = `${group.name}${repBrand ? ` (${repBrand})` : ""}`;
         out.push({
           id: `size-${sz}`,
-          label: `${lbl} จริง`,
+          label: lbl,
           title: useFullWidthTableLayout ? `รูปสินค้าจริง ${lbl}` : `รูปสินค้าจริงขนาด ${lbl}`,
+          alt: `${seoPrefix} — ${lbl}`,
           source: rep.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพจริงจากคลัง JNAC",
           src,
           variant: rep.product.card_image,
@@ -281,10 +292,13 @@ export default function GroupShowcase({
         if (seenSrc.has(img)) continue;
         seenSrc.add(img);
         detailCount += 1;
+        const vBrand = v.product.brand?.trim();
+        const seoPrefix = `${group.name}${vBrand ? ` (${vBrand})` : ""}`;
         out.push({
           id: `detail-${detailCount}`,
-          label: `รูปเพิ่มเติม ${detailCount}`,
-          title: `${group.name} — ภาพประกอบที่ ${detailCount}`,
+          label: `มุมที่ ${detailCount + 1}`,
+          title: `${seoPrefix} — มุมที่ ${detailCount + 1}`,
+          alt: `${seoPrefix} — มุมที่ ${detailCount + 1}`,
           source: v.product.spec?.is_supplier_item === true ? "ภาพสินค้าจากผู้ผลิต" : "ภาพประกอบจากคลัง JNAC",
           src: img,
         });
@@ -477,7 +491,7 @@ export default function GroupShowcase({
               >
                 <CatalogImage
                   src={currentSlide.src}
-                  alt={currentSlide.title}
+                  alt={currentSlide.alt}
                   variant={currentSlide.variant}
                   priority
                   sizes="(min-width: 1024px) 580px, 100vw"
@@ -541,7 +555,7 @@ export default function GroupShowcase({
                     <div className="w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-neutral-50">
                       <CatalogImage
                         src={slide.src}
-                        alt={slide.label}
+                        alt={slide.alt}
                         variant={slide.variant}
                         sizes="120px"
                         className="w-full h-full object-contain"
@@ -1848,7 +1862,7 @@ export default function GroupShowcase({
             <div className="max-h-[75vh] overflow-hidden flex items-center justify-center">
               <CatalogImage
                 src={currentSlide.src}
-                alt={currentSlide.title}
+                alt={currentSlide.alt}
                 sizes="(min-width: 768px) 672px, 95vw"
                 className="max-h-[75vh] w-auto object-contain mx-auto"
               />

@@ -48,14 +48,16 @@ export function normalizeIngestBatchItem(
     for (const u of raw.mirroredImageUrls) {
       const urlStr = String(u ?? "").trim();
       if (!urlStr) continue;
-      if (/(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com)/i.test(urlStr)) continue;
+      if (/(?:sunrise\.co\.th|ctcthai\.com|lnwfile\.com|xn--12cmd3dk3a4acg0f1eo5a7if\.com)/i.test(urlStr)) continue;
       if (allowedStorageOriginPrefix && !urlStr.startsWith(allowedStorageOriginPrefix)) continue;
       if (!mirroredImageUrls.includes(urlStr)) mirroredImageUrls.push(urlStr);
     }
   }
 
   const rawPrimaryHash = typeof raw.primaryImageHash === "string" ? raw.primaryImageHash.trim() : "";
-  const primaryImageHash = /^[a-f0-9]{40}$/i.test(rawPrimaryHash) ? rawPrimaryHash.toLowerCase() : null;
+  const primaryImageHash = /^[a-z0-9][a-z0-9-]{0,120}$/i.test(rawPrimaryHash)
+    ? rawPrimaryHash.toLowerCase()
+    : null;
 
   const attributes: Record<string, string> = {};
   if (raw.attributes && typeof raw.attributes === "object" && !Array.isArray(raw.attributes)) {

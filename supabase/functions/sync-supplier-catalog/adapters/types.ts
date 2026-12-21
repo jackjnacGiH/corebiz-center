@@ -18,11 +18,11 @@ export interface SupplierSourceConfig {
   is_active: boolean;
   config: {
     root_category_id?: number;
-    active_category_ids?: number[];
+    active_category_ids?: Array<number | string>;
     include_gallery?: boolean;
     concurrency?: number;
     per_page?: number;
-    provider?: string;
+    provider?: "lnwshop_html" | "magento2_html" | string;
     sync_stock?: boolean;
     stock_mode?: SupplierStockMode | string;
     group_products?: boolean;

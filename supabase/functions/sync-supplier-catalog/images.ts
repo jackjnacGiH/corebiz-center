@@ -16,7 +16,7 @@ export interface StorageBucketLike {
 
 const IMAGE_TIMEOUT_MS = 15_000;
 export const MAX_UPLOAD_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MIRRORED_IMAGE_FILENAME_RE = /^[a-f0-9]{40}\.(jpg|jpeg|png|webp|gif)$/i;
+export const MIRRORED_IMAGE_FILENAME_RE = /^[a-z0-9][a-z0-9-]{0,120}\.(jpg|jpeg|png|webp|gif)$/i;
 export const SUPPLIER_CODE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 export interface UploadImageValidationResult {

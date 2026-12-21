@@ -77,6 +77,32 @@ export async function generateMetadata({
   };
 }
 
+function buildProductImageSlides(imgs: string[], seoImageTitle: string) {
+  const isSpecUrl = (src: string) => /-spec\.webp(?:[?#]|$)/i.test(src);
+  let realPhotoCount = 0;
+  let prevWasSpec = false;
+  return imgs.map((src) => {
+    const isSpec = isSpecUrl(src);
+    let alt: string;
+    if (isSpec) {
+      prevWasSpec = true;
+      alt = `ภาพหน้าปก J-NaC ${seoImageTitle}`;
+    } else {
+      realPhotoCount += 1;
+      const firstRealAfterSpec = prevWasSpec && realPhotoCount === 1;
+      prevWasSpec = false;
+      alt = firstRealAfterSpec
+        ? `${seoImageTitle} — รูปสินค้าจริง`
+        : `${seoImageTitle} — มุมที่ ${realPhotoCount}`;
+    }
+    return {
+      src,
+      variant: catalogImageVariant(src),
+      alt,
+    };
+  });
+}
+
 export default async function ProductPage({
   params,
 }: {
@@ -92,14 +118,16 @@ export default async function ProductPage({
   }
 
   const imgs = imagesOf(p);
-  const imageSlides = imgs.map((src) => ({
-    src,
-    variant: catalogImageVariant(src),
-  }));
+  const trimmedBrand = p.brand?.trim() ?? "";
+  const hasBrandInName =
+    Boolean(trimmedBrand) &&
+    (p.name_th || "").toLowerCase().includes(`(${trimmedBrand.toLowerCase()})`);
+  const seoImageTitle = `${p.name_th}${trimmedBrand && !hasBrandInName ? ` (${trimmedBrand})` : ""}`;
+  const imageSlides = buildProductImageSlides(imgs, seoImageTitle);
   const heroImageNode = imgs[0] ? (
     <CatalogImage
       src={imgs[0]}
-      alt={p.name_th}
+      alt={imageSlides[0]?.alt ?? `${seoImageTitle} — มุมที่ 1`}
       variant={catalogImageVariant(imgs[0])}
       priority
       sizes="(min-width: 1024px) 600px, 100vw"
