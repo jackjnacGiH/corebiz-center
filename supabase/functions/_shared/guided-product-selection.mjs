@@ -11,6 +11,21 @@ const SOFT_SANDING_ROLL_RE = /ผ้าทราย\s*ม้วน\s*นิ่�
 const SOFT_ROLL_BATCH_INTRO = { th: "เอยตรวจผ้าทรายม้วนนิ่มแยกตามเบอร์แล้วค่ะ", en: "I checked each flexible sanding roll separately." };
 const COMPETING_PRODUCT_FORM_RE = /ล้อ(?:ขัด|ทราย)|ลูกขัด|แผ่น(?:ใย|ขัด|สก๊อต)|ใบขัด|จานทราย|ผ้าทราย|กระดาษทราย|สายพาน/iu;
 const OTHER_PRODUCT_RE = /กระดาษทราย|ผ้าทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|(?:ล้อ|ลูก)ขัด|ใบ(?:ขัด|ตัด|เจียร)|หินเจียร|แผ่น(?:ขัด|เจียร)|แปรง(?:ลวด|ขัด)|สายพาน(?:ขัด|ทราย)|สว่านลม|เครื่องมือ(?:ลม)?|ลูกยาง|\b(?:SA331|PS36|MIRKA|MIKA)\b/iu;
+const MENU_CONTROL_RE = /^(?:แสดงเพิ่มเติม|Show more|ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/iu;
+const APPLICATION_QUESTION_RE = /(?:ใช้)?ขัด[^\n]{1,24}(?:ได้ไหม|ได้มั้ย|ได้หรือเปล่า|ได้หรือไม่|เหมาะไหม)|ใช้กับ[^\n]{1,24}(?:ได้ไหม|ได้มั้ย|ได้หรือไม่)|เหมาะกับงาน/iu;
+const isProductOfferMenu = (text) => PRODUCT_OPTIONS_MENU_RE.test(text)
+  || (numberedChoices(text).length >= 2 && /ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match|แสดงเพิ่มเติม|Show more/iu.test(text));
+
+function isFacetOnlyChoice(text) {
+  const remaining = clean(text)
+    .replace(/\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม|cm|ซม|m|เมตร)?(?:\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม|cm|ซม|m|เมตร)?)?/giu, " ")
+    .replace(/(?:#|เบอร์|grit)\s*#?\s*\d{1,5}[A-Z]?/giu, " ")
+    .replace(/หลัง(?:อ่อน|แข็ง|กาว)|สักหลาด|velcro/giu, " ")
+    .replace(/\d+\s*(?:รู|holes?)/giu, " ")
+    .replace(/(?:ชิ้น|แผ่น|ม้วน|ใบ|ลูก|อัน|ตัว|แพ็ค|กล่อง|pcs?)/giu, " ")
+    .replace(/[^A-Za-z\u0E00-\u0E7F]/gu, "");
+  return remaining.length < 3;
+}
 const PRODUCT_SWITCH_RE = /(?:ขอ)?เปลี่ยน(?:สินค้า)?(?:เป็น|ไป(?:หา)?)/iu;
 const FOLLOW_UP_RE = /(?:^|\s)(?:#\s*\d+|(?:เบอร์|grit)\s*#?\s*\d+|(?:ขนาด|ไซซ์|size)\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?))|มีรุ่นไหน|รุ่นไหน|แนะนำ|\bmi(?:r)?ka\b|^\d{1,6}$/iu;
 const QUANTITY_REPLY_RE = /^(?:(?:ต้องการ|เอา|สั่ง|จำนวน)\s*)?(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)?(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
@@ -154,16 +169,23 @@ function numberedChoice(query, history) {
   const last = history.at(-1);
   if (last?.role !== "assistant") return query;
   const options = numberedChoices(last.content);
+  const numberedLineMatch = /^(\d{1,2})[.)]\s+(.+)$/u.exec(query);
   const choice = /^\d{1,2}[.)]?$/u.test(query)
     ? options.find(({ number }) => number === Number.parseInt(query, 10))?.label
+    : numberedLineMatch
+    ? options.find(({ number, label }) => {
+      if (number !== Number.parseInt(numberedLineMatch[1], 10)) return false;
+      const target = numberedLineMatch[2].trim();
+      return label === target || label.replace(/\s*\(SKU\s+[^)]+\)\s*$/iu, "").trim() === target;
+    })?.label
     : (() => {
       const term = query.replace(/^(?:ขอ(?:เป็น|เอา)|เอา)\s*/iu, "");
       if (!/^[A-Z][A-Z0-9 ._-]{2,30}$/iu.test(term)) return null;
       const matches = options.filter(({ label }) => label.toUpperCase().includes(term.toUpperCase()));
       return matches.length === 1 ? matches[0].label : null;
     })();
-  const catalogChoice = PRODUCT_OPTIONS_MENU_RE.test(last.content)
-    && choice && !/^(?:แสดงเพิ่มเติม|Show more|ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/iu.test(choice);
+  const catalogChoice = isProductOfferMenu(last.content)
+    && choice && !MENU_CONTROL_RE.test(choice);
   return choice && (PRODUCT_RE.test(choice) || OTHER_PRODUCT_RE.test(choice) || catalogChoice) ? choice : query;
 }
 
@@ -222,8 +244,10 @@ export function guidedCatalogQuery(query, history = []) {
   const offeredChoice = numberedChoice(clean(query), history);
   const current = normalized(offeredChoice);
   const offer = String(history.at(-1)?.content ?? "");
-  const fromCatalogMenu = PRODUCT_OPTIONS_MENU_RE.test(offer)
+  const fromCatalogMenu = isProductOfferMenu(offer)
+    && !MENU_CONTROL_RE.test(offeredChoice)
     && numberedChoices(offer).some(({ label }) => label === offeredChoice);
+  if (!fromCatalogMenu && APPLICATION_QUESTION_RE.test(clean(query))) return null;
   const offeredSku = fromCatalogMenu && /\(SKU\s+([A-Z0-9._/-]+)\)\s*$/iu.exec(offeredChoice)?.[1];
   if (offeredSku) return offeredSku;
   if (fromCatalogMenu && /ตัวเลือกสินค้า\s*หน้า|Catalog options page/iu.test(offer)) return normalizeProductSearchQuery(current);
@@ -245,7 +269,7 @@ export function guidedCatalogQuery(query, history = []) {
     : /หลังกาว/iu.test(prior) ? "หลังกาว"
     : /สักหลาด|velcro/iu.test(prior) ? "สักหลาด" : "";
   if (!backingText || !/(?:กระดาษทราย|SA331|PS36|MIRKA)/iu.test(current + " " + prior) && !/หลังกาว/iu.test(current)) {
-    if (OTHER_PRODUCT_RE.test(current) || extractModelCodes(current).length || fromCatalogMenu && !FOLLOW_UP_RE.test(current)) {
+    if (OTHER_PRODUCT_RE.test(current) || extractModelCodes(current).length || fromCatalogMenu && !isFacetOnlyChoice(current)) {
       return normalizeProductSearchQuery(current);
     }
     if (!FOLLOW_UP_RE.test(current)) return null;

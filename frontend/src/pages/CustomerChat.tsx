@@ -28,6 +28,7 @@ import {
 import {
     knowledgeChatApi,
     type ChatHistoryItem,
+    type RagQuickReply,
 } from '../lib/api';
 import { supabase } from '../lib/supabase';
 
@@ -39,6 +40,7 @@ interface ChatTurn {
     error?: boolean;
     /** data: URL of an image the visitor attached (shown in their bubble) */
     image?: string;
+    quickReplies?: RagQuickReply[];
 }
 
 interface PendingImage {
@@ -126,6 +128,24 @@ function saveHistory(turns: ChatTurn[]) {
 
 function detectLang(s: string): 'th' | 'en' {
     return /[฀-๿]/.test(s) ? 'th' : 'en';
+}
+
+const OPTION_LINE_RE = /^\s*(\d{1,2})\.\s+(.+)$/;
+const OPTION_MENU_HINT_RE = /ตัวเลือกสินค้า|Catalog options|ต้องการใบเสนอราคา|Request a quotation|ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match/iu;
+
+function extractQuickRepliesFromContent(content: string): RagQuickReply[] {
+    if (!content || !OPTION_MENU_HINT_RE.test(content)) return [];
+    const options: RagQuickReply[] = [];
+    for (const line of content.split(/\r?\n/)) {
+        const match = OPTION_LINE_RE.exec(line);
+        if (!match) continue;
+        const num = match[1];
+        const text = match[2].trim();
+        if (!text) continue;
+        const label = text.length > 28 ? `${num}. ${text.slice(0, 28)}…` : `${num}. ${text}`;
+        options.push({ label, text });
+    }
+    return options.length >= 2 ? options : [];
 }
 
 /**
@@ -538,6 +558,14 @@ export default function CustomerChat() {
                                     return { ...t, content: t.content + event.chunk };
                                 case 'blocked':
                                     return { ...t, content: event.answer };
+                                case 'done':
+                                    return {
+                                        ...t,
+                                        quickReplies:
+                                            Array.isArray(event.quick_replies) && event.quick_replies.length > 0
+                                                ? event.quick_replies
+                                                : undefined,
+                                    };
                                 default:
                                     return t;
                             }
@@ -546,7 +574,18 @@ export default function CustomerChat() {
                 },
             );
             setTurns((prev) =>
-                prev.map((t) => (t.id !== assistantId ? t : { ...t, streaming: false })),
+                prev.map((t) =>
+                    t.id !== assistantId
+                        ? t
+                        : {
+                              ...t,
+                              streaming: false,
+                              quickReplies:
+                                  Array.isArray(result.quick_replies) && result.quick_replies.length > 0
+                                      ? result.quick_replies
+                                      : t.quickReplies,
+                          },
+                ),
             );
             // Capture & persist conversation id once known — enables polling
             // for admin replies immediately across page refreshes.
@@ -657,9 +696,21 @@ export default function CustomerChat() {
 
                     {/* Messages */}
                     <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-neutral-50">
-                        {turns.map((t) => (
+                        {turns.map((t, idx) => {
+                            const isLatestAssistant =
+                                idx === turns.length - 1
+                                && t.role === 'assistant'
+                                && !t.streaming
+                                && !t.error
+                                && !loading;
+                            const quickReplies = isLatestAssistant
+                                ? t.quickReplies && t.quickReplies.length > 0
+                                    ? t.quickReplies
+                                    : extractQuickRepliesFromContent(t.content)
+                                : [];
+                            return (
+                            <div key={t.id}>
                             <div
-                                key={t.id}
                                 className={`flex gap-2 ${t.role === 'user' ? 'flex-row-reverse' : ''}`}
                             >
                                 {t.role === 'assistant' && (
@@ -713,7 +764,25 @@ export default function CustomerChat() {
                                     )}
                                 </div>
                             </div>
-                        ))}
+                            {quickReplies.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pl-9 mt-1.5">
+                                    {quickReplies.map((qr) => (
+                                        <button
+                                            key={`${t.id}-${qr.label}-${qr.text}`}
+                                            type="button"
+                                            onClick={() => void ask(qr.text)}
+                                            disabled={loading}
+                                            title={qr.text}
+                                            className="rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 shadow-sm hover:bg-indigo-600 hover:text-white hover:border-indigo-600 active:scale-[0.98] transition text-left"
+                                        >
+                                            {qr.label || qr.text}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            </div>
+                            );
+                        })}
                     </div>
 
                     {/* Pending image preview */}

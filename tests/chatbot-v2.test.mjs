@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { embedDocumentsBatch, embedQueryWithFallback } from "../supabase/functions/_shared/embeddings.mjs";
 import { buildCorsHeaders, timingSafeEqualStr } from "../supabase/functions/_shared/staff-auth.mjs";
@@ -21,6 +23,8 @@ import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../su
 import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
 import { criticalIntent } from "../supabase/functions/_shared/critical-company-info.mjs";
 import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
+import { guidedCatalogQuery } from "../supabase/functions/_shared/guided-product-selection.mjs";
+import { normalizeProductSearchQuery } from "../supabase/functions/_shared/product-selection.mjs";
 
 const vec1536 = (val = 0.01) => Array.from({ length: 1536 }, () => val);
 
@@ -490,5 +494,79 @@ describe("8. _shared/active-item-context.mjs & critical-company-info.mjs regress
     ]);
     assert.equal(switchTurn.kind, "new_product");
     assert.equal(switchTurn.history.length, 0);
+  });
+});
+
+describe("9. _shared/guided-product-selection.mjs & Web Chat Quick Replies (Visitor #2f806a)", () => {
+  const menuWithHeader = [
+    "มีสินค้าในระบบให้เลือกค่ะ เลือกรุ่นที่สนใจได้เลย",
+    "ตัวเลือกสินค้า",
+    '1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    '2. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีครีม 6" x 9"',
+    "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+  ].join("\n");
+
+  const menuWithoutHeader = [
+    '1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    "2. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+  ].join("\n");
+
+  it("resolves numeric choice, copy-pasted numbered line, and full Quick Reply click for nonwoven sheets with dimensions", () => {
+    const history = [
+      { role: "user", content: "แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240 ขัดกระจกได้ไหม" },
+      { role: "assistant", content: menuWithHeader },
+    ];
+    assert.equal(guidedCatalogQuery("1", history), 'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"');
+    assert.equal(
+      guidedCatalogQuery('1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"', history),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(
+      guidedCatalogQuery('แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"', history),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(
+      guidedCatalogQuery("1", [
+        { role: "user", content: "แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240" },
+        { role: "assistant", content: menuWithoutHeader },
+      ]),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(guidedCatalogQuery("ไม่มีสินค้าที่ต้องการในตัวเลือก", history), null);
+    assert.equal(
+      guidedCatalogQuery("แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240 ใช้ขัดกระจกได้ไหมค่ะ", []),
+      null,
+    );
+    assert.equal(
+      normalizeProductSearchQuery("แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240"),
+      "แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว #240",
+    );
+  });
+
+  it("keeps facet-only menu selections merged with the prior product", () => {
+    const gritHistory = [
+      { role: "user", content: "มีกระดาษทรายกลมหลังกาว 5 นิ้วไหม" },
+      {
+        role: "assistant",
+        content: [
+          "ตัวเลือกสินค้า",
+          "1. เบอร์ 80",
+          "2. เบอร์ 120",
+          "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+        ].join("\n"),
+      },
+    ];
+    assert.equal(guidedCatalogQuery("1", gritHistory), "กระดาษทรายกลมหลังกาว #80");
+  });
+
+  it("wires quick_replies in api.ts and renders clickable Quick Reply buttons in CustomerChat.tsx", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const apiSrc = fs.readFileSync(path.join(root, "frontend/src/lib/api.ts"), "utf8");
+    const chatSrc = fs.readFileSync(path.join(root, "frontend/src/pages/CustomerChat.tsx"), "utf8");
+    assert.match(apiSrc, /export interface RagQuickReply/);
+    assert.match(apiSrc, /quick_replies:\s*evt\.quick_replies\s*\?\?\s*null/);
+    assert.match(chatSrc, /case 'done':/);
+    assert.match(chatSrc, /onClick=\{\(\) => void ask\(qr\.text\)\}/);
+    assert.match(chatSrc, /extractQuickRepliesFromContent/);
   });
 });

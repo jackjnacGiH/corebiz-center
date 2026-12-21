@@ -2264,6 +2264,12 @@ export interface RagChatSource {
   content_preview: string;
 }
 
+export interface RagQuickReply {
+  label: string;
+  text: string;
+  sku?: string;
+}
+
 export interface RagChatResponse {
   answer: string;
   sources: RagChatSource[];
@@ -2275,6 +2281,7 @@ export interface RagChatResponse {
   /** Set when the caller passed `sessionId` — DB row id for the persisted
    *  livechat conversation, useful for setting up a realtime subscription. */
   conversation_id?: string | null;
+  quick_replies?: RagQuickReply[] | null;
 }
 
 /**
@@ -2298,6 +2305,7 @@ export type RagChatEvent =
       model?: string;
       tool_calls?: Array<{ name: string; args: Record<string, unknown>; result_summary?: string }>;
       conversation_id?: string | null;
+      quick_replies?: RagQuickReply[] | null;
     }
   | { type: 'error'; message: string };
 
@@ -2454,6 +2462,7 @@ export const knowledgeChatApi = {
                 model: evt.model ?? 'unknown',
                 tool_calls: evt.tool_calls ?? [],
                 conversation_id: evt.conversation_id ?? null,
+                quick_replies: evt.quick_replies ?? null,
               };
             } else if (evt.type === 'error') {
               throw new Error(evt.message);
