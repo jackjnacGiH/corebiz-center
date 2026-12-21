@@ -92,6 +92,7 @@ export function normalizeProductSearchQuery(value) {
     // product identity. Keep them in the original customer turn for quoting.
     .replace(/^(?:(?:ขอ|ต้องการ|อยากได้|ทำ|ทํา|ออก|ส่ง)\s*)?ใบเสนอราคา\s*(?:ค่ะ|คะ|ครับ)?\s*[:：-]?\s*/iu, "")
     .replace(/หลังสักหลาด/giu, "สักหลาด")
+    .replace(/แผ่น\s*ใยขัด\s*(?:สก๊อตไบร์ท|สก็อตไบร์ท|สก๊อตไบรท์|สก็อตไบรท์)(?:\s*ใยขัดสังเคราะห์)?/giu, "แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท")
     .replace(/\bNo\.?\s*(\d{1,5}[A-Z]?)\b/giu, "#$1")
     .replace(/\s*(?:=|จำนวน|qty|quantity)\s*\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)?(?:ครับ|ค่ะ|คะ)?\s*$/iu, (assignment, offset, whole) => {
       // A named product facet is identity, even when it uses '='. Only a
