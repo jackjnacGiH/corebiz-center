@@ -122,6 +122,25 @@ export function isPureAckText(query) {
   return /^(?:รับทราบ|โอเค|เข้าใจแล้ว)(?:\s*(?:ค่ะ|ครับ|คะ|คับ|จ้า|นะคะ|นะครับ|ขอบคุณ(?:มาก(?:ๆ)?)?(?:ค่ะ|ครับ|คะ)?))*[\s!🙏😊🙂✨.…]*$/iu.test(text);
 }
 
+const PURE_THANK_YOU_RE = /^(?:(?:รับทราบ|โอเค|เข้าใจแล้ว|เรียบร้อย|ได้รับ(?:(?:ของ|สินค้า)\s*)?(?:แล้ว)?)\s*(?:ค่ะ|ครับ|คะ|คับ|จ้า|นะคะ|นะครับ)?\s*)?(?:ขอบ(?:คุณ|พระคุณ|ใจ)(?:\s*(?:มาก|มากๆ|ล่วงหน้า|นะคะ|นะครับ|ค่ะ|ครับ|คะ|คับ|จ้า|คุณ[ก-๙]{1,20}))*|(?:many\s+)?thanks?(?:\s+(?:you|a\s+lot|so\s+much))?)(?:\s*(?:ค่ะ|ครับ|คะ|คับ|จ้า|นะคะ|นะครับ|มาก|มากๆ))*[\s!🙏😊🙂✨.…]*$/iu;
+const POLITE_FOLLOWUP_CLOSING_RE = /^(?:รบกวน|ฝาก)(?:\s*(?:ด้วย|หน่อย|ดูแล))(?:\s*(?:ด้วย|หน่อย|นะครับ|นะคะ|ค่ะ|ครับ|คะ|คับ|จ้า))*[\s!🙏😊🙂.…]*$/iu;
+
+export function isPureThankYouText(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 60) return false;
+  if (/\d|[?？]/u.test(text)) return false;
+  if (criticalIntent(text) !== null || CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  return PURE_THANK_YOU_RE.test(text);
+}
+
+export function isPoliteFollowupClosing(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 36) return false;
+  if (/\d|[?？]/u.test(text)) return false;
+  if (criticalIntent(text) !== null || CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  return POLITE_FOLLOWUP_CLOSING_RE.test(text);
+}
+
 export function isUnswitchedThaiKeyboardText(query) {
   const text = String(query ?? "").trim();
   if (!text || text.length < 10 || text.length > 200) return false;
@@ -183,6 +202,17 @@ function stripAllowedCriticalTokens(text, options = {}) {
       phoneDigitsSeen.add(digitsOnly);
       const phoneRe = new RegExp(`(?<!\\d)${digitsOnly.split("").map(escapeRegex).join("[\\s./()-]*")}(?!\\d)`, "gu");
       out = out.replace(phoneRe, (match, offset, full) => {
+        const prefix = full.slice(Math.max(0, offset - 32), offset);
+        return BANK_OR_PAYMENT_PREFIX.test(prefix) ? match : "";
+      });
+    }
+    const partCodeDigitsSeen = new Set();
+    for (const cm of customerQuery.matchAll(/(?:\b(?:code|part\s*no\.?|item\s*code|model\s*no\.?)|รหัส(?:สินค้า)?)\s*[:：=#-]?\s*(\d[\d\s.\u2010-\u2015-]{5,}\d)/giu)) {
+      const digitsOnly = cm[1].replace(/[\s.\u2010-\u2015-]+/gu, "");
+      if (digitsOnly.length < 6 || partCodeDigitsSeen.has(digitsOnly)) continue;
+      partCodeDigitsSeen.add(digitsOnly);
+      const codeRe = new RegExp(`(?<!\\d)${digitsOnly.split("").map(escapeRegex).join("[\\s.\\u2010-\\u2015-]*")}(?!\\d)`, "gu");
+      out = out.replace(codeRe, (match, offset, full) => {
         const prefix = full.slice(Math.max(0, offset - 32), offset);
         return BANK_OR_PAYMENT_PREFIX.test(prefix) ? match : "";
       });
