@@ -6,7 +6,7 @@ import path from "node:path";
 import { embedDocumentsBatch, embedQueryWithFallback } from "../supabase/functions/_shared/embeddings.mjs";
 import { buildCorsHeaders, timingSafeEqualStr } from "../supabase/functions/_shared/staff-auth.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../supabase/functions/_shared/gemini-router.mjs";
-import { computeTextSimilarity, detectRepetition, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../supabase/functions/_shared/anti-repetition.mjs";
+import { computeTextSimilarity, detectRepetition, replacePureCustomerEcho, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../supabase/functions/_shared/anti-repetition.mjs";
 import { mergeFacetOnlyProductQuery, pendingProductQuestion } from "../supabase/functions/_shared/product-turn-context.mjs";
 import { conversationStateSummary, deterministicConversationState, normalizeConversationState } from "../supabase/functions/_shared/conversation-memory.mjs";
 import {
@@ -21,7 +21,7 @@ import {
 import { verifyAnswerAgainstLedger } from "../supabase/functions/_shared/fact-verifier.mjs";
 import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
 import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
-import { criticalIntent } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { criticalIntent, hasCriticalClaim, isStandaloneCustomerName, isStandalonePhoneOnly } from "../supabase/functions/_shared/critical-company-info.mjs";
 import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
 import { guidedCatalogQuery } from "../supabase/functions/_shared/guided-product-selection.mjs";
 import { normalizeProductSearchQuery } from "../supabase/functions/_shared/product-selection.mjs";
@@ -568,5 +568,42 @@ describe("9. _shared/guided-product-selection.mjs & Web Chat Quick Replies (Visi
     assert.match(chatSrc, /case 'done':/);
     assert.match(chatSrc, /onClick=\{\(\) => void ask\(qr\.text\)\}/);
     assert.match(chatSrc, /extractQuickRepliesFromContent/);
+  });
+});
+
+describe("10. Customer contact intake (bare phone/name) & anti-parrot (MyMay^_^)", () => {
+  it("detects standalone Thai phone numbers and rejects SKUs or shop phone questions", () => {
+    assert.equal(isStandalonePhoneOnly("0623604770"), true);
+    assert.equal(isStandalonePhoneOnly("062-360-4770"), true);
+    assert.equal(isStandalonePhoneOnly("เบอร์ 081-234-5678 ค่ะ"), true);
+    assert.equal(isStandalonePhoneOnly("2020002873"), false);
+    assert.equal(isStandalonePhoneOnly("ขอเบอร์โทรร้านหน่อย"), false);
+  });
+
+  it("detects standalone Thai customer names without false positives on negations, products, or questions", () => {
+    assert.equal(isStandaloneCustomerName("ดารารัตน์ บัวแก้ว", []), true);
+    assert.equal(isStandaloneCustomerName("คุณสมชาย ใจดี", []), true);
+    assert.equal(isStandaloneCustomerName("ไม่ใช่ค่ะ", []), false);
+    assert.equal(isStandaloneCustomerName("ผ้าทราย สายพาน", []), false);
+    assert.equal(isStandaloneCustomerName("ได้รับของแล้วค่ะ ขอบคุณค่ะ", []), false);
+    assert.equal(isStandaloneCustomerName("ขัดกระจก ได้ไหม", []), false);
+  });
+
+  it("allows echoing the customer's own phone number while still blocking bank account claims", () => {
+    assert.equal(
+      hasCriticalClaim("ได้รับเบอร์ 0623604770 เรียบร้อยค่ะ", { customerQuery: "0623604770" }),
+      false,
+    );
+    assert.equal(
+      hasCriticalClaim("โอนเข้าบัญชี 0623604770 ได้เลยค่ะ", { customerQuery: "0623604770" }),
+      true,
+    );
+  });
+
+  it("replaces pure verbatim parrot replies like 'ไม่ใช่ค่ะ' while preserving greetings/acks", () => {
+    const replaced = replacePureCustomerEcho("ไม่ใช่ค่ะ", "ไม่ใช่ค่ะ", "th");
+    assert.notEqual(replaced, "ไม่ใช่ค่ะ");
+    assert.match(replaced, /รายละเอียดเพิ่มเติม/);
+    assert.equal(replacePureCustomerEcho("ขอบคุณค่ะ", "ขอบคุณค่ะ", "th"), "ขอบคุณค่ะ");
   });
 });

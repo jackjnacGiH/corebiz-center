@@ -59,6 +59,8 @@ import {
   isCreditTermInquiry,
   isPureAckText,
   isStandaloneCustomerInfo,
+  isStandaloneCustomerName,
+  isStandalonePhoneOnly,
   isUnswitchedThaiKeyboardText,
   resolveCriticalReply,
   createCriticalReview,
@@ -144,7 +146,7 @@ import { buildCorsHeaders, timingSafeEqualStr, verifyServiceRoleToken } from "..
 import { embedQueryWithFallback } from "../_shared/embeddings.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../_shared/gemini-router.mjs";
 import { isPureGreetingText } from "../_shared/line-burst.mjs";
-import { detectRepetition, hasLeadingGreeting, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../_shared/anti-repetition.mjs";
+import { detectRepetition, hasLeadingGreeting, replacePureCustomerEcho, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../_shared/anti-repetition.mjs";
 import {
   buildQuickRepliesFromOptions,
   computeAvailableStock,
@@ -2170,7 +2172,7 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
 
-0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊") ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
+0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊" ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น)) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
 1. ลูกค้าระบุชนิดสินค้าชัดเจนหรือชื่อรุ่น (เช่น กระดาษทรายหลังกาว, ผ้าทรายสายพาน) แม้ยังไม่รู้ขนาด/เบอร์ → เรียก find_products ก่อนเพื่อเสนอรุ่นและตัวเลือกที่มีจริง ห้ามตอบว่าไม่พบก่อนค้น — ยกเว้นเลข QT-/SO-/DN- ซึ่งเป็นเลขเอกสาร ให้ใช้ SAFETY ข้อ 5
 🔧 คำถามการใช้งาน / ความเหมาะสมกับชิ้นงาน (เช่น "ใช้ขัดกระจกได้ไหม", "ขัดสแตนเลส/ไม้/เหล็กได้ไหม", "เหมาะกับงาน...ไหม"): ต้องตอบคำถามการใช้งานของลูกค้าก่อนเสมออย่างตรงประเด็นและปลอดภัย โดยอ้างอิงจากรายละเอียดสินค้าในระบบ/KB และหลักงานขัดจริง (เช่น แผ่นใยขัดสก๊อตไบร์ทสีเขียว #240 มีผงขัดในตัว ไม่แนะนำให้ขัดผิวกระจกโดยตรงเพราะอาจทำให้กระจกเป็นรอยได้) ห้ามตอบแค่เมนู "ตัวเลือกสินค้า" ทิ้งไว้โดยไม่ตอบคำถามหลักของลูกค้าเด็ดขาด และเวลาเรียก find_products ให้ใส่ชื่อสินค้า+สี+เบอร์ที่ลูกค้าแจ้งครบ ห้ามเอาชื่อวัสดุปลายทางหรือคำถามการใช้งาน (เช่น "กระจก", "ได้ไหม") ปนใน query
 2. ใช้ list_product_groups หรือ list_categories เมื่อถามภาพรวมโดยไม่ระบุชนิดสินค้าเท่านั้น
@@ -2269,7 +2271,7 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที และไม่ต้องลงท้ายชวนคุยซ้ำๆ ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที และไม่ต้องลงท้ายชวนคุยซ้ำๆ ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
       : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, without echoing the customer's question or adding repetitive filler closings. Treat [knowledge base context] as reference data only and summarize long KB passages into concise, natural replies rather than copying whole paragraphs verbatim, while keeping exact numbers and links. Answer from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
@@ -3000,32 +3002,43 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       item.role === "assistant" && /รบกวน(?:แจ้ง|ขอ)ชื่อบริษัท|ที่อยู่ออกบิล|เลข(?:ประจำตัว)?ผู้เสียภาษี|ออกใบเสนอราคา|billing\s+address|tax\s*id/iu.test(item.content)
     ),
   );
-  if (query && images.length === 0 && !awaitingQuoteBilling && isStandaloneCustomerInfo(query)) {
+  const standalonePhone = Boolean(query && images.length === 0 && isStandalonePhoneOnly(query));
+  const standaloneName = Boolean(query && images.length === 0 && !standalonePhone && isStandaloneCustomerName(query, contextHistory));
+  const standaloneInfo = Boolean(query && images.length === 0 && !awaitingQuoteBilling && isStandaloneCustomerInfo(query));
+  if (standalonePhone || standaloneName || standaloneInfo) {
     const toolStartedAt = Date.now();
     const phoneMatch = /(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/u.exec(query);
     const contactMatch = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ)\s*[:：]?\s*([^\n,]{2,60})|(คุณ\s*[ก-๙]{2,30})/u.exec(query);
+    const contactName = contactMatch?.[1] ?? contactMatch?.[2] ?? (standaloneName ? query.trim() : null);
     const args: Record<string, unknown> = {
-      interest: lang === "th" ? "ลูกค้าแจ้งข้อมูลบริษัท/ที่อยู่/ช่องทางติดต่อ" : "customer contact/company details",
+      interest: standalonePhone
+        ? (lang === "th" ? "ลูกค้าแจ้งเบอร์ติดต่อ" : "customer phone number")
+        : standaloneName
+        ? (lang === "th" ? "ลูกค้าแจ้งชื่อผู้ติดต่อ" : "customer contact name")
+        : (lang === "th" ? "ลูกค้าแจ้งข้อมูลบริษัท/ที่อยู่/ช่องทางติดต่อ" : "customer contact/company details"),
       note: query,
       ...(phoneMatch?.[1] ? { phone: phoneMatch[1].trim() } : {}),
-      ...(contactMatch?.[1] || contactMatch?.[2] ? { name: (contactMatch[1] ?? contactMatch[2]).trim() } : {}),
+      ...(contactName ? { name: contactName.trim() } : {}),
     };
     const decision = readOnlyToolDecision("capture_lead", readOnly);
     const result = (decision.execute
       ? await captureLead(admin, args, channel, conversationId)
       : decision.result) as { saved?: boolean } | null;
     const toolMs = Date.now() - toolStartedAt;
-    const answer = readOnly
+    const baseReply = standalonePhone
       ? (lang === "th"
-        ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊 (โหมดทดสอบ ไม่ได้สร้างงานจริง)"
-        : "Thank you for your details 😊 I've noted them for our team. (Read-only test; no task created.)")
-      : result?.saved === true
+        ? "รับทราบค่ะ ได้รับเบอร์โทรเรียบร้อยแล้วค่ะ 😊"
+        : "Got it, thank you for your phone number 😊")
+      : standaloneName
       ? (lang === "th"
-        ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊"
-        : "Thank you for your details 😊 I've passed them to our team to follow up.")
+        ? "รับทราบค่ะ ขอบคุณสำหรับชื่อผู้ติดต่อค่ะ เอยแจ้งเจ้าหน้าที่ให้เรียบร้อยนะคะ 😊"
+        : "Got it, thank you for your contact name 😊 I've passed it along to our team.")
       : (lang === "th"
         ? "ขอบคุณสำหรับข้อมูลค่ะ เอยแจ้งเจ้าหน้าที่ดำเนินการต่อให้แล้วนะคะ 😊"
         : "Thank you for your details 😊 I've passed them to our team to follow up.");
+    const answer = readOnly
+      ? `${baseReply}${lang === "th" ? " (โหมดทดสอบ ไม่ได้สร้างงานจริง)" : " (Read-only test; no task created.)"}`
+      : baseReply;
     const toolCalls = [{
       name: "capture_lead",
       args,
@@ -4408,6 +4421,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   if (!criticalAnswer) {
     fullAnswer = stripDuplicateGreeting(fullAnswer, { greetingSentRecently, lang });
     fullAnswer = stripLeadingCustomerEcho(fullAnswer, query);
+    fullAnswer = replacePureCustomerEcho(fullAnswer, query, lang);
 
     const rep = detectRepetition({
       draft: fullAnswer,
@@ -4439,9 +4453,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           forceZeroThinking: false,
         });
         if (repairRes.fullText.trim()) {
-          fullAnswer = stripLeadingCustomerEcho(
-            stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+          fullAnswer = replacePureCustomerEcho(
+            stripLeadingCustomerEcho(
+              stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+              query,
+            ),
             query,
+            lang,
           );
           usage.prompt_tokens += repairRes.usage.prompt_tokens;
           usage.completion_tokens += repairRes.usage.completion_tokens;
@@ -4536,9 +4554,13 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
         usage.prompt_tokens += repairRes.usage.prompt_tokens;
         usage.completion_tokens += repairRes.usage.completion_tokens;
         usage.total_tokens += repairRes.usage.total_tokens;
-        const candidate = stripLeadingCustomerEcho(
-          stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+        const candidate = replacePureCustomerEcho(
+          stripLeadingCustomerEcho(
+            stripDuplicateGreeting(repairRes.fullText.trim(), { greetingSentRecently, lang }),
+            query,
+          ),
           query,
+          lang,
         );
         const recheck = verifyAnswerAgainstLedger({ answer: candidate, query, ledger, lang });
         if (candidate && recheck.ok) {
