@@ -21,7 +21,15 @@ import {
 import { verifyAnswerAgainstLedger } from "../supabase/functions/_shared/fact-verifier.mjs";
 import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
 import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
-import { criticalIntent, hasCriticalClaim, isStandaloneCustomerName, isStandalonePhoneOnly } from "../supabase/functions/_shared/critical-company-info.mjs";
+import {
+  criticalIntent,
+  extractStandalonePhoneAndName,
+  hasCriticalClaim,
+  isStandaloneCustomerInfo,
+  isStandaloneCustomerName,
+  isStandalonePhoneOnly,
+  isStandaloneUrgencyFollowup,
+} from "../supabase/functions/_shared/critical-company-info.mjs";
 import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
 import { guidedCatalogQuery } from "../supabase/functions/_shared/guided-product-selection.mjs";
 import { normalizeProductSearchQuery } from "../supabase/functions/_shared/product-selection.mjs";
@@ -603,7 +611,34 @@ describe("10. Customer contact intake (bare phone/name) & anti-parrot (MyMay^_^)
   it("replaces pure verbatim parrot replies like 'ไม่ใช่ค่ะ' while preserving greetings/acks", () => {
     const replaced = replacePureCustomerEcho("ไม่ใช่ค่ะ", "ไม่ใช่ค่ะ", "th");
     assert.notEqual(replaced, "ไม่ใช่ค่ะ");
-    assert.match(replaced, /รายละเอียดเพิ่มเติม/);
+    assert.match(replaced, /สิ่งที่คุณลูกค้าต้องการ/);
     assert.equal(replacePureCustomerEcho("ขอบคุณค่ะ", "ขอบคุณค่ะ", "th"), "ขอบคุณค่ะ");
+  });
+
+  it("extracts phone + name on 1 or 2 lines and detects standalone urgency follow-ups (chongrak)", () => {
+    assert.deepEqual(extractStandalonePhoneAndName("0859807826\nจงรักษ์"), {
+      phone: "0859807826",
+      name: "จงรักษ์",
+      phoneOnly: false,
+    });
+    assert.deepEqual(extractStandalonePhoneAndName("จงรักษ์ 085-980-7826"), {
+      phone: "085-980-7826",
+      name: "จงรักษ์",
+      phoneOnly: false,
+    });
+    assert.deepEqual(extractStandalonePhoneAndName("0623604770"), {
+      phone: "0623604770",
+      name: null,
+      phoneOnly: true,
+    });
+    assert.equal(extractStandalonePhoneAndName("ขอเบอร์โทรร้านหน่อย"), null);
+    assert.equal(extractStandalonePhoneAndName("SKU 2020002873"), null);
+    assert.equal(isStandaloneCustomerInfo("0859807826\nจงรักษ์"), true);
+
+    assert.equal(isStandaloneUrgencyFollowup("ด่วนค่ะ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("รบกวนเร่งให้หน่อยค่ะ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("ช่วยตามให้หน่อยครับ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("สั่งของด่วน กระดาษทราย 5 นิ้ว"), false);
+    assert.equal(isStandaloneUrgencyFollowup("สินค้าส่งได้เมื่อไหร่คะ"), false);
   });
 });

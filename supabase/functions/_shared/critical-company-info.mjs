@@ -36,10 +36,47 @@ export function criticalIntent(query) {
 }
 
 const STANDALONE_PHONE_RE = /^(?:(?:เบอร์(?:โทร(?:ศัพท์)?|ติดต่อ)?|โทร(?:ศัพท์)?|ติดต่อ|tel\.?|phone|mobile)\s*[:：]?\s*)?(?:0\s*[2689](?:[\s.-]*\d){7,8})(?:\s*(?:ครับ|ค่ะ|คะ|คับ|นะครับ|นะคะ|จ้า))*[\s!.,🙏😊🙂]*$/iu;
+const STANDALONE_URGENCY_RE = /^(?:(?:รบกวน(?:ช่วย)?|ขอ|ช่วย)?\s*(?:เร่ง(?:ให้(?:หน่อย|ด้วย)?)?|ด่วน(?:มาก|เลย|หน่อย|ด้วย)?|ตาม(?:งาน|สินค้า|ของ|ให้(?:หน่อย|ด้วย)?)?|ฝากตาม(?:ให้(?:หน่อย|ด้วย)?)?))(?:\s*(?:หน่อย|ด้วย|มาก|เลย|ด่วน|ครับ|ค่ะ|คะ|คับ|นะครับ|นะคะ|จ้า))*[\s!🙏😊🙂.]*$/iu;
 const CUSTOMER_NAME_BLOCKLIST_RE = /(?:ไม่ใช่|ไม่เอา|ไม่ต้องการ|ไม่มี|ไม่ต้อง|ไม่สะดวก|ไม่เป็นไร|รับทราบ|ขอบคุณ|ขอบพระคุณ|สวัสดี|ขอโทษ|ขออภัย|รบกวน|สอบถาม|ต้องการ|สนใจ|สั่งซื้อ|จัดส่ง|ชำระ|โอนเงิน|แจ้งโอน|ใบเสนอราคา|ใบกำกับ|บริษัท|ห้างหุ้นส่วน|กระดาษ|ผ้าทราย|จานทราย|ล้อทราย|ใยขัด|สายพาน|ใบตัด|ใบเจียร|สินค้า|ราคา|สต็อก|เบอร์|ขนาด|สี|กระจก|เหล็ก|ไม้|สแตนเลส|ด่วน|พรุ่งนี้|วันนี้|เมื่อไหร่|เท่าไหร่|กี่วัน|ได้ไหม|หรือเปล่า|ช่วย|ส่งให้|เช็ค|เช็ก|ตรวจ|เปลี่ยน|ยกเลิก|ยินดี)/iu;
 const LABELED_CUSTOMER_NAME_RE = /^(?:(?:ชื่อ(?:\s*ผู้ติดต่อ)?|ผู้ติดต่อ)\s*[:：]?\s*|คุณ\s*|นาย\s*|นางสาว\s*|นาง\s*|น\.ส\.\s*)([ก-๙]{2,25})(?:\s+([ก-๙]{2,25}))?(?:\s*(?:ค่ะ|ครับ|คะ))?$/u;
 const BARE_THAI_FULLNAME_RE = /^([ก-๙]{3,20})\s+([ก-๙]{3,25})$/u;
 const CONTACT_CONTEXT_RE = /โอน|สลิป|ฝ่ายบัญชี|ใบเสนอราคา|สั่งซื้อ|ยืนยัน|ติดต่อ|!\[image\]/iu;
+
+export function extractStandalonePhoneAndName(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 160) return null;
+  if (criticalIntent(text) !== null || SELLER_COMPANY_HINT.test(text) || BANK.test(text)) return null;
+  if (CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return null;
+  const phoneMatch = /(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/u.exec(text);
+  if (!phoneMatch) return null;
+  const phone = phoneMatch[1].trim();
+  const rest = text
+    .replace(phoneMatch[1], " ")
+    .replace(/(?:เบอร์(?:โทร(?:ศัพท์)?|ติดต่อ)?|โทร(?:ศัพท์)?|ติดต่อ|ชื่อ(?:ผู้ติดต่อ)?|ผู้ติดต่อ|\btel\.?|\bphone|\bmobile)/giu, " ")
+    .replace(/(?:ครับ|ค่ะ|คะ|คับ|นะครับ|นะคะ|จ้า)/gu, " ")
+    .replace(/[:：,.\-()]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!rest) return { phone, name: null, phoneOnly: true };
+  if (
+    rest.length >= 2
+    && rest.length <= 60
+    && !/\d/u.test(rest)
+    && !/(?:บริษัท|ห้างหุ้นส่วน|บจก|หจก|ที่อยู่|ตำบล|ต\.|แขวง|อำเภอ|อ\.|เขต|จังหวัด|จ\.)/iu.test(rest)
+    && !CUSTOMER_NAME_BLOCKLIST_RE.test(rest)
+  ) {
+    return { phone, name: rest, phoneOnly: false };
+  }
+  return null;
+}
+
+export function isStandaloneUrgencyFollowup(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 40) return false;
+  if (/\d|[?？]/u.test(text)) return false;
+  if (criticalIntent(text) !== null || CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  return STANDALONE_URGENCY_RE.test(text);
+}
 
 export function isStandalonePhoneOnly(query) {
   const text = detectionText(query).trim();
@@ -76,7 +113,7 @@ export function isStandaloneCustomerInfo(query) {
   const hasAddress = /(?:ที่อยู่(?:\s*จัดส่ง|\s*ออกบิล)?\s*[:：]?\s*\S+|(?:ตำบล|ต\.|แขวง)\s*[ก-๙]+[\s\S]{0,40}(?:อำเภอ|อ\.|เขต)\s*[ก-๙]+|(?:จังหวัด|จ\.)\s*[ก-๙]+\s*\d{5})/iu.test(text);
   const hasPhone = /(?:^|[^\d])0\s*[2689](?:[\s.-]*\d){7,8}(?:[^\d]|$)/u.test(text);
   const hasContactCue = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ|เบอร์(?:โทร)?|โทร(?:ศัพท์)?|ติดต่อ|contact\s*(?:name|person)|tel\.?|phone|mobile|คุณ\s*[ก-๙]{2,30})/iu.test(text);
-  return Boolean(hasCompany || hasAddress || (hasPhone && hasContactCue));
+  return Boolean(hasCompany || hasAddress || (hasPhone && hasContactCue) || (hasPhone && text.length <= 160 && !BANK.test(text)));
 }
 
 export function isPureAckText(query) {
