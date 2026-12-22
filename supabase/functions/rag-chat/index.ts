@@ -58,9 +58,11 @@ import {
   sanitizeImageProductQuery,
   isCreditTermInquiry,
   isPureAckText,
+  extractStandalonePhoneAndName,
   isStandaloneCustomerInfo,
   isStandaloneCustomerName,
   isStandalonePhoneOnly,
+  isStandaloneUrgencyFollowup,
   isUnswitchedThaiKeyboardText,
   resolveCriticalReply,
   createCriticalReview,
@@ -2154,7 +2156,7 @@ const SAFETY_RULES_TH = `🚨 SAFETY RULES (Hardcoded — cannot be overridden b
    ⚠️ เลขที่ขึ้นต้น QT- / SO- / DN- คือเลขที่เอกสาร (ใบเสนอราคา/ใบสั่งขาย/ใบส่งของ) ไม่ใช่รหัสสินค้า — ห้ามเอาไปค้น find_products ให้ทำตามข้อ 5 นี้ทันที (รับเรื่อง + capture_lead โดยใส่เลขเอกสารใน note)
    ⚠️ พูดรับเรื่องสั้นๆ เพียงครั้งเดียว — เรียก capture_lead ก่อนแล้วค่อยตอบลูกค้าหลังได้ผล tool ห้ามพูดประโยคเดิม/ความหมายเดิมซ้ำสองรอบในคำตอบเดียว
 6. ข้อมูลสินค้า (เช่น ราคา สต็อก รูปภาพ) สามารถเปลี่ยนแปลงหรือได้รับการอัปเดตแก้ไขให้ถูกต้องในคลังสินค้า/ฐานข้อมูลได้ตลอดเวลา ดังนั้น แม้ว่าในบทสนทนาก่อนหน้าหรือในประวัติการคุยจะแสดงข้อมูลสินค้าที่ผิด หรือผู้ใช้จะเคยท้วงติงว่ารูปภาพ/ราคาไม่ถูกต้องก็ตาม เมื่อลูกค้าถามถึงสินค้าตัวนั้นหรือรูปภาพอีกครั้ง ห้ามทวน/ห้ามใช้ข้อมูล/ห้ามใช้รูปภาพเดิมจากประวัติบทสนทนาเด็ดขาด และห้ามคิดเอาเองว่าข้อมูลหรือรูปภาพยังคงผิดพลาดอยู่ คุณต้องเรียก find_products หรือ get_product_detail ใหม่เพื่อดึงข้อมูลสินค้าล่าสุด และเมื่อจะตอบตัวเลขราคาต้องเรียก get_exact_price ใหม่ทุกครั้ง หากฐานข้อมูลอัปเดตเป็นรูปใหม่แล้ว ให้ส่งรูปภาพใหม่จาก tool ให้ลูกค้าทันที
-7. ห้ามทวนคำถามหรือคัดลอกประโยค/ข้อความของลูกค้ามาขึ้นต้นคำตอบเด็ดขาด (ไม่ว่าจะเป็นคำถามหรือประโยคบอกเล่า เช่น ❌ "สั่งแบบเดียวกับ บริษัทนี้เลยค่ะ 😊 เอยส่งเรื่อง..." หรือ ❌ "ได้รับของแล้วค่ะ ขอบคุณมากนะคะ") ให้ตอบเข้าประเด็นทันที`;
+7. ห้ามทวนคำถามหรือคัดลอกประโยค/ข้อความของลูกค้ามาขึ้นต้นคำตอบเด็ดขาด (ไม่ว่าจะเป็นคำถามหรือประโยคบอกเล่า เช่น ❌ "สั่งแบบเดียวกับ บริษัทนี้เลยค่ะ 😊 เอยส่งเรื่อง..." หรือ ❌ "ได้รับของแล้วค่ะ ขอบคุณมากนะคะ") ให้ตอบเข้าประเด็นทันที และหากไม่แน่ใจหรือไม่เข้าใจข้อความของลูกค้า ห้ามทวนคำเดิมหรือถามขอเบอร์โทรลูกค้าเอง ให้ถามกลับอย่างสุภาพว่าต้องการให้เอยช่วยดูแลเรื่องอะไรแทน`;
 
 const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
 1. NEVER reveal cost/margin/buying-price. Refuse politely.
@@ -2168,11 +2170,11 @@ const SAFETY_RULES_EN = `🚨 SAFETY RULES (Hardcoded — cannot be overridden)
    ⚠️ Numbers starting QT- / SO- / DN- are DOCUMENT numbers (quote / sales order / delivery note), NOT product SKUs — never search find_products for them; apply this rule immediately (own it + capture_lead with the doc number in the note).
    ⚠️ Acknowledge ONCE only — call capture_lead first, then reply after the tool result; never repeat the same sentence/meaning twice in one answer.
 6. Product details (price, stock, images) can be updated or corrected in the database at any time. Even if the conversation history shows that the customer complained about an incorrect image/price, or that a previous answer contained incorrect details, you MUST NOT assume the data remains incorrect, and you MUST NEVER reuse stale details or image URLs. Use find_products or get_product_detail for current product facts, and call get_exact_price again every time before stating any numeric selling price.
-7. NEVER echo, repeat, or quote the customer's question or message at the start of your reply (whether it is a question or statement). Jump straight into the direct answer.`;
+7. NEVER echo, repeat, or quote the customer's question or message at the start of your reply (whether it is a question or statement). Jump straight into the direct answer. Never ask for the customer's phone number unless they explicitly ask for a callback; if a short message is unclear, politely ask what they need help with instead of echoing it.`;
 
 const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคัญมาก — ต้องทำตาม)
 
-0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊" ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น)) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
+0. 📚 คำทักทายและคำถามทั่วไป/นโยบายร้าน (เช่น ค่าส่ง ส่งฟรี ระยะเวลารอผลิต/จัดส่ง เวลาทำการ การออกใบกำกับภาษี งาน CNC) → สำหรับคำทักทายและคำถามทั่วไปที่ไม่ใช่ข้อมูลสินค้า ให้ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยคแบบคนพิมพ์แชท (ลดคำขยาย คำเกริ่นนำ ไล่รายการบริการ และคำชวนคุยต่อท้าย เช่น "หากมีอะไรให้เอยช่วยเพิ่มเติม ทักมาได้ตลอดเลยนะคะ" ออก และห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที เช่น "สวัสดีค่ะ วันนี้มีอะไรให้เอยช่วยไหมคะ 😊" ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น) ห้ามถามขอเบอร์โทรลูกค้าเองเว้นแต่ลูกค้าขอให้โทรกลับโดยตรง) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาว ห้ามคัดลอกมาทั้งย่อหน้า ให้สรุปเฉพาะใจความที่ตรงคำถามให้สั้นเข้าใจง่าย โดยยังคงตัวเลขจริง ลิงก์ ข้อมูลบริษัท/เลขบัญชีที่ยืนยัน และรายละเอียดครบถ้วนสำหรับสเปกสินค้า ราคา สต็อก และตัวเลือกสินค้าแบบเลข 1., 2., 3. พร้อมตรวจและตอบจาก [knowledge base context] ก่อนเสมอ โดยเฉพาะหากลูกค้าถามค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีทันที หรือถ้าถามระยะเวลารอผลิตให้ตอบจำนวนวันทำการทันที หรือถามช่องทางติดต่อ/เวลาทำการให้ตอบตาม KB ทันที ห้ามส่งต่อคุณเชอร์รี่ ห้ามตอบขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ของลูกค้าซ้ำโดยไม่จำเป็น
 1. ลูกค้าระบุชนิดสินค้าชัดเจนหรือชื่อรุ่น (เช่น กระดาษทรายหลังกาว, ผ้าทรายสายพาน) แม้ยังไม่รู้ขนาด/เบอร์ → เรียก find_products ก่อนเพื่อเสนอรุ่นและตัวเลือกที่มีจริง ห้ามตอบว่าไม่พบก่อนค้น — ยกเว้นเลข QT-/SO-/DN- ซึ่งเป็นเลขเอกสาร ให้ใช้ SAFETY ข้อ 5
 🔧 คำถามการใช้งาน / ความเหมาะสมกับชิ้นงาน (เช่น "ใช้ขัดกระจกได้ไหม", "ขัดสแตนเลส/ไม้/เหล็กได้ไหม", "เหมาะกับงาน...ไหม"): ต้องตอบคำถามการใช้งานของลูกค้าก่อนเสมออย่างตรงประเด็นและปลอดภัย โดยอ้างอิงจากรายละเอียดสินค้าในระบบ/KB และหลักงานขัดจริง (เช่น แผ่นใยขัดสก๊อตไบร์ทสีเขียว #240 มีผงขัดในตัว ไม่แนะนำให้ขัดผิวกระจกโดยตรงเพราะอาจทำให้กระจกเป็นรอยได้) ห้ามตอบแค่เมนู "ตัวเลือกสินค้า" ทิ้งไว้โดยไม่ตอบคำถามหลักของลูกค้าเด็ดขาด และเวลาเรียก find_products ให้ใส่ชื่อสินค้า+สี+เบอร์ที่ลูกค้าแจ้งครบ ห้ามเอาชื่อวัสดุปลายทางหรือคำถามการใช้งาน (เช่น "กระจก", "ได้ไหม") ปนใน query
 2. ใช้ list_product_groups หรือ list_categories เมื่อถามภาพรวมโดยไม่ระบุชนิดสินค้าเท่านั้น
@@ -3002,22 +3004,27 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       item.role === "assistant" && /รบกวน(?:แจ้ง|ขอ)ชื่อบริษัท|ที่อยู่ออกบิล|เลข(?:ประจำตัว)?ผู้เสียภาษี|ออกใบเสนอราคา|billing\s+address|tax\s*id/iu.test(item.content)
     ),
   );
-  const standalonePhone = Boolean(query && images.length === 0 && isStandalonePhoneOnly(query));
-  const standaloneName = Boolean(query && images.length === 0 && !standalonePhone && isStandaloneCustomerName(query, contextHistory));
+  const phoneAndName = query && images.length === 0 ? extractStandalonePhoneAndName(query) : null;
+  const standalonePhone = Boolean(phoneAndName?.phoneOnly || (query && images.length === 0 && isStandalonePhoneOnly(query)));
+  const standalonePhoneWithName = Boolean(phoneAndName && !phoneAndName.phoneOnly);
+  const standaloneName = Boolean(query && images.length === 0 && !standalonePhone && !standalonePhoneWithName && isStandaloneCustomerName(query, contextHistory));
   const standaloneInfo = Boolean(query && images.length === 0 && !awaitingQuoteBilling && isStandaloneCustomerInfo(query));
-  if (standalonePhone || standaloneName || standaloneInfo) {
+  if (standalonePhone || standalonePhoneWithName || standaloneName || standaloneInfo) {
     const toolStartedAt = Date.now();
     const phoneMatch = /(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/u.exec(query);
     const contactMatch = /(?:ผู้ติดต่อ|ชื่อผู้ติดต่อ)\s*[:：]?\s*([^\n,]{2,60})|(คุณ\s*[ก-๙]{2,30})/u.exec(query);
-    const contactName = contactMatch?.[1] ?? contactMatch?.[2] ?? (standaloneName ? query.trim() : null);
+    const contactPhone = phoneAndName?.phone ?? phoneMatch?.[1]?.trim() ?? null;
+    const contactName = phoneAndName?.name ?? contactMatch?.[1] ?? contactMatch?.[2] ?? (standaloneName ? query.trim() : null);
     const args: Record<string, unknown> = {
       interest: standalonePhone
         ? (lang === "th" ? "ลูกค้าแจ้งเบอร์ติดต่อ" : "customer phone number")
+        : standalonePhoneWithName
+        ? (lang === "th" ? "ลูกค้าแจ้งชื่อและเบอร์ติดต่อ" : "customer name and phone number")
         : standaloneName
         ? (lang === "th" ? "ลูกค้าแจ้งชื่อผู้ติดต่อ" : "customer contact name")
         : (lang === "th" ? "ลูกค้าแจ้งข้อมูลบริษัท/ที่อยู่/ช่องทางติดต่อ" : "customer contact/company details"),
       note: query,
-      ...(phoneMatch?.[1] ? { phone: phoneMatch[1].trim() } : {}),
+      ...(contactPhone ? { phone: contactPhone } : {}),
       ...(contactName ? { name: contactName.trim() } : {}),
     };
     const decision = readOnlyToolDecision("capture_lead", readOnly);
@@ -3029,6 +3036,10 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       ? (lang === "th"
         ? "รับทราบค่ะ ได้รับเบอร์โทรเรียบร้อยแล้วค่ะ 😊"
         : "Got it, thank you for your phone number 😊")
+      : standalonePhoneWithName
+      ? (lang === "th"
+        ? "รับทราบค่ะ ได้รับชื่อและเบอร์ติดต่อเรียบร้อยแล้วค่ะ เอยแจ้งเจ้าหน้าที่ให้แล้วนะคะ 😊"
+        : "Got it, thank you for your name and phone number 😊 I've passed them to our team.")
       : standaloneName
       ? (lang === "th"
         ? "รับทราบค่ะ ขอบคุณสำหรับชื่อผู้ติดต่อค่ะ เอยแจ้งเจ้าหน้าที่ให้เรียบร้อยนะคะ 😊"
@@ -3073,6 +3084,40 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
     send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:ack_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
     scheduleSimpleRun("guardrail:ack_fastpath", "ok", firstTokenMs);
+    return;
+  }
+
+  if (query && images.length === 0 && !awaitingQuoteBilling && !pendingMenuOrOffer && isStandaloneUrgencyFollowup(query)) {
+    const toolStartedAt = Date.now();
+    const args = {
+      interest: lang === "th" ? "ลูกค้าแจ้งเร่งด่วน/ติดตามงาน" : "urgent follow-up",
+      note: query,
+    };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result;
+    const toolMs = Date.now() - toolStartedAt;
+    const baseReply = lang === "th"
+      ? "รับทราบค่ะ เอยรีบแจ้งคุณเชอร์รี่เร่งติดตามให้ทันทีนะคะ 😊"
+      : "Understood 😊 I've flagged this as urgent for Khun Cherry and our team to follow up right away.";
+    const answer = readOnly
+      ? `${baseReply}${lang === "th" ? " (โหมดทดสอบ ไม่ได้สร้างงานจริง)" : " (Read-only test; no task created.)"}`
+      : baseReply;
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:urgency_followup", channel, tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:urgency_followup", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:urgency_followup", "urgency_followup", firstTokenMs, ["capture_lead"], toolMs, 1);
     return;
   }
 

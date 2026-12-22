@@ -190,8 +190,8 @@ export function replacePureCustomerEcho(answer, query, lang = "th") {
   if (!normAnswer || !normQuery || normAnswer !== normQuery) return answer;
   if (PURE_GREETING_OR_ACK_CORES.has(normQuery)) return answer;
   return lang === "en"
-    ? "Sorry about that — could you share a bit more detail so I can help you accurately? 😊"
-    : "ขออภัยค่ะ รบกวนแจ้งรายละเอียดเพิ่มเติมให้เอยหน่อยนะคะ เอยจะได้ดูแลต่อให้ถูกต้องค่ะ 😊";
+    ? "Sorry about that — could you let me know what you need help with today? 😊"
+    : "ขออภัยค่ะ รบกวนแจ้งสิ่งที่คุณลูกค้าต้องการให้เอยช่วยดูแลเพิ่มเติมได้เลยนะคะ 😊";
 }
 
 /** Check if an answer contains a greeting opening. */
