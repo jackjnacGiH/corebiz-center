@@ -123,7 +123,7 @@ test("model-written product menus paginate 5 per page with a Markdown heading or
   for (const heading of ["**ตัวเลือกสินค้า**", "เลือกรุ่นที่สนใจค่ะ"]) {
     const choices = Array.from({ length: 7 }, (_, i) => `${i + 1}. ล้อทรายสีแดง ${20 + i}x25x6mm. #400`);
     const runtime = await ragRuntime(database(), [{ text: [heading, ...choices].join("\n") }]);
-    const { data } = await runtime.request({ query: "ขอบคุณครับ", channel: "line", stream: false });
+    const { data } = await runtime.request({ query: "ได้ครับ", channel: "line", stream: false });
     assert.equal(data.answer.split("\n").filter(line => /^\d+\./u.test(line)).length, 7);
     assert.match(data.answer, /^6\. แสดงเพิ่มเติม$/mu);
     assert.match(data.answer, new RegExp(`^7\\. ${noProductOption}$`, "mu"));

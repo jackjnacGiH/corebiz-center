@@ -57,7 +57,9 @@ import {
   inspectImageTurn,
   sanitizeImageProductQuery,
   isCreditTermInquiry,
+  isPoliteFollowupClosing,
   isPureAckText,
+  isPureThankYouText,
   extractStandalonePhoneAndName,
   isStandaloneCustomerInfo,
   isStandaloneCustomerName,
@@ -3084,6 +3086,34 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     }
     send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:ack_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
     scheduleSimpleRun("guardrail:ack_fastpath", "ok", firstTokenMs);
+    return;
+  }
+
+  if (query && images.length === 0 && !awaitingQuoteBilling && !pendingMenuOrOffer && isPureThankYouText(query)) {
+    const answer = lang === "th"
+      ? "ขอบคุณเช่นกันค่ะคุณลูกค้า 😊"
+      : "Thank you as well! Happy to help 😊";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:thank_you_fastpath", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:thank_you_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:thank_you_fastpath", "ok", firstTokenMs);
+    return;
+  }
+
+  if (query && images.length === 0 && !awaitingQuoteBilling && !pendingMenuOrOffer && isPoliteFollowupClosing(query)) {
+    const answer = lang === "th"
+      ? "ได้เลยค่ะ เอยรับเรื่องดูแลต่อให้นะคะ 😊"
+      : "Of course! I'll keep an eye on it for you 😊";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:polite_closing_fastpath", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:polite_closing_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:polite_closing_fastpath", "ok", firstTokenMs);
     return;
   }
 

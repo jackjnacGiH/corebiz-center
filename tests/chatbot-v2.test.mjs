@@ -25,6 +25,8 @@ import {
   criticalIntent,
   extractStandalonePhoneAndName,
   hasCriticalClaim,
+  isPoliteFollowupClosing,
+  isPureThankYouText,
   isStandaloneCustomerInfo,
   isStandaloneCustomerName,
   isStandalonePhoneOnly,
@@ -640,5 +642,31 @@ describe("10. Customer contact intake (bare phone/name) & anti-parrot (MyMay^_^)
     assert.equal(isStandaloneUrgencyFollowup("ช่วยตามให้หน่อยครับ"), true);
     assert.equal(isStandaloneUrgencyFollowup("สั่งของด่วน กระดาษทราย 5 นิ้ว"), false);
     assert.equal(isStandaloneUrgencyFollowup("สินค้าส่งได้เมื่อไหร่คะ"), false);
+  });
+
+  it("handles pure thank-you, polite follow-up closings, and customer part codes without false review escalation", () => {
+    for (const msg of ["ขอบคุณมากค่ะ", "ขอบคุณค่ะ", "ขอบคุณครับ", "ขอบพระคุณมากค่ะ 🙏", "ได้รับของแล้วค่ะ ขอบคุณค่ะ", "thank you"]) {
+      assert.equal(isPureThankYouText(msg), true, msg);
+    }
+    for (const msg of ["ขอบคุณค่ะ ขอราคาเพิ่ม", "ขอบคุณค่ะ โอนแล้วนะ", "สวัสดีค่ะ"]) {
+      assert.equal(isPureThankYouText(msg), false, msg);
+    }
+    for (const msg of ["รบกวนด้วยค่ะ", "ฝากด้วยครับ", "รบกวนหน่อยนะคะ"]) {
+      assert.equal(isPoliteFollowupClosing(msg), true, msg);
+    }
+    assert.equal(isPoliteFollowupClosing("รบกวนขอราคาค่ะ"), false);
+
+    assert.equal(
+      hasCriticalClaim("เอยส่งเรื่องให้คุณเชอร์รี่เช็คหินขัด Boride Code 16 029519 ให้แล้วนะคะ", {
+        customerQuery: "สอบถามราคา หินขัด Boride #80 Code 16 029519",
+      }),
+      false,
+    );
+    assert.equal(
+      hasCriticalClaim("โอนเข้าบัญชี 16 029519 ได้เลยค่ะ", {
+        customerQuery: "สอบถามราคา หินขัด Boride #80 Code 16 029519",
+      }),
+      true,
+    );
   });
 });
