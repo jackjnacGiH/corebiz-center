@@ -35,11 +35,43 @@ export function criticalIntent(query) {
   return null;
 }
 
+const STANDALONE_PHONE_RE = /^(?:(?:เบอร์(?:โทร(?:ศัพท์)?|ติดต่อ)?|โทร(?:ศัพท์)?|ติดต่อ|tel\.?|phone|mobile)\s*[:：]?\s*)?(?:0\s*[2689](?:[\s.-]*\d){7,8})(?:\s*(?:ครับ|ค่ะ|คะ|คับ|นะครับ|นะคะ|จ้า))*[\s!.,🙏😊🙂]*$/iu;
+const CUSTOMER_NAME_BLOCKLIST_RE = /(?:ไม่ใช่|ไม่เอา|ไม่ต้องการ|ไม่มี|ไม่ต้อง|ไม่สะดวก|ไม่เป็นไร|รับทราบ|ขอบคุณ|ขอบพระคุณ|สวัสดี|ขอโทษ|ขออภัย|รบกวน|สอบถาม|ต้องการ|สนใจ|สั่งซื้อ|จัดส่ง|ชำระ|โอนเงิน|แจ้งโอน|ใบเสนอราคา|ใบกำกับ|บริษัท|ห้างหุ้นส่วน|กระดาษ|ผ้าทราย|จานทราย|ล้อทราย|ใยขัด|สายพาน|ใบตัด|ใบเจียร|สินค้า|ราคา|สต็อก|เบอร์|ขนาด|สี|กระจก|เหล็ก|ไม้|สแตนเลส|ด่วน|พรุ่งนี้|วันนี้|เมื่อไหร่|เท่าไหร่|กี่วัน|ได้ไหม|หรือเปล่า|ช่วย|ส่งให้|เช็ค|เช็ก|ตรวจ|เปลี่ยน|ยกเลิก|ยินดี)/iu;
+const LABELED_CUSTOMER_NAME_RE = /^(?:(?:ชื่อ(?:\s*ผู้ติดต่อ)?|ผู้ติดต่อ)\s*[:：]?\s*|คุณ\s*|นาย\s*|นางสาว\s*|นาง\s*|น\.ส\.\s*)([ก-๙]{2,25})(?:\s+([ก-๙]{2,25}))?(?:\s*(?:ค่ะ|ครับ|คะ))?$/u;
+const BARE_THAI_FULLNAME_RE = /^([ก-๙]{3,20})\s+([ก-๙]{3,25})$/u;
+const CONTACT_CONTEXT_RE = /โอน|สลิป|ฝ่ายบัญชี|ใบเสนอราคา|สั่งซื้อ|ยืนยัน|ติดต่อ|!\[image\]/iu;
+
+export function isStandalonePhoneOnly(query) {
+  const text = detectionText(query).trim();
+  if (!text || text.length > 48) return false;
+  if (criticalIntent(text) !== null || BANK.test(text)) return false;
+  if (CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  return STANDALONE_PHONE_RE.test(text);
+}
+
+export function isStandaloneCustomerName(query, history = []) {
+  const text = detectionText(query).trim();
+  if (!text || text.length < 4 || text.length > 80) return false;
+  if (/\d|[?？]|https?:\/\//iu.test(text)) return false;
+  if (criticalIntent(text) !== null || SELLER_COMPANY_HINT.test(text)) return false;
+  if (CUSTOMER_INFO_NON_STANDALONE_RE.test(text) || isPureAckText(text)) return false;
+  if (CUSTOMER_NAME_BLOCKLIST_RE.test(text)) return false;
+  if (LABELED_CUSTOMER_NAME_RE.test(text)) return true;
+  const fullMatch = BARE_THAI_FULLNAME_RE.exec(text);
+  if (!fullMatch) return false;
+  const hasRecentContext = Array.isArray(history) && history.slice(-6).some((item) =>
+    CONTACT_CONTEXT_RE.test(String(item?.content ?? "")),
+  );
+  const minPartLen = hasRecentContext ? 3 : 4;
+  return fullMatch[1].length >= minPartLen && fullMatch[2].length >= minPartLen;
+}
+
 export function isStandaloneCustomerInfo(query) {
   const text = detectionText(query).trim();
   if (!text || text.length < 8 || text.length > 1000) return false;
   if (criticalIntent(text) !== null || SELLER_COMPANY_HINT.test(text)) return false;
   if (CUSTOMER_INFO_NON_STANDALONE_RE.test(text)) return false;
+  if (isStandalonePhoneOnly(text)) return true;
   const hasCompany = /(?:บริษัท\s+[^\n]{2,120}\s+จำกัด|ห้างหุ้นส่วน(?:จำกัด|สามัญ)\s+[^\n]{2,120}|(?:บจก|หจก)\.?\s*[^\n]{2,120}|(?:ชื่อบริษัท|company\s*name)\s*[:：]\s*\S+)/iu.test(text);
   const hasAddress = /(?:ที่อยู่(?:\s*จัดส่ง|\s*ออกบิล)?\s*[:：]?\s*\S+|(?:ตำบล|ต\.|แขวง)\s*[ก-๙]+[\s\S]{0,40}(?:อำเภอ|อ\.|เขต)\s*[ก-๙]+|(?:จังหวัด|จ\.)\s*[ก-๙]+\s*\d{5})/iu.test(text);
   const hasPhone = /(?:^|[^\d])0\s*[2689](?:[\s.-]*\d){7,8}(?:[^\d]|$)/u.test(text);
@@ -107,6 +139,17 @@ function stripAllowedCriticalTokens(text, options = {}) {
 
   const customerQuery = typeof options?.customerQuery === "string" ? detectionText(options.customerQuery) : "";
   if (customerQuery && !SELLER_COMPANY_HINT.test(customerQuery) && criticalIntent(customerQuery) === null) {
+    const phoneDigitsSeen = new Set();
+    for (const pm of customerQuery.matchAll(/(?:^|[^\d])(0\s*[2689](?:[\s.-]*\d){7,8})(?:[^\d]|$)/gu)) {
+      const digitsOnly = pm[1].replace(/[\s./()-]+/gu, "");
+      if (phoneDigitsSeen.has(digitsOnly)) continue;
+      phoneDigitsSeen.add(digitsOnly);
+      const phoneRe = new RegExp(`(?<!\\d)${digitsOnly.split("").map(escapeRegex).join("[\\s./()-]*")}(?!\\d)`, "gu");
+      out = out.replace(phoneRe, (match, offset, full) => {
+        const prefix = full.slice(Math.max(0, offset - 32), offset);
+        return BANK_OR_PAYMENT_PREFIX.test(prefix) ? match : "";
+      });
+    }
     const companySegments = (customerQuery.match(/บริษัท\s+[^\n]{1,120}?\s+จำกัด/gu) ?? [])
       .map((s) => ({ body: s.trim(), optionalSuffix: "(?:\\s*\\([^)\\n]{1,40}\\))?" }));
     const addressSegments = (customerQuery.match(/(?:ที่อยู่\s*[:：]?\s*)?(?:\d{1,5}(?:\/\d{1,5})?\s+[^\n]{1,140}(?:ตำบล|แขวง|อำเภอ|เขต|จังหวัด)[^\n]{0,80}|(?:ตำบล|แขวง)[^\n]{1,100}(?:อำเภอ|เขต)[^\n]{0,80}(?:\d{5})?)/gu) ?? [])
