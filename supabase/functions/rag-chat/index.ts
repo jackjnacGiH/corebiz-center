@@ -3613,7 +3613,8 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
   if (PRODUCT_GUIDED_SELECTION_ENABLED && query && images.length === 0) {
     const guidedStartedAt = Date.now();
     try {
-      const guided = await guidedProductDecision(activeQuery, productHistory, lang, (catalogQuery: string) => findProducts(admin, catalogQuery));
+      const guidedInputQuery = activeQuery !== query ? activeQuery : mergeFacetOnlyProductQuery(query, productHistory, null);
+      const guided = await guidedProductDecision(guidedInputQuery, productHistory, lang, (catalogQuery: string) => findProducts(admin, catalogQuery));
       guidedQuery = guided?.lookupQuery ?? null;
       const exactRows = Array.isArray(guided?.result?.products) ? guided.result.products : [];
       const exactProduct = !guided?.result?.selection_required && exactRows.length === 1
@@ -3733,6 +3734,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     || isCallbackRequest(query)
     || PRODUCT_TOOL_RE.test(ragRoutingQuery)
     || (PRICE_TOOL_RE.test(query) && recentProductFollowup)
+    || (latestTurn.kind === "follow_up" && /^[#P]?\s*\d{1,5}[A-Z]?(?:\s*(?:ครับ|ค่ะ|คะ|[ก-๙]{1,8}))?$/iu.test(query.trim()))
   );
   const shouldRetrieveKnowledge = Boolean(
     query

@@ -11,7 +11,10 @@ const EXPLICIT_VARIANT_RE = new RegExp(
   `(?:\\b\\d+(?:\\.\\d+)?(?:\\s*[x×*]\\s*\\d+(?:\\.\\d+)?){0,3}${DIMENSION_UNIT_SEPARATOR_SOURCE}${DIMENSION_UNIT_SOURCE}|#\\s*\\d{1,5}[A-Z]?|\\bP\\s*\\d{1,5}[A-Z]?\\b|(?:เบอร์|grit)\\s*[:=]?\\s*#?\\s*P?\\s*\\d{1,5}[A-Z]?|\\b\\d{1,5}[A-Z]?\\s*grit\\b|ไม่มีรู|ไม่เจาะรู|no\\s*holes?|\\b\\d{1,3}\\s*รู\\b|\\bholes?\\s*[:=]?\\s*\\d{1,3}\\b|สักหลาด|velcro|hook\\s*(?:and|&)\\s*loop|หลังกาว|adhesive|\\bpsa\\b)`,
   "iu",
 );
-const VARIANT_QUESTION_RE = /(?:สินค้านี้|product).*(?:ขนาด|size|เบอร์ความละเอียด|grit|กี่รู|holes?|สักหลาด|หลังกาว|backing)|(?:ขนาด|size|เบอร์ความละเอียด|grit|กี่รู|holes?|สักหลาด|หลังกาว|backing).*(?:ต้องการ|need|which|what)/iu;
+const VARIANT_QUESTION_RE = /(?:สินค้านี้|product).*(?:ขนาด|ไซซ์|size|เบอร์(?:ความละเอียด)?|กริต|grit|กี่รู|holes?|สักหลาด|หลัง(?:อ่อน|แข็ง|กาว)|backing)|(?:ขนาด|ไซซ์|size|เบอร์(?:ความละเอียด)?|กริต|grit|กี่รู|holes?|สักหลาด|หลัง(?:อ่อน|แข็ง|กาว)|backing).{0,48}(?:อะไร|ไหน|พิเศษ(?:ไหม|มั้ย)|ต้องการ|ดีคะ|ดีครับ|need|which|what|\?)/iu;
+const BARE_ABRASIVE_GRIT_RE = /^(16|20|24|30|36|40|46|50|54|60|70|80|90|100|120|150|180|220|240|280|320|360|400|500|600|800|1000|1200|1500|2000|2500|3000|5000)(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
+const QUANTITY_ASK_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
+const ASSISTANT_PRODUCT_ANCHOR_RE = /จานทราย(?:เรียงซ้อน|ซ้อน|หลังอ่อน|หลังแข็ง)?|หินเจียร(?:ทรงราบ|ถ้วย|กลม)?|กระดาษทราย(?:กลม(?:หลังกาว|สักหลาด)?|น้ำ)?|ผ้าทราย(?:สายพาน|ม้วนนิ่ม|ม้วน)?|ล้อทราย(?:มีแกน)?|ม้วนใยขัด(?:สังเคราะห์)?|ใบ(?:ตัด|เจียร|ขัด)/iu;
 const PRODUCT_HINT_RE = /(?:สินค้า|กระดาษทราย|ผ้าทราย|จานทราย|ล้อทราย|ใบขัด|หินเจียร|แผ่นขัด|แปรง|เทป|กาว|deerfos|mirka|paco|sia|3m|norton|vsm)/iu;
 
 export const PRODUCT_OPTIONS_MENU_RE = /^(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:ตัวเลือกสินค้า|Catalog options)(?:[ \t]+(?:หน้า|page)[ \t]*\d+\/\d+)?(?:\*\*|__)?[ \t]*\r?$/imu;
@@ -143,14 +146,23 @@ function collectStateFacets(structuredState, current) {
  */
 export function mergeFacetOnlyProductQuery(query, history, structuredState = null) {
   const current = String(query ?? "").trim();
-  if (!current || !isFacetOnlyReply(current)) return current;
+  const recent = cleanHistory(history, 12);
+  const clarification = recent.at(-1);
+  let effectiveCurrent = current;
+  const gritMatch = clarification?.role === "assistant"
+    && !PRODUCT_OPTIONS_MENU_RE.test(clarification.content)
+    && !QUANTITY_ASK_RE.test(clarification.content)
+    && /(?:เบอร์|กริต|ความละเอียด|grit)/iu.test(clarification.content)
+    && VARIANT_QUESTION_RE.test(clarification.content)
+    ? BARE_ABRASIVE_GRIT_RE.exec(current)
+    : null;
+  if (gritMatch) effectiveCurrent = `#${gritMatch[1]}`;
+  if (!effectiveCurrent || !isFacetOnlyReply(effectiveCurrent)) return current;
 
-  const normalizedCurrent = normalizeProductSearchQuery(current);
+  const normalizedCurrent = normalizeProductSearchQuery(effectiveCurrent);
   const currentIdentity = productIdentitySearchText(normalizedCurrent);
   if (hasStrongProductIdentity(currentIdentity)) return current;
 
-  const recent = cleanHistory(history, 12);
-  const clarification = recent.at(-1);
   const stateInfo = collectStateFacets(structuredState, normalizedCurrent);
   const hasStateContext = Boolean(stateInfo.identity && (
     structuredState?.active_intent
@@ -199,6 +211,10 @@ export function mergeFacetOnlyProductQuery(query, history, structuredState = nul
     }
   }
 
+  if (!anchorIdentity && clarification?.role === "assistant" && VARIANT_QUESTION_RE.test(clarification.content)) {
+    const botAnchor = ASSISTANT_PRODUCT_ANCHOR_RE.exec(clarification.content)?.[0];
+    if (botAnchor) anchorIdentity = normalizeProductSearchQuery(botAnchor).trim();
+  }
   if (!anchorIdentity) return current;
   const dedupedIntermediate = [...new Set(intermediateFacets)].filter((f) => !anchorIdentity.includes(f));
   return [anchorIdentity, ...dedupedIntermediate, normalizedCurrent]

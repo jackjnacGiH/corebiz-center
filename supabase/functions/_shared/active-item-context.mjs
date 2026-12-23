@@ -4,7 +4,11 @@ import { extractExplicitProductSkus, extractModelCodes, normalizeFlapDiscName, n
 const QUOTE = /ใบเสนอราคา|quotation|\bquote\b/iu;
 const BILLING = /ชื่อบริษัท\s*[:：]|ที่อยู่ออกบิล|เลขผู้เสียภาษี|tax\s*id|billing\s*(?:address|details)|company\s*name\s*[:：]/iu;
 const PAYMENT = /บัญชี|สลิป|โอนเงิน|ชำระเงิน|bank\s*account|payment\s*(?:slip|receipt)/iu;
-const QUANTITY = /(?<![A-Z0-9._/,+−-])(?:จำนวน\s*[:：]?\s*)?(\d{1,6})\s*(ตัว|ชิ้น|อัน|แผ่น|แพ็ค|แพ็ก|แพค|กล่อง|ม้วน|เส้น|ใบ|ชุด|ถุง|pcs?|pieces?|packs?|boxes?)(?=\s|$|ค่ะ|ครับ|คะ|[,.!?])/iu;
+const QUANTITY = /(?<![A-Z0-9._/,+−-])(?:จำนวน\s*[:：]?\s*)?(\d{1,6})\s*(ตัว|ชิ้น|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|กล่อง|ม้วน|เส้น|ใบ|ชุด|ถุง|โหล|ลัง|pcs?|pieces?|packs?|boxes?)(?=\s|$|ค่ะ|ครับ|คะ|[,.!?])/iu;
+const QUANTITY_PROMPT_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?|pieces?|packs?|boxes?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
+const BARE_QUANTITY_REPLY_RE = /^(?:(?:ค่ะ|ครับ|คะ)[\s,]+)?(?:(?:ต้องการ|เอา|สั่ง|จำนวน|ขอ)\s*[:：]?\s*)?(\d{1,6})(?:\s*(?:ครับ|ค่ะ|คะ|นะครับ|นะคะ))?[.!\s]*$/iu;
+const EXACT_QUOTE_OFFER_PROMPT_RE = /ให้เอยทำใบเสนอราคา(?:เฉพาะรายการนี้)?ให้เลยไหมคะ|Would you like a quotation(?:\s+for this item only)?\?/iu;
+const QUOTE_CONSENT_REPLY_RE = /^(?:1[.)]?|(?:เอา|ได้|ตกลง|ทำ|ทํา|จัด|โอเค|ต้องการ|yes|please do)(?:เลย)?)(?:\s*(?:ครับ|ค่ะ|คะ|ด้วย))?[.!\s]*$/iu;
 const DIMENSIONS = /\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?){0,2}/iu;
 const GRIT = /(?:เบอร์|กริต|grit|#|\bP)\s*[:：=#]?\s*(\d{1,5})/iu;
 const SHANK = /(?:แกน|shank)\s*(\d+(?:\.\d+)?)\s*(?:มม\.?|mm)?/iu;
@@ -30,7 +34,7 @@ export function requestedQuantity(text) {
   const match = QUANTITY.exec(String(text ?? ""));
   if (!match || !Number.isSafeInteger(Number(match[1])) || Number(match[1]) < 1) return null;
   const unit = /^(?:แพ็ค|แพ็ก|แพค|packs?)$/iu.test(match[2]) ? "pack"
-    : /^(?:ตัว|ชิ้น|อัน|แผ่น|pcs?|pieces?)$/iu.test(match[2]) ? "piece"
+    : /^(?:ตัว|ชิ้น|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|pcs?|pieces?)$/iu.test(match[2]) ? "piece"
     : /^(?:กล่อง|boxes?)$/iu.test(match[2]) ? "box" : match[2];
   return { quantity: Number(match[1]), unit, original_unit: match[2] };
 }
@@ -109,8 +113,15 @@ export function activeItemContext(query, history = []) {
     }
     if (turn.role !== "user") continue;
     const text = String(turn.content ?? "");
+    const prevAssistant = turns[index - 1]?.role === "assistant" ? String(turns[index - 1].content ?? "") : "";
     if (BILLING.test(text) || PAYMENT.test(text)) continue;
     if (QUOTE.test(text)) { quotePending = true; quoteEvidence = text.slice(0, 350); }
+    if (!quotePending && EXACT_QUOTE_OFFER_PROMPT_RE.test(prevAssistant)
+      && /^\s*1\.\s+(?:ต้องการใบเสนอราคา|Request a quotation)\s*$/imu.test(prevAssistant)
+      && QUOTE_CONSENT_REPLY_RE.test(text.trim())) {
+      quotePending = true;
+      quoteEvidence = text.trim().slice(0, 350);
+    }
     if (/ไม่ต้องการ.{0,12}ใบเสนอราคา|cancel.{0,12}quote/iu.test(text)) quotePending = false;
     const links = customerProductLinks(text);
     const description = text.replace(/https?:\/\/\S+/giu, "");
@@ -131,6 +142,12 @@ export function activeItemContext(query, history = []) {
     if (quantity) {
       set("quantity", quantity.quantity, evidence, true);
       set("unit", quantity.unit, evidence, CHANGE.test(text));
+    } else if (!isPackQuestion(text) && QUANTITY_PROMPT_RE.test(prevAssistant)
+      && !/^\s*1\.\s+/mu.test(prevAssistant) && !EXACT_QUOTE_OFFER_PROMPT_RE.test(prevAssistant)) {
+      const bareQty = BARE_QUANTITY_REPLY_RE.exec(text.trim());
+      if (bareQty && Number.isSafeInteger(Number(bareQty[1])) && Number(bareQty[1]) >= 1) {
+        set("quantity", Number(bareQty[1]), evidence, true);
+      }
     }
     const dimension = DIMENSIONS.exec(text)?.[0]?.replace(/\s/g, "");
     set("dimensions", dimension, evidence, CHANGE.test(text));

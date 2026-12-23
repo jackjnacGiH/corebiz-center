@@ -321,3 +321,45 @@ test("a superseded generation cannot persist or publish a stale answer", async (
   assert.equal(runtime.trace.saved.filter(message => message.sender === "bot").length, 0);
   assert.equal(events.find(event => event.type === "paused")?.reason, "stale_conversation_turn");
 });
+
+test("bare quantity and ก้อน replies after an image-identified exact-SKU card compute the total and offer a quote", async () => {
+  const sku = "BKK-9-3553812-DR-46";
+  const wheelProduct = {
+    sku,
+    name_th: "14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู เบอร์ 46",
+    name_en: "14 inch Grinding Wheel Pink #46",
+    unit: "ชิ้น",
+    min_order_qty: 1,
+    stock: 0,
+    spec: { is_supplier_item: true, supplier_stock_mode: "inquire_only", supplier_code: "bkkgrinding" },
+  };
+  const priced = {
+    response: { ok: true, exact_match: true, currency: "THB", sku, quantity: 6, unit_price: 4850, line_total: 29100 },
+    specialDiscount: null,
+  };
+  const history = [
+    { role: "user", content: "[รูปภาพ]" },
+    {
+      role: "assistant",
+      content: `พบ ${wheelProduct.name_th} (SKU ${sku}) ค่ะ ราคา ณ จำนวนขั้นต่ำ 1 ชิ้น: 4,850.00 บาท/ชิ้น (สินค้าเช็คโรงงาน) ต้องการกี่ชิ้นคะ`,
+      verified_product: { source: "catalogue", sku },
+    },
+  ];
+  for (const reply of ["6", "6ก้อน"]) {
+    const runtime = await ragRuntime(database(), [], {
+      getProductDetail: async () => wheelProduct,
+      getExactPrice: async (_admin, args) => {
+        assert.equal(args.sku, sku);
+        assert.equal(args.qty, 6);
+        return priced;
+      },
+    });
+    const { data } = await runtime.request({ query: reply, history, conversation_id: conversationId, channel: "line", stream: false });
+    assert.equal(data.model, "catalog:active_item");
+    assert.match(data.answer, /สำหรับ 6 ชิ้น \(รวม 29,100\.00 บาท\)/u);
+    assert.match(data.answer, /เป็นสินค้าเช็คโรงงานค่ะ/u);
+    assert.match(data.answer, /1\. ต้องการใบเสนอราคา\n2\. ไม่ต้องการ/u);
+    assert.doesNotMatch(data.answer, /ต้องการกี่ชิ้นคะ|สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/u);
+    assert.equal(runtime.trace.modelCalls, 0);
+  }
+});

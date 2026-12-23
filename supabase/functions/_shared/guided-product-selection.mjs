@@ -22,16 +22,16 @@ function isFacetOnlyChoice(text) {
     .replace(/(?:#|เบอร์|grit)\s*#?\s*\d{1,5}[A-Z]?/giu, " ")
     .replace(/หลัง(?:อ่อน|แข็ง|กาว)|สักหลาด|velcro/giu, " ")
     .replace(/\d+\s*(?:รู|holes?)/giu, " ")
-    .replace(/(?:ชิ้น|แผ่น|ม้วน|ใบ|ลูก|อัน|ตัว|แพ็ค|กล่อง|pcs?)/giu, " ")
+    .replace(/(?:ชิ้น|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|ม้วน|ใบ|อัน|ตัว|แพ็ค|กล่อง|โหล|ลัง|pcs?)/giu, " ")
     .replace(/[^A-Za-z\u0E00-\u0E7F]/gu, "");
   return remaining.length < 3;
 }
 const PRODUCT_SWITCH_RE = /(?:ขอ)?เปลี่ยน(?:สินค้า)?(?:เป็น|ไป(?:หา)?)/iu;
-const FOLLOW_UP_RE = /(?:^|\s)(?:#\s*\d+|(?:เบอร์|grit)\s*#?\s*\d+|(?:ขนาด|ไซซ์|size)\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?))|มีรุ่นไหน|รุ่นไหน|แนะนำ|\bmi(?:r)?ka\b|^\d{1,6}$/iu;
-const QUANTITY_REPLY_RE = /^(?:(?:ต้องการ|เอา|สั่ง|จำนวน)\s*)?(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)?(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
-const QUANTITY_QUESTION_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
+const FOLLOW_UP_RE = /(?:^|\s)(?:#\s*\d+|(?:เบอร์|grit)\s*#?\s*\d+|(?:ขนาด|ไซซ์|size)\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?))|มีรุ่นไหน|รุ่นไหน|แนะนำ|\bmi(?:r)?ka\b|^\d{1,6}$/iu;
+const QUANTITY_REPLY_RE = /^(?:(?:ต้องการ|เอา|สั่ง|จำนวน)\s*)?(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)?(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
+const QUANTITY_QUESTION_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
 const SKU_RE = /\bSKU\s*[:：]?\s*([A-Z0-9._/-]+)/giu;
-const PRODUCT_IN_QUESTION_RE = /(?:กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|ใบ(?:ขัด|ตัด|เจียร))/iu;
+const PRODUCT_IN_QUESTION_RE = /(?:กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|ใบ(?:ขัด|ตัด|เจียร)|หินเจียร|แผ่น(?:ขัด|เจียร)|แปรง(?:ลวด|ขัด)|ลูกขัด|ล้อขัด)/iu;
 
 function quantityPrompt(query, history) {
   const match = QUANTITY_REPLY_RE.exec(clean(query));
@@ -45,7 +45,7 @@ function productInQuantityQuestion(question) {
   const start = PRODUCT_IN_QUESTION_RE.exec(text)?.index;
   if (start == null) return null;
   return clean(text.slice(start)
-    .split(/(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|ราคา|สต็อก|ขั้นต่ำ)/iu)[0]
+    .split(/(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|ราคา|สต็อก|ขั้นต่ำ)/iu)[0]
     .replace(/\(?SKU\s*[:：]?\s*[A-Z0-9._/-]+\)?/giu, "")
     .replace(/\s*(?:ค่ะ|ครับ|คะ)\s*$/u, ""));
 }
@@ -305,7 +305,7 @@ export function guidedRequestedQuantity(query, history = [], resolvedQuery = que
   const current = clean(query);
   const pending = quantityPrompt(current, history);
   if (pending) return pending.qty;
-  const explicit = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(current);
+  const explicit = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(current);
   if (explicit) return Number(explicit[1]);
   const statedQuantity = /(?:จำนวน|qty|quantity)\s*[:：]?\s*(\d{1,6})(?!\d)/iu.exec(current);
   if (statedQuantity) return Number(statedQuantity[1]);
@@ -331,7 +331,7 @@ export function guidedRequestedQuantity(query, history = [], resolvedQuery = que
       }
       if (priorModel && resolvedModel && priorModel !== resolvedModel) break;
       if (priorBacking.length && resolvedBacking.length && !priorBacking.every((backing) => resolvedBacking.includes(backing))) break;
-      const quantity = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(prior);
+      const quantity = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(prior);
       if (quantity) return Number(quantity[1]);
     }
   }
@@ -440,7 +440,7 @@ const numberedQuoteChoice = (text, history, number) => {
 const bareQuoteRequest = (text) => !QUOTE_DECLINE_RE.test(text) && DIRECT_QUOTE_RE.test(text)
   && !/ใบเสนอราคาใหม่|\bnew\s+(?:quotation|quote)\b|\bQT-\d+\b/iu.test(text)
   && !OTHER_PRODUCT_RE.test(text) && extractModelCodes(text).length === 0
-  && !/(?:\bSKU\s*[:：]?\s*[A-Z0-9._/-]+|\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|#\s*\d+|(?:เบอร์|ขนาด|ไซซ์|size|grit)\s*\d+)/iu.test(text);
+  && !/(?:\bSKU\s*[:：]?\s*[A-Z0-9._/-]+|\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|#\s*\d+|(?:เบอร์|ขนาด|ไซซ์|size|grit)\s*\d+)/iu.test(text);
 
 /** Resolve a confirmed exact offer, including a direct repeat after one short consent. */
 export function confirmedGuidedQuoteRequest(query, history = []) {
