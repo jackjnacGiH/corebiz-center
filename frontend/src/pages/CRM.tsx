@@ -19,6 +19,7 @@ import {
     Megaphone,
     LayoutDashboard,
     CalendarClock,
+    Sparkles,
     ChevronLeft,
     ChevronRight,
 } from 'lucide-react';
@@ -54,6 +55,7 @@ const TierBenefits = lazy(() => import('../components/TierBenefits'));
 const CustomerCampaign = lazy(() => import('../components/CustomerCampaign'));
 const CrmDashboard = lazy(() => import('../components/CrmDashboard'));
 const CustomerSchedule = lazy(() => import('../components/CustomerSchedule'));
+const CustomerProactiveFollowup = lazy(() => import('../components/CustomerProactiveFollowup'));
 
 const CUSTOMER_PAGE_SIZE = 100;
 const REALTIME_RELOAD_DELAY_MS = 150;
@@ -91,7 +93,7 @@ export default function CRM() {
     const [bulkDeleting, setBulkDeleting] = useState(false);
     const [page, setPage] = useState(1);
     // Which CRM view is active.
-    const [view, setView] = useState<'dashboard' | 'list' | 'rfm' | 'reorder' | 'winback' | 'quotes' | 'nps' | 'referral' | 'tier' | 'campaign' | 'schedule'>('list');
+    const [view, setView] = useState<'dashboard' | 'list' | 'rfm' | 'reorder' | 'winback' | 'quotes' | 'nps' | 'referral' | 'tier' | 'campaign' | 'schedule' | 'proactive'>('list');
     // Customer id whose 360° profile drawer is open (null = closed).
     const [profileId, setProfileId] = useState<string | null>(null);
     const loadInFlightRef = useRef<Promise<void> | null>(null);
@@ -651,6 +653,16 @@ export default function CRM() {
                 >
                     <CalendarClock size={14} /> นัดส่ง
                 </button>
+                <button
+                    type="button"
+                    onClick={() => setView('proactive')}
+                    className={cn(
+                        'inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-semibold transition',
+                        view === 'proactive' ? 'bg-indigo-500 text-white shadow-sm' : 'text-neutral-600 hover:bg-neutral-100',
+                    )}
+                >
+                    <Sparkles size={14} /> ติดตามแชท (AI)
+                </button>
             </div>
 
             <DeferredContent active={view !== 'list'}>
@@ -664,6 +676,7 @@ export default function CRM() {
             {view === 'tier' && <TierBenefits />}
             {view === 'campaign' && <CustomerCampaign />}
             {view === 'schedule' && <CustomerSchedule />}
+            {view === 'proactive' && <CustomerProactiveFollowup />}
             </DeferredContent>
 
             {err && (
