@@ -49,7 +49,7 @@ jobs:
             supabase/functions/reprocess-line-files/index.ts supabase/functions/facebook-webhook/index.ts \
             supabase/functions/messenger-push/index.ts supabase/functions/shipping-api/index.ts \
             supabase/functions/storefront-quote/index.ts supabase/functions/archive-maintenance-history/index.ts \
-            supabase/functions/sync-supplier-catalog/index.ts
+            supabase/functions/sync-supplier-catalog/index.ts supabase/functions/proactive-followup/index.ts
 
       - name: Lint and build active services
         run: |
