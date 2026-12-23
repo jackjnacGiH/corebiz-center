@@ -20,7 +20,7 @@ import {
 } from "../supabase/functions/_shared/fact-ledger.mjs";
 import { verifyAnswerAgainstLedger } from "../supabase/functions/_shared/fact-verifier.mjs";
 import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
-import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
+import { activeItemContext, catalogueQuantity } from "../supabase/functions/_shared/active-item-context.mjs";
 import {
   criticalIntent,
   extractStandalonePhoneAndName,
@@ -729,5 +729,56 @@ describe("11. Zero-stock status wording (Montree BKK-9-3553812-DR)", () => {
     const inhouseFallback = verifyAnswerAgainstLedger({ answer: "ราคา 999999 บาท", ledger: inhouseLedger, lang: "th" }).fallbackAnswer;
     assert.match(inhouseFallback, /สินค้าสั่งผลิต/);
     assert.doesNotMatch(inhouseFallback, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+  });
+});
+
+describe("12. Montree quantity unit & bare grit context preservation", () => {
+  it("keeps verified SKU on bare quantity and industrial classifiers, and keeps bare grit after variant prompt", () => {
+    const sku = "BKK-9-3553812-DR-46";
+    const cardHistory = [
+      { role: "user", content: "[รูปภาพ]" },
+      {
+        role: "assistant",
+        content: `พบ 14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู เบอร์ 46 (SKU ${sku}) ค่ะ ราคา ณ จำนวนขั้นต่ำ 1 ชิ้น: 4,850.00 บาท/ชิ้น (สินค้าเช็คโรงงาน) ต้องการกี่ชิ้นคะ`,
+        verified_product: { source: "catalogue", sku },
+      },
+    ];
+
+    const bareState = activeItemContext("6", cardHistory);
+    assert.equal(bareState.route, "follow_up");
+    assert.equal(bareState.facts.requested_sku.value, sku);
+    assert.equal(bareState.facts.quantity.value, 6);
+    assert.deepEqual(catalogueQuantity(bareState, { unit: "ชิ้น" }), { quantity: 6, needs_review: false });
+
+    for (const [reply, qty] of [["6ก้อน", 6], ["6 ก้อน", 6], ["10 แท่ง", 10], ["5 ลูก", 5]]) {
+      const state = activeItemContext(reply, cardHistory);
+      assert.equal(state.route, "follow_up", reply);
+      assert.equal(state.facts.requested_sku.value, sku, reply);
+      assert.equal(state.facts.quantity.value, qty, reply);
+      assert.equal(state.facts.unit.value, "piece", reply);
+      assert.deepEqual(catalogueQuantity(state, { unit: "ชิ้น" }), { quantity: qty, needs_review: false });
+      assert.deepEqual(catalogueQuantity(state, { unit: "ม้วน" }), { quantity: null, needs_review: true });
+    }
+
+    const quoteOfferHistory = [
+      ...cardHistory,
+      { role: "user", content: "6ก้อน" },
+      {
+        role: "assistant",
+        content: `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู เบอร์ 46 (SKU ${sku}): 4,850.00 บาท/ชิ้น สำหรับ 6 ชิ้น (รวม 29,100.00 บาท)\nเป็นสินค้าเช็คโรงงานค่ะ\nให้เอยทำใบเสนอราคาให้เลยไหมคะ\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`,
+        verified_product: { source: "catalogue", sku },
+      },
+    ];
+    assert.equal(activeItemContext("1", quoteOfferHistory).quote_pending, true);
+    assert.equal(activeItemContext("เอาเลยครับ", quoteOfferHistory).quote_pending, true);
+
+    const gritPromptHistory = [
+      { role: "assistant", content: "จานทรายเรียงซ้อนมีขนาดหรือเบอร์ที่ต้องการเป็นพิเศษไหมคะ 😊" },
+    ];
+    const gritRoute = routeLatestTurn("46", gritPromptHistory);
+    assert.equal(gritRoute.kind, "follow_up");
+    assert.equal(gritRoute.history.length, 1);
+    const mergedGrit = mergeFacetOnlyProductQuery("46", gritRoute.history);
+    assert.match(mergedGrit, /จานทราย.*#46/u);
   });
 });
