@@ -120,7 +120,7 @@ export function hasPublicEvidence(result, answer = "") {
       && claimed.every((amount) => prices.some((price) =>
         Math.abs(amount - price.unit_price) < 0.005 || Math.abs(amount - price.line_total) < 0.005));
   }
-  const claimsProductFact = /(?:\bSKU\b|สต็อก|พร้อมส่ง|สินค้าสั่งผลิต|กระดาษทราย|จานทราย|ใบตัด|ใบเจียร|แผ่นขัด|แปรงลวด|ลูกขัด|เครื่องมือ|\b(?:abrasive|sandpaper|grinding\s+disc|cutting\s+disc|in\s+stock|made\s+to\s+order)\b|\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b|#\s*\d{2,5}|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม\.?|cm|ซม\.?))/iu.test(text);
+  const claimsProductFact = /(?:\bSKU\b|สต็อก|พร้อมส่ง|สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|กระดาษทราย|จานทราย|ใบตัด|ใบเจียร|แผ่นขัด|แปรงลวด|ลูกขัด|เครื่องมือ|\b(?:abrasive|sandpaper|grinding\s+disc|cutting\s+disc|in\s+stock|made\s+to\s+order|factory\s+stock\s+check)\b|\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b|#\s*\d{2,5}|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม\.?|cm|ซม\.?))/iu.test(text);
   return catalogVerified || (!claimsProductFact && Array.isArray(result?.sources) && result.sources.length > 0);
 }
 

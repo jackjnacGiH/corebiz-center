@@ -1187,7 +1187,8 @@ test("PS33 exact item shows MOQ price first and uses a short quantity reply for 
   const initial = guidedExactProductAnswer(product, null, minimumPrice);
   assert.match(initial, /SKU 2020006681/);
   assert.match(initial, /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น/);
-  assert.match(initial, /สต็อกที่ตรวจได้ 0 ชิ้น \(สินค้าสั่งผลิต\)/);
+  assert.match(initial, /\(สินค้าสั่งผลิต\)/);
+  assert.doesNotMatch(initial, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
   assert.match(initial, /ต้องการกี่ชิ้นคะ/);
   assert.match(guidedExactProductAnswer(product, 50, minimumPrice), /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น.*ต้องการปรับจำนวน/);
   const history = [

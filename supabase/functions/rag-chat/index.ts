@@ -156,10 +156,12 @@ import {
   computeAvailableStock,
   createFactLedger,
   enforceNumberedProductList,
+  isFactoryCheckProduct,
   recordContextFacts,
   recordExactPrice,
   recordProductRows,
   recordQuoteResult,
+  zeroStockStatusLabel,
 } from "../_shared/fact-ledger.mjs";
 import { verifyAnswerAgainstLedger } from "../_shared/fact-verifier.mjs";
 
@@ -828,7 +830,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
   const requestedSku = exactSkus.length === 1 ? exactSkus[0] : exactSkus.length === 0 ? bareIdentifier : null;
   if (requestedSku) {
     const { data, error } = await admin.from("products")
-      .select(`${PRODUCT_COLUMNS_CUSTOMER}, inventory(quantity, reserved)`)
+      .select(`${PRODUCT_COLUMNS_CUSTOMER}, spec, inventory(quantity, reserved)`)
       .eq("sku", requestedSku).eq("status", "active").limit(2);
     if (error) return { products: [], error: error.message, requested_sku: requestedSku };
     if ((data ?? []).length > 1) return { products: [], error: "ambiguous exact SKU", requested_sku: requestedSku };
@@ -972,24 +974,32 @@ async function findProducts(admin: SupabaseClient, query: string) {
     } else if (modelOptions.length === 1 && selection?.missing_fields?.includes("grit")
       && catalogNames.length <= 99 && (rawMatchCount ?? directMatches.length) <= MAX_PRODUCT_MATCH_SCAN) {
       const stockByName = new Map<string, number>();
+      const factoryCheckByName = new Map<string, boolean>();
       try {
         const matchSkus = directMatches.map(({ p }) => String(p.sku ?? "")).filter(Boolean);
         if (matchSkus.length > 0) {
           const { data: invRows } = await admin.from("products")
-            .select("sku, inventory(quantity, reserved)")
+            .select("sku, spec, inventory(quantity, reserved)")
             .eq("status", "active")
             .in("sku", matchSkus);
           const stockBySku = new Map<string, number>();
+          const factoryCheckBySku = new Map<string, boolean>();
           for (const row of (invRows ?? []) as Array<Record<string, unknown>>) {
+            const skuKey = String(row.sku ?? "");
+            if (isFactoryCheckProduct(row)) factoryCheckBySku.set(skuKey, true);
             if (Array.isArray(row.inventory)) {
               const avail = computeAvailableStock(row);
-              if (avail != null) stockBySku.set(String(row.sku ?? ""), avail);
+              if (avail != null) stockBySku.set(skuKey, avail);
             }
           }
           for (const { p } of directMatches) {
             const name = String(p.name_th || p.name_en || "").trim();
-            const avail = stockBySku.get(String(p.sku ?? ""));
+            const skuKey = String(p.sku ?? "");
+            const avail = stockBySku.get(skuKey);
             if (name && avail != null) stockByName.set(name, Math.max(stockByName.get(name) ?? 0, avail));
+            if (name && (factoryCheckBySku.get(skuKey) || isFactoryCheckProduct(p))) {
+              factoryCheckByName.set(name, true);
+            }
           }
         }
       } catch { /* fallback cleanly when inventory join is mocked/unavailable */ }
@@ -1005,7 +1015,9 @@ async function findProducts(admin: SupabaseClient, query: string) {
         return aGrit - bGrit || a.localeCompare(b, "th", { numeric: true });
       });
       const displayOptions = options.map((name) =>
-        hasKnownStock && (stockByName.get(name) ?? 0) === 0 ? `${name} · สินค้าสั่งผลิต` : name
+        hasKnownStock && (stockByName.get(name) ?? 0) === 0
+          ? `${name} · ${factoryCheckByName.get(name) ? "สินค้าเช็คโรงงาน" : "สินค้าสั่งผลิต"}`
+          : name
       );
       const noMatchNum = displayOptions.length > 5 ? 7 : displayOptions.length + 1;
       const numberedOptions = displayOptions.map((name, i) => `${i + 1}. ${name}`).join("\n");
@@ -1056,7 +1068,7 @@ async function findProducts(admin: SupabaseClient, query: string) {
     );
     const selectedSkus = selectedMatches.map(({ p }) => String(p.sku ?? "")).filter(Boolean);
     const { data: detailedRows, error: detailsError } = await admin.from("products")
-      .select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), group:product_groups(name), inventory(quantity, reserved, reorder_level)`)
+      .select(`${PRODUCT_COLUMNS_CUSTOMER}, spec, category:categories(name_th, name_en), group:product_groups(name), inventory(quantity, reserved, reorder_level)`)
       .eq("status", "active")
       .in("sku", selectedSkus);
     if (detailsError) return { error: detailsError.message };
@@ -1425,7 +1437,7 @@ async function getGroupMembers(admin: SupabaseClient, groupName: string) {
   const exact = groups.find((g: Record<string, unknown>) => g.name === n);
   const target = exact ?? groups[0];
   const targetId = (target as Record<string, unknown>).id as string;
-  const { data: members, error: mErr } = await admin.from("products").select(`${PRODUCT_COLUMNS_CUSTOMER}, category:categories(name_th, name_en), inventory(quantity, reserved)`).eq("group_id", targetId).eq("status", "active").order("name_th", { ascending: true });
+  const { data: members, error: mErr } = await admin.from("products").select(`${PRODUCT_COLUMNS_CUSTOMER}, spec, category:categories(name_th, name_en), inventory(quantity, reserved)`).eq("group_id", targetId).eq("status", "active").order("name_th", { ascending: true });
   if (mErr) return { error: mErr.message };
   return { group: { name: target.name, description: target.description }, member_count: (members ?? []).length, members: (members ?? []).map((p: Record<string, unknown>) => formatProductForLLM(p)) };
 }
@@ -1438,12 +1450,15 @@ async function listCategories(admin: SupabaseClient) {
 
 function formatProductForLLM(p: Record<string, unknown>, detail = false) {
   const stock = computeAvailableStock(p);
+  const factoryCheck = isFactoryCheckProduct(p);
   const imgs = Array.isArray(p.images) ? (p.images as string[]) : [];
   const base = {
     sku: p.sku, name_th: p.name_th, name_en: p.name_en, brand: p.brand,
     category: (p.category as { name_th?: string } | null)?.name_th ?? null,
     group: (p.group as { name?: string } | null)?.name ?? null,
     unit: p.unit, stock, in_stock: stock == null ? null : stock > 0, status: p.status,
+    ...(factoryCheck ? { is_supplier_item: true } : {}),
+    ...(stock === 0 ? { stock_status: zeroStockStatusLabel(p, "th") } : {}),
     min_order_qty: Math.max(1, Number(p.min_order_qty ?? 1)),
     price_lookup_required: true,
     image_thumb: imgs.length > 0 ? imgs[0] : null,
@@ -2190,7 +2205,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 
 4. Tool คืน 0 ผล + ไม่มี clarification_candidates และไม่มี selection_required หลังจากถามข้อมูลที่ขาดแล้ว → ห้ามบอกว่า ไม่มี/ไม่พบ ให้บอกว่าขอให้คุณเชอร์รี่ตรวจสอบว่าสั่งผลิต/จัดหาได้ไหม แล้วแจ้งกลับ
 5. เมื่อต้องเสนอสินค้า รุ่น ขนาด หรือเบอร์ให้เลือก ให้ใช้หัวข้อ "ตัวเลือกสินค้า" และแสดงตัวเลือกจากระบบสูงสุด 5 รายการต่อหน้าตามลำดับ เริ่มที่ "1." หากมีสินค้ามากกว่า 5 รายการ ให้ใส่ "6. แสดงเพิ่มเติม" และ "7. ไม่มีสินค้าที่ต้องการในตัวเลือก" (ส่วนหน้าสุดท้ายหรือเมื่อมีไม่เกิน 5 รายการ ให้ต่อท้ายด้วยลำดับถัดไปเป็น "ไม่มีสินค้าที่ต้องการในตัวเลือก") กติกานี้ใช้กับเมนูสินค้าเท่านั้น
-6. เจอสินค้าแต่ stock=0 ที่ตรวจสอบแล้ว → ระบุคำว่า "สินค้าสั่งผลิต" เสมอ ไม่ใช่ตอบแค่ หมด; stock=null คือยังไม่ได้ตรวจสต็อก ห้ามเดาว่าเป็นศูนย์
+6. เจอสินค้าแต่ stock=0 ที่ตรวจสอบแล้ว → ห้ามตอบว่า "สต็อก 0 ชิ้น" / "สต็อกที่ตรวจได้ 0 ชิ้น" / "สต็อกคงเหลือ 0 ชิ้น" หรือแค่ "หมด" ให้ใช้ค่า stock_status ("สินค้าเช็คโรงงาน" สำหรับสินค้าซัพพลายเออร์/is_supplier_item หรือ "สินค้าสั่งผลิต" สำหรับสินค้าทั่วไป); stock=null คือยังไม่ได้ตรวจสต็อก ห้ามเดาว่าเป็นศูนย์
 7. query: ใส่เฉพาะตัวระบุสินค้า (ชื่อ/SKU/ขนาด)
 8. 🔒 กฎสินค้าทดแทน (ห้ามฝ่าฝืน):
    - เสนอสินค้าได้เฉพาะผลจาก tool ที่มี safe_alternative=true เท่านั้น
@@ -2209,7 +2224,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 - หากเป็นรูปสินค้าที่มีข้อความหรือป้ายชื่อ/รุ่น/ขนาด/เบอร์ชัดเจน เช่น ภาพแคปจากเว็บ J NAC แค็ตตาล็อก หรือฉลากสินค้า (product_with_text): ให้เรียก classify_inbound_image(kind="product_with_text", product_search_query="ชื่อสินค้า/รุ่น/ขนาด/เบอร์ที่อ่านได้") และเรียก find_products ด้วยคำค้นสินค้านั้นในคำตอบเดียวกันทันที (ห้ามใส่ราคา/URL/ชื่อบริษัทในคำค้น) แล้วเสนอสินค้าจริงจากระบบ + เช็คราคาด้วย get_exact_price หรือทำตัวเลือกเลข 1., 2., 3. สำหรับ LINE Quick Reply
 - หากเป็นรูปถ่ายสินค้าตัวจริงที่ไม่มีข้อความหรือมองไม่เห็นสเปก (product_no_text): เรียก classify_inbound_image(kind="product_no_text") บรรยายเฉพาะชนิดสินค้า/รูปทรง/สีที่เห็นจริงสั้นๆ ห้ามเดารุ่น ขนาด เบอร์ หรือราคาที่มองไม่เห็น และถามขนาด/เบอร์/รุ่นที่ต้องการเพิ่มเติมจากลูกค้าอย่างสุภาพ (เรียก find_products เฉพาะเมื่อชนิดสินค้าที่เห็นชัดเจนตรงกับหมวดสินค้าในระบบ)
 
-📦 ช่องข้อมูลจาก tool: stock (0=สินค้าสั่งผลิต, null=ยังไม่ได้ตรวจ), in_stock, min_order_qty (จำนวนขั้นต่ำ ใช้ค่านี้เสมอ), unit
+📦 ช่องข้อมูลจาก tool: stock (0=ห้ามพูด "0 ชิ้น" ให้ใช้ stock_status: สินค้าเช็คโรงงาน หรือ สินค้าสั่งผลิต, null=ยังไม่ได้ตรวจ), in_stock, min_order_qty (จำนวนขั้นต่ำ ใช้ค่านี้เสมอ), unit
 🧠 อ่านประวัติ: ทักทายแล้วห้ามทักซ้ำ; อันนั้น = สินค้าที่เพิ่งคุย
 🖼️ รูปสินค้า: ใช้ image_thumb เป็น ![ชื่อ SKU](url)
 
@@ -2237,7 +2252,7 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 🚫 NEVER offer a product merely because its size, grit, or use is similar when it is a different product type. If no safe option exists, escalate for sourcing/made-to-order instead of guessing a substitute.
 4. 0 results + no candidates and no selection_required after clarification → offer made-to-order via Khun Cherry.
 5. For selectable product, model, size or grit options, use the heading "Catalog options" and number up to five catalog choices per page from "1.". When more than five choices exist, add "6. Show more" and "7. None of these products match"; on the final page or when five or fewer choices exist, end with the next sequential number as "None of these products match". Apply this to product menus only.
-6. Verified stock=0 → explicitly say "made to order", never just out of stock. A null stock has not been verified; do not call it zero.
+6. Verified stock=0 → NEVER say "0 pieces in stock" / "สต็อกที่ตรวจได้ 0 ชิ้น" / "สต็อกคงเหลือ 0 ชิ้น" or just out of stock. Use stock_status ("factory stock check / สินค้าเช็คโรงงาน" for supplier items, or "made to order / สินค้าสั่งผลิต" for in-house items). A null stock has not been verified; do not call it zero.
 7. query: pass ONLY product identifier.
 8. 🔒 SUBSTITUTION GATE (non-negotiable):
    - Offer only tool results with safe_alternative=true.
@@ -2254,7 +2269,7 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 - For a salary slip, payslip, HR/tax form, or non-product financial statement (salary_or_financial_doc), call ONLY classify_inbound_image(kind="salary_or_financial_doc") or return ONLY [[IMAGE:salary_or_financial_doc]]. Never transcribe figures and never search products.
 - For a product screenshot/catalog card/label WITH readable text (product_with_text), call classify_inbound_image(kind="product_with_text", product_search_query="<extracted product name/model/size/grit/color>") AND call find_products with those terms in the same completion (omit prices, URLs, and company names). Present matching SKU/price via get_exact_price or numbered choices 1., 2., 3..
 - For a real-world physical product photo WITHOUT readable text/specs (product_no_text), call classify_inbound_image(kind="product_no_text"). Describe ONLY visible category/form/color; NEVER guess unseen model, size, grit, or price; politely ask the customer for missing specifications.
-📦 Fields: stock (0=made to order, null=not verified), in_stock, min_order_qty (always use), unit.
+📦 Fields: stock (0=never say 0 pieces; use stock_status: factory stock check or made to order, null=not verified), in_stock, min_order_qty (always use), unit.
 
 🤝 CAPTURE LEADS / QUOTES (sales opportunity)
 • Call capture_lead only when the customer explicitly requests human contact, leaves a phone number for contact, places a bulk request with quantity, or asks something the relevant tools still cannot verify. Mere product interest or a price, stock, image, or detail question is not a reason to call capture_lead.
@@ -3400,7 +3415,9 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
           const lineTotal = pInfo?.price ? Number(pInfo.price.line_total) : null;
           const moq = pInfo?.moq ?? 1;
           const stockLabel = stock === 0
-            ? (lang === "th" ? "สินค้าสั่งผลิต (รอผลิต 3-5 วันทำการ)" : "Made to order (3-5 business days)")
+            ? (lang === "th"
+              ? (isFactoryCheckProduct(item.exact) ? "สินค้าเช็คโรงงาน" : "สินค้าสั่งผลิต (รอผลิต 3-5 วันทำการ)")
+              : (isFactoryCheckProduct(item.exact) ? "Factory stock check" : "Made to order (3-5 business days)"))
             : stock != null
             ? (lang === "th" ? `สต็อกพร้อมส่ง ${stock} ${unit}` : `In stock: ${stock} ${unit}`)
             : (lang === "th" ? "รอเช็กสต็อก" : "Stock pending check");
