@@ -33,7 +33,7 @@ import {
   isStandaloneUrgencyFollowup,
 } from "../supabase/functions/_shared/critical-company-info.mjs";
 import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
-import { guidedCatalogQuery } from "../supabase/functions/_shared/guided-product-selection.mjs";
+import { guidedCatalogQuery, guidedExactProductAnswer, withVerifiedZeroStockLabel } from "../supabase/functions/_shared/guided-product-selection.mjs";
 import { normalizeProductSearchQuery } from "../supabase/functions/_shared/product-selection.mjs";
 
 const vec1536 = (val = 0.01) => Array.from({ length: 1536 }, () => val);
@@ -668,5 +668,66 @@ describe("10. Customer contact intake (bare phone/name) & anti-parrot (MyMay^_^)
       }),
       true,
     );
+  });
+});
+
+describe("11. Zero-stock status wording (Montree BKK-9-3553812-DR)", () => {
+  it("reports factory check for supplier items and made-to-order for in-house items without saying 0 ชิ้น", () => {
+    const supplierProduct = {
+      sku: "BKK-9-3553812-DR",
+      name_th: "14นิ้ว 355x38x127 เบอร์46-80 หินเจียรทรงราบ สีชมพู",
+      unit: "ชิ้น",
+      min_order_qty: 1,
+      stock: 0,
+      spec: { is_supplier_item: true, supplier_stock_mode: "inquire_only", supplier_code: "bkkgrinding" },
+    };
+    const inhouseProduct = {
+      sku: "2020006681",
+      name_th: 'กระดาษทรายกลมสักหลาด PS33 5" #180',
+      unit: "ชิ้น",
+      min_order_qty: 100,
+      stock: 0,
+    };
+    const pricedSupplier = { ok: true, exact_match: true, sku: supplierProduct.sku, quantity: 1, unit_price: 1800, line_total: 1800 };
+    const pricedInhouse = { ok: true, exact_match: true, sku: inhouseProduct.sku, quantity: 100, unit_price: 8.5, line_total: 850 };
+
+    const sNoQty = guidedExactProductAnswer(supplierProduct, null, pricedSupplier, "th");
+    assert.match(sNoQty, /\(สินค้าเช็คโรงงาน\)/);
+    assert.doesNotMatch(sNoQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const sWithQty = guidedExactProductAnswer(supplierProduct, 1, pricedSupplier, "th");
+    assert.match(sWithQty, /เป็นสินค้าเช็คโรงงานค่ะ/);
+    assert.doesNotMatch(sWithQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const iNoQty = guidedExactProductAnswer(inhouseProduct, null, pricedInhouse, "th");
+    assert.match(iNoQty, /\(สินค้าสั่งผลิต\)/);
+    assert.doesNotMatch(iNoQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const iWithQty = guidedExactProductAnswer(inhouseProduct, 100, pricedInhouse, "th");
+    assert.match(iWithQty, /เป็นสินค้าสั่งผลิตค่ะ/);
+    assert.doesNotMatch(iWithQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const inStock = guidedExactProductAnswer({ ...inhouseProduct, stock: 800 }, 100, pricedInhouse, "th");
+    assert.match(inStock, /สต็อกที่ตรวจได้ 800 ชิ้น/);
+
+    const scrubbedSupplier = withVerifiedZeroStockLabel("พบสินค้าแล้วค่ะ สต็อกที่ตรวจได้ 0 ชิ้น (สินค้าสั่งผลิต)", supplierProduct, "th");
+    assert.match(scrubbedSupplier, /\(สินค้าเช็คโรงงาน\)/);
+    assert.doesNotMatch(scrubbedSupplier, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const scrubbedInhouse = withVerifiedZeroStockLabel("พบสินค้าแล้วค่ะ สต็อกคงเหลือ 0 ชิ้น", inhouseProduct, "th");
+    assert.match(scrubbedInhouse, /\(สินค้าสั่งผลิต\)/);
+    assert.doesNotMatch(scrubbedInhouse, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const supplierLedger = createFactLedger();
+    recordProductRows(supplierLedger, [supplierProduct]);
+    const supplierFallback = verifyAnswerAgainstLedger({ answer: "ราคา 999999 บาท", ledger: supplierLedger, lang: "th" }).fallbackAnswer;
+    assert.match(supplierFallback, /สินค้าเช็คโรงงาน/);
+    assert.doesNotMatch(supplierFallback, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const inhouseLedger = createFactLedger();
+    recordProductRows(inhouseLedger, [inhouseProduct]);
+    const inhouseFallback = verifyAnswerAgainstLedger({ answer: "ราคา 999999 บาท", ledger: inhouseLedger, lang: "th" }).fallbackAnswer;
+    assert.match(inhouseFallback, /สินค้าสั่งผลิต/);
+    assert.doesNotMatch(inhouseFallback, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
   });
 });

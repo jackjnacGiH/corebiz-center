@@ -1,6 +1,6 @@
 import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeProductSearchQuery, normalizeProductTypos, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
 import { formatProductOptions, numberedChoices, pendingProductQuestion, PRODUCT_OPTIONS_MENU_RE } from "./product-turn-context.mjs";
-import { computeAvailableStock } from "./fact-ledger.mjs";
+import { computeAvailableStock, isFactoryCheckProduct, zeroStockStatusLabel } from "./fact-ledger.mjs";
 import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
 
 const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -141,7 +141,7 @@ function nextCatalogPage(query, history) {
   }
   const firstOption = /^1\.\s+(.+)$/mu.exec(offer.content)?.[1] ?? "";
   const cleanedOption = firstOption
-    .replace(/\s*·\s*(?:สินค้าสั่งผลิต|made to order)\s*$/iu, "")
+    .replace(/\s*·\s*(?:สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|made to order|factory stock check)\s*$/iu, "")
     .replace(/\s*\(SKU\s+[^)]+\)\s*$/iu, "")
     .trim();
   const rawCatalogQuery = /^(.+?)\s*#\s*\d{1,5}[A-Z]?\s*$/iu.exec(cleanedOption)?.[1]?.trim() || cleanedOption;
@@ -356,8 +356,11 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
   const unit = clean(product.unit) || (lang === "th" ? "ชิ้น" : "piece");
   const rawStock = computeAvailableStock(product);
   const stock = rawStock == null ? NaN : rawStock;
+  const zeroLabel = zeroStockStatusLabel(product, lang);
   const stockText = Number.isFinite(stock)
-    ? lang === "th" ? `สต็อกที่ตรวจได้ ${stock} ${unit}${stock === 0 ? " (สินค้าสั่งผลิต)" : ""}` : `Current stock: ${stock} ${unit}${stock === 0 ? " (made to order / สินค้าสั่งผลิต)" : ""}`
+    ? (stock === 0
+      ? `(${zeroLabel})`
+      : (lang === "th" ? `สต็อกที่ตรวจได้ ${stock} ${unit}` : `Current stock: ${stock} ${unit}`))
     : "";
   const minimum = Math.max(1, Math.ceil(Number(product.min_order_qty) || 1));
   const pricedQuantity = quantity == null || quantity < minimum ? minimum : quantity;
@@ -377,8 +380,8 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
       ? quoteSelectedItemOnly ? "ให้เอยทำใบเสนอราคาเฉพาะรายการนี้เลยไหมคะ" : "ให้เอยทำใบเสนอราคาให้เลยไหมคะ"
       : quoteSelectedItemOnly ? "Would you like a quotation for this item only?" : "Would you like a quotation?";
     return lang === "th"
-      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็นสินค้าสั่งผลิตค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
-      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
+      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็น${zeroLabel}ค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
+      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stock === 0 ? `${name} is ${zeroLabel}.` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
   }
   if (quantity != null) return lang === "th"
     ? `รับจำนวน ${quantity} ${unit} สำหรับ ${displayName} (SKU ${sku}) แล้วค่ะ${stockText ? ` ${stockText}` : ""} แต่ยังตรวจราคาปัจจุบันจากระบบไม่ได้ จึงยังยืนยันยอดและออกใบเสนอราคาไม่ได้ค่ะ`
@@ -403,15 +406,23 @@ export function withQuoteQuickReplies(answer, lang = "th") {
     : "1. Request a quotation\n2. No quotation"}`;
 }
 
-/** Only label a product made-to-order when the current lookup verified zero stock. */
+/** Only label a product made-to-order / factory-check when the current lookup verified zero stock. */
 export function withVerifiedZeroStockLabel(answer, product, lang = "th") {
   const rawStock = computeAvailableStock(product);
   const stock = rawStock == null ? NaN : rawStock;
-  const text = String(answer ?? "");
-  if (stock !== 0 || /สินค้าสั่งผลิต|made.to.order/iu.test(text)) return text;
+  if (stock !== 0) return String(answer ?? "");
+  const zeroLabel = zeroStockStatusLabel(product, lang);
+  const factoryCheck = isFactoryCheckProduct(product);
+  let text = String(answer ?? "")
+    .replace(/สต็อก(?:ที่ตรวจได้|คงเหลือ|พร้อมส่ง)?\s*[:：]?\s*0\s*[ก-๙a-zA-Z.]*(?:\s*\((?:สินค้าสั่งผลิต|สินค้าเช็คโรงงาน)\))?/giu, `(${zeroLabel})`)
+    .replace(/(?:Current|Available)\s+stock\s*[:：]?\s*0\s*[a-zA-Z.]*(?:\s*\([^)]*\))?/giu, `(${zeroLabel})`);
+  if (factoryCheck && lang === "th") {
+    text = text.replace(/สินค้าสั่งผลิต/gu, "สินค้าเช็คโรงงาน");
+  }
+  if (/สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|made.to.order|factory.stock.check/iu.test(text)) return text;
   const name = clean(lang === "th" ? product.name_th || product.name_en : product.name_en || product.name_th);
   if (!name) return text;
-  return `${text.trimEnd()}\n${lang === "th" ? `${name} เป็นสินค้าสั่งผลิตค่ะ` : `${name} is made to order (สินค้าสั่งผลิต).`}`;
+  return `${text.trimEnd()}\n${lang === "th" ? `${name} เป็น${zeroLabel}ค่ะ` : `${name} is ${zeroLabel}.`}`;
 }
 
 const SHORT_QUOTE_CONSENT_RE = /^(?:เอา|ได้|ตกลง|ทำ|ทํา|จัด|โอเค|ต้องการ|yes|please do)(?:เลย)?(?:ครับ|ค่ะ|คะ|ด้วย)?[.!\s]*$/iu;
