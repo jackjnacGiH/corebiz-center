@@ -16,6 +16,7 @@ import {
   buildShowcaseMatrix,
   extractProductBullets,
   formatGroupVariantHeading,
+  isBkkModelDropdownPilot,
   resolveProductOptionPicker,
   shouldShowShowcaseInfographic,
   shouldUseFullWidthGroupLayout,
@@ -171,7 +172,7 @@ export default function GroupShowcase({
   guideSlot?: ReactNode;
 }) {
   const { add } = useCartActions();
-  const variants = useMemo(() => sortShowcaseVariants(products), [products]);
+  const variants = useMemo(() => sortShowcaseVariants(products, group.id), [products, group.id]);
   const matrix = useMemo(
     () => buildShowcaseMatrix(variants, showcase.gritStages),
     [variants, showcase.gritStages],
@@ -599,7 +600,7 @@ export default function GroupShowcase({
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 tracking-tight leading-snug">
-              {formatGroupVariantHeading(p.name_th)}
+              {isBkkModelDropdownPilot(group.id) ? formatGroupVariantHeading(p.name_th) : p.name_th}
             </h2>
             <p className="mt-1 text-xs text-neutral-500">
               {p.name_en ? `${p.name_en} · ` : ""}

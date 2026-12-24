@@ -71,6 +71,19 @@ export const PILOT_FULLWIDTH_TABLE_GROUP_IDS = new Set<string>([
   "de326d50-ec6b-46b7-bce9-43d255f447e7", // ตะไบเพชร Diamond Tapered File
 ]);
 
+// Reversible pilot flag for BKK single-size multi-model groups: promotes model token
+// (e.g. W-46, W-60, W-80) into the size/model dropdown alongside true per-SKU grit.
+const ENABLE_BKK_MODEL_DROPDOWN_ALL_GROUPS = false;
+const PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS = new Set<string>([
+  "a3cb5791-b9df-4110-8b0f-96d10ef25b31", // 10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว W-46/W-60/W-80
+]);
+
+export function isBkkModelDropdownPilot(groupId?: string | null): boolean {
+  if (ENABLE_BKK_MODEL_DROPDOWN_ALL_GROUPS) return true;
+  if (!groupId) return false;
+  return PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.has(groupId);
+}
+
 export function shouldUseFullWidthGroupLayout(
   groupId: string,
   sizeCount: number,
@@ -265,6 +278,7 @@ function extractModelCodeLabel(
 
 const GRIT_RANGE_TOKEN_RE =
   /\s*(?:#\s*\d{1,4}\s*[-–/]\s*#?\s*\d{1,4}(?:\s*[-–/]\s*#?\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*[-–/]\s*\d{1,4}(?:\s*[-–/]\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*และ\s*\d{1,4})/gu;
+const TRAILING_SINGLE_GRIT_RE = /\s+เบอร์\s*\d{1,4}[A-Za-z0-9]*\s*$/u;
 
 function stripGritRangeTokens(raw: string): string {
   return raw.replace(GRIT_RANGE_TOKEN_RE, " ").replace(/\s+/g, " ").trim();
@@ -272,19 +286,27 @@ function stripGritRangeTokens(raw: string): string {
 
 /**
  * Strips embedded grit-range spans (e.g. `เบอร์ 46-80`, `เบอร์46 และ 100`, `เบอร์ 46/60/80`)
- * from a variant heading shown on `/g/[id]` while preserving single-grit labels like `เบอร์ 60`.
+ * and, by default, trailing redundant single-grit suffixes (`เบอร์ 60`) from a variant
+ * heading shown on `/g/[id]`.
  */
-export function formatGroupVariantHeading(nameTh: string | null | undefined): string {
+export function formatGroupVariantHeading(
+  nameTh: string | null | undefined,
+  opts?: { stripTrailingSingleGrit?: boolean },
+): string {
   if (!nameTh) return "";
-  return stripGritRangeTokens(nameTh);
+  let cleaned = stripGritRangeTokens(nameTh);
+  if (opts?.stripTrailingSingleGrit !== false) {
+    cleaned = cleaned.replace(TRAILING_SINGLE_GRIT_RE, "").trim();
+  }
+  return cleaned;
 }
 
-function extractGritFromText(raw: string): number | null {
+function extractGritFromText(raw: string, stripRanges = false): number | null {
   if (!raw) return null;
-  const cleaned = stripGritRangeTokens(raw);
+  const cleaned = stripRanges ? stripGritRangeTokens(raw) : raw;
   const m = cleaned.match(/#\s*(\d{1,4})\b/);
   if (m) return Number(m[1]);
-  const mThai = cleaned.match(/เบอร์\s*(\d{1,4})(?:\b|[A-Za-z])/);
+  const mThai = cleaned.match(stripRanges ? /เบอร์\s*(\d{1,4})(?:\b|[A-Za-z])/ : /เบอร์\s*(\d{1,4})\b/);
   if (mThai) return Number(mThai[1]);
   return null;
 }
@@ -347,6 +369,7 @@ function extractVariantTypeFromText(raw: string): string | undefined {
  */
 export function parseVariantAttributes(
   p: Pick<SProduct, "name_th" | "name_en"> & { group_name?: string | null; spec?: SProduct["spec"] },
+  opts?: { accurateGritFromSpec?: boolean },
 ): {
   size: string;
   sizeLabel: string;
@@ -365,7 +388,10 @@ export function parseVariantAttributes(
     extractSizeFromText(th) ??
     extractSizeFromText(en) ??
     grpSingleSize ?? { size: "มาตรฐาน", sizeLabel: "มาตรฐาน" };
-  const rawGrit = extractGritFromText(th) ?? extractGritFromSpec(p.spec) ?? extractGritFromText(en);
+  const accurate = Boolean(opts?.accurateGritFromSpec);
+  const rawGrit = accurate
+    ? extractGritFromText(th, true) ?? extractGritFromSpec(p.spec) ?? extractGritFromText(en, true)
+    : extractGritFromText(th, false) ?? extractGritFromText(en, false);
   const density = extractDensityFromText(th) ?? extractDensityFromText(en);
   const color = extractColorFromText(th) ?? extractColorFromText(en);
   const variantType = extractVariantTypeFromText(th) ?? extractVariantTypeFromText(en);
@@ -408,7 +434,8 @@ function sizeSortTuple(size: string): number[] {
   }
   const firstNum = size.match(/(\d+(?:\.\d+)?)/);
   if (firstNum) {
-    return [5, Number(firstNum[1]), 0, 0];
+    const modelSuffixNum = size.match(/\([^)]*?(\d+)[^)]*\)$/);
+    return [5, Number(firstNum[1]), modelSuffixNum ? Number(modelSuffixNum[1]) : 0, 0];
   }
   return [9, Number.MAX_SAFE_INTEGER, 0, 0];
 }
@@ -436,10 +463,14 @@ function hasMatrixCollisions(items: ParsedGroupVariant[]): boolean {
  * Sorts group variants cleanly across all 76 product groups and guarantees ZERO
  * `(size, rowKey)` collisions so every SKU is always selectable and placed in the matrix.
  */
-export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[] {
+export function sortShowcaseVariants(
+  products: SProduct[],
+  groupId?: string | null,
+): ParsedGroupVariant[] {
+  const pilotMode = isBkkModelDropdownPilot(groupId);
   const parsed = products.map((product) => ({
     product,
-    ...parseVariantAttributes(product),
+    ...parseVariantAttributes(product, { accurateGritFromSpec: pilotMode }),
   }));
 
   const distinctGrits = new Set<number>();
@@ -560,6 +591,27 @@ export function sortShowcaseVariants(products: SProduct[]): ParsedGroupVariant[]
         const modelInfo = extractModelCodeLabel(v.product);
         v.size = modelInfo.size;
         v.sizeLabel = modelInfo.sizeLabel;
+      }
+    }
+  }
+
+  // Pilot single-size multi-model promotion: keep true grit rows (#46, #60, #80) while
+  // differentiating size/model selector options as e.g. 10" (W-46), 10" (W-60), 10" (W-80).
+  if (pilotMode && variants.length > 1) {
+    const distinctBaseSizes = new Set(variants.map((v) => v.size));
+    if (distinctBaseSizes.size === 1) {
+      const modelTokens = variants.map((v) => extractModelToken(v.product));
+      if (modelTokens.every((t): t is string => Boolean(t)) && new Set(modelTokens).size === variants.length) {
+        variants.forEach((v, idx) => {
+          const token = modelTokens[idx];
+          if (v.size === "มาตรฐาน") {
+            v.size = token;
+            v.sizeLabel = token;
+          } else {
+            v.size = `${v.size} (${token})`;
+            v.sizeLabel = `${v.sizeLabel} (${token})`;
+          }
+        });
       }
     }
   }
@@ -687,7 +739,7 @@ function inferDiscInches(title: string, sizes: string[]): number | null {
 }
 
 function buildContext(group: SGroup, products: SProduct[]): { ctx: FamilyBuildContext; sizes: string[] } {
-  const variants = sortShowcaseVariants(products);
+  const variants = sortShowcaseVariants(products, group.id);
   const sizes = Array.from(new Set(variants.map((v) => v.size))).sort(compareSizeKeys);
   const sizeLabels = Array.from(new Set(variants.map((v) => v.sizeLabel || v.size)));
   const grits = Array.from(new Set(variants.filter((v) => v.hasGrit).map((v) => v.grit))).sort((a, b) => a - b);

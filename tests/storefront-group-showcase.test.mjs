@@ -816,8 +816,13 @@ test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and 
   assert.ok(smallSizeSpec && smallSizeSpec.value.includes('3 มม.'), `Expected small list, got ${smallSizeSpec?.value}`);
 });
 
-test('BKK grit-range titles (เบอร์ 46-80) parse per-SKU grit from spec/name_en without fake size collisions and strip range from heading', () => {
+test('BKK pilot group (a3cb5791) labels size+model dropdown and preserves accurate grit; non-pilot keeps legacy parsing (zero drift)', () => {
   const gs = loadGroupShowcase();
+  const PILOT_ID = 'a3cb5791-b9df-4110-8b0f-96d10ef25b31';
+
+  assert.equal(gs.isBkkModelDropdownPilot(PILOT_ID), true);
+  assert.equal(gs.isBkkModelDropdownPilot('other-group'), false);
+  assert.equal(gs.isBkkModelDropdownPilot(null), false);
 
   const wProducts = [
     {
@@ -855,65 +860,109 @@ test('BKK grit-range titles (เบอร์ 46-80) parse per-SKU grit from spec
     },
   ];
 
-  const sorted = gs.sortShowcaseVariants(wProducts);
-  assert.equal(sorted.length, 3);
+  // Pilot group promotes W-46 / W-60 / W-80 into sizeLabel while keeping true #46 / #60 / #80 grit rows
+  const pilotSorted = gs.sortShowcaseVariants(wProducts, PILOT_ID);
+  assert.equal(pilotSorted.length, 3);
   assert.deepEqual(
-    sorted.map((v) => [v.product.sku, v.size, v.rowLabel, v.grit]),
+    pilotSorted.map((v) => [v.product.sku, v.sizeLabel, v.rowLabel, v.grit]),
     [
-      ['BKK-9-2552531-W-46', '10', '#46', 46],
-      ['BKK-9-2552531-W-60', '10', '#60', 60],
-      ['BKK-9-2552531-W-80', '10', '#80', 80],
+      ['BKK-9-2552531-W-46', '10" (W-46)', '#46', 46],
+      ['BKK-9-2552531-W-60', '10" (W-60)', '#60', 60],
+      ['BKK-9-2552531-W-80', '10" (W-80)', '#80', 80],
     ],
   );
 
   const wGroupShowcase = gs.getGroupShowcase(
-    { id: 'a3cb5791-b9df-4110-8b0f-96d10ef25b31', name: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว', cover_image: null, description: null },
+    { id: PILOT_ID, name: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว', cover_image: null, description: null },
     wProducts,
   );
   const wGritSpec = wGroupShowcase.quickSpecs.find((q) => q.label === 'ช่วงเบอร์');
   assert.ok(wGritSpec && wGritSpec.value === '#46 → #80', `Expected ช่วงเบอร์ #46 → #80, got ${JSON.stringify(wGritSpec)}`);
+  const wSizeSpec = wGroupShowcase.quickSpecs.find((q) => q.label === 'ช่วงขนาด');
+  assert.ok(
+    wSizeSpec &&
+      wSizeSpec.value.includes('10" (W-46)') &&
+      wSizeSpec.value.includes('10" (W-60)') &&
+      wSizeSpec.value.includes('10" (W-80)'),
+    `Expected ช่วงขนาด with 10" (W-46/60/80), got ${JSON.stringify(wSizeSpec)}`,
+  );
 
-  // Alphanumeric bond suffixes inside name_th / spec.attributes
-  const alphaVariants = gs.sortShowcaseVariants([
-    {
-      id: 'a1',
-      sku: 'BKK-9-4052515-G-80JK10',
-      name_th: '16 นิ้ว 405x25x152.4 มิล. เบอร์60-120 หินเจียรราบ สีเขียว เบอร์ 80JK10',
-      name_en: 'Grinding Wheels Phoenix 405x25x152.4 #80 9-4052515-G-80JK10',
-      brand: 'Phoenix',
-      price: 1000,
-      unit: 'ชิ้น',
-      spec: { attributes: { 'ความละเอียด(เบอร์)': '80JK10' } },
-    },
-    {
-      id: 'a2',
-      sku: 'BKK-9-1806431-DA-100k6',
-      name_th: '7 นิ้ว 180x6.4x31.75 เบอร์46-120 หินเจียรราบ สีฟ้า เบอร์ 100k6',
-      name_en: 'Grinding Wheels Phoenix 180x6.4x31.75 #100 9-1806431-DA-100k6',
-      brand: 'Phoenix',
-      price: 1000,
-      unit: 'ชิ้น',
-      spec: { attributes: { 'ความละเอียด(เบอร์)': '100k6' } },
-    },
-  ]);
+  // Non-pilot group preserves legacy pre-50976d7 parsing behavior (zero drift on other 316 groups)
+  const nonPilotLegacy = gs.sortShowcaseVariants(
+    [
+      {
+        id: 'np1',
+        sku: 'BKK-LEGACY-1',
+        name_th: 'แผ่นเจียร 4 นิ้ว เบอร์ 60',
+        name_en: 'Grinding Disc 4" #60',
+        brand: 'Phoenix',
+        price: 100,
+        unit: 'ใบ',
+        spec: { attributes: { 'ความละเอียด(เบอร์)': '80' } }, // should NOT override name_th on non-pilot
+      },
+      {
+        id: 'np2',
+        sku: 'BKK-LEGACY-2',
+        name_th: 'แผ่นเจียร 4 นิ้ว เบอร์ 120',
+        name_en: 'Grinding Disc 4" #120',
+        brand: 'Phoenix',
+        price: 100,
+        unit: 'ใบ',
+        spec: { attributes: { 'ความละเอียด(เบอร์)': '120' } },
+      },
+    ],
+    'other-group',
+  );
+  assert.deepEqual(
+    nonPilotLegacy.map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['4"', 60, '#60'],
+      ['4"', 120, '#120'],
+    ],
+  );
+
+  // Alphanumeric bond suffixes inside name_th / spec.attributes under pilot mode
+  const alphaVariants = gs.sortShowcaseVariants(
+    [
+      {
+        id: 'a1',
+        sku: 'BKK-9-4052515-G-80JK10',
+        name_th: '16 นิ้ว 405x25x152.4 มิล. เบอร์60-120 หินเจียรราบ สีเขียว เบอร์ 80JK10',
+        name_en: 'Grinding Wheels Phoenix 405x25x152.4 #80 9-4052515-G-80JK10',
+        brand: 'Phoenix',
+        price: 1000,
+        unit: 'ชิ้น',
+        spec: { attributes: { 'ความละเอียด(เบอร์)': '80JK10' } },
+      },
+      {
+        id: 'a2',
+        sku: 'BKK-9-1806431-DA-100k6',
+        name_th: '7 นิ้ว 180x6.4x31.75 เบอร์46-120 หินเจียรราบ สีฟ้า เบอร์ 100k6',
+        name_en: 'Grinding Wheels Phoenix 180x6.4x31.75 #100 9-1806431-DA-100k6',
+        brand: 'Phoenix',
+        price: 1000,
+        unit: 'ชิ้น',
+        spec: { attributes: { 'ความละเอียด(เบอร์)': '100k6' } },
+      },
+    ],
+    PILOT_ID,
+  );
   assert.equal(alphaVariants.find((v) => v.product.sku === 'BKK-9-4052515-G-80JK10')?.grit, 80);
   assert.equal(alphaVariants.find((v) => v.product.sku === 'BKK-9-1806431-DA-100k6')?.grit, 100);
 
-  // Heading formatter strips range tokens while preserving single-grit titles
-  assert.equal(
-    gs.formatGroupVariantHeading('10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว'),
-    '10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว',
-  );
-  assert.equal(
-    gs.formatGroupVariantHeading('10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว เบอร์ 60'),
-    '10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว เบอร์ 60',
-  );
+  // Heading formatter strips range tokens AND trailing redundant single-grit suffix so W-46/60/80 match
+  for (const product of wProducts) {
+    assert.equal(
+      gs.formatGroupVariantHeading(product.name_th),
+      '10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว',
+    );
+  }
   assert.equal(
     gs.formatGroupVariantHeading('14 นิ้ว 355x38x127 เบอร์46 และ 100 หินเจียรราบ สีฟ้า'),
     '14 นิ้ว 355x38x127 หินเจียรราบ สีฟ้า',
   );
   assert.equal(
-    gs.formatGroupVariantHeading('กระดาษทรายกลม 5 นิ้ว เบอร์ 120'),
+    gs.formatGroupVariantHeading('กระดาษทรายกลม 5 นิ้ว เบอร์ 120', { stripTrailingSingleGrit: false }),
     'กระดาษทรายกลม 5 นิ้ว เบอร์ 120',
   );
 });
