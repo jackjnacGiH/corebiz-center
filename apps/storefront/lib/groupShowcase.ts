@@ -187,6 +187,30 @@ export const PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS = new Set<string>([
   "e8c93e9f-9d33-471f-b359-2a1635339c9d", // 8X1" 205x20x31.75 หินเจียรสีส้มทรงราบ (2 SKUs)
   "f9527692-1a56-4549-87f6-8f815af2eac0", // 7 นิ้ว 180x20x31.75 มิล หินเจียราบ สีส้ม (2 SKUs)
   "fa39d298-eb1d-499c-a0a8-aa48c1148949", // 7 นิ้ว 180x6.4x31.75 หินเจียรราบ สีฟ้า (6 SKUs)
+  // Subgroup 1B (1 BKK 5-digit grit group)
+  "9eb6bf78-2504-4ba8-b4b5-d6e250e3ce55", // ครีมขัดเพชร รุ่น Best Diamond (#200-#60000)
+  // Subgroup 1C (3 BKK DB-fixed grit-range groups)
+  "144e6a51-c649-408d-a2c2-cb0d509b81c8", // 12นิ้ว 305x32x127 หินเจียรราบ สีฟ้า
+  "1d447a05-dc03-457b-bcbf-cc8e717deb79", // 3 นิ้ว 75x13x31.75 มิล หินเจียรราบ สีส้ม
+  "c3d5e90b-d616-4fa1-8921-a09d8da81be3", // ผงเพชร
+  // Part 2A (6 clean non-range BKK grit groups)
+  "0f8b3df4-38a4-4cf1-8beb-64b264ebc170", // 14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู
+  "26d996b8-cbae-41f7-bb01-fc30a20e1d95", // 5 นิ้ว 125x25x31.75 หินเจียรราบ สีขาว
+  "963386a4-a8b5-41d3-8eb8-4b81606f4459", // 6นิ้ว 150x13x31.75 หินเจียรราบ สีขาว
+  "fd5fa743-d756-427e-b712-969b1570c773", // 7นิ้ว 180x50x31.75 หินเจียรราบ สีขาว
+  "8621ae47-676d-475c-aab6-4dd831521613", // 10 นิ้ว 250x25x32 มิล. หินเจียรราบ สีเขียว
+  "165ef566-46ed-403e-964a-be74ecec0711", // แปรงทองเหลือง UHT30
+  // Part 2B-grit (4 BKK grit groups)
+  "ab50df6f-26f6-4085-80fb-16d8c88c7c70", // ตะไบเพชรแบน PF-101 รุ่น Best Diamond (บรรจุ 1 ชิ้น)
+  "f59a2fcc-440b-4369-9305-a307eeb07d15", // ตะไบเพชรแบน PF-201 รุ่น Best Diamond
+  "a573889c-ddaa-4005-b5e3-198be7d2f6bc", // ครีมขัดเงา Best Diamond
+  "da0542d9-28ba-4fcc-8ab7-72aec95218ba", // 10 นิ้ว 255x25x76.2 หินเจียรราบ เบอร์ 60 สีขาว/ส้ม
+  // Part 3A (5 newly created BKK grit groups)
+  "761d97ce-5170-4650-a35f-e660df9dccd3", // 7 นิ้ว 180x6x31.75 หินเจียรราบ สีเทา (32A-46/100)
+  "6eceb92d-cbc0-49d1-8c94-7186b71dfad0", // ตะไบเพชรท้องปลิง PF-102 (120..800)
+  "7dc7c256-3d52-48fd-9e1a-769f21101160", // ตะไบเพชรกลม PF-103 (120..600)
+  "0c9c3a72-1a00-4cff-832b-42c2e44b82a9", // ตะไบเพชร PF-20 (5 ชิ้น/ชุด) (100/120-CN)
+  "3b51aefd-9a27-4336-b956-bb6494d4b196", // 12นิ้ว 305x38x127 หินเจียรราบ สีฟ้า (D46J5-46/60/80)
 ]);
 
 export function isBkkModelDropdownPilot(groupId?: string | null): boolean {
@@ -379,9 +403,15 @@ function extractModelToken(product: Pick<SProduct, "name_th" | "name_en">): stri
 function extractPilotModelToken(
   product: Pick<SProduct, "sku" | "name_th" | "name_en">,
 ): string | null {
-  const m = product.sku.trim().match(/^BKK-\d+-\d+-(.+)$/i);
-  if (m) {
-    const token = m[1].replace(/^-+/, "").trim();
+  const sku = product.sku.trim();
+  const mStd = sku.match(/^BKK-\d+-\d+-(.+)$/i);
+  if (mStd) {
+    const token = mStd[1].replace(/^-+/, "").trim();
+    if (token) return token;
+  }
+  const mNamed = sku.match(/^BKK-\d+-((?:PF|PDR|MCP|PL|UHT\d+)-.+)$/i);
+  if (mNamed) {
+    const token = mNamed[1].trim();
     if (token) return token;
   }
   return extractModelToken(product);
@@ -410,11 +440,15 @@ function extractModelCodeLabel(
 }
 
 const GRIT_RANGE_TOKEN_RE =
-  /\s*(?:#\s*\d{1,4}\s*[-–/]\s*#?\s*\d{1,4}(?:\s*[-–/]\s*#?\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*[-–/]\s*\d{1,4}(?:\s*[-–/]\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*และ\s*\d{1,4})/gu;
-const TRAILING_SINGLE_GRIT_RE = /\s+เบอร์\s*\d{1,4}[A-Za-z0-9]*\s*$/u;
+  /\s*(?:#\s*\d{1,5}(?:,\d{3})?\s*[-–/]\s*#?\s*\d{1,5}(?:,\d{3})?(?:\s*[-–/]\s*#?\s*\d{1,5}(?:,\d{3})?)*|เบอร์\s*\d{1,5}(?:,\d{3})?\s*[-–/]\s*\d{1,5}(?:,\d{3})?(?:\s*[-–/]\s*\d{1,5}(?:,\d{3})?)*|เบอร์\s*\d{1,5}(?:,\d{3})?\s*และ\s*\d{1,5}(?:,\d{3})?)/gu;
+const TRAILING_SINGLE_GRIT_RE = /\s+เบอร์\s*\d{1,6}[A-Za-z0-9]*\s*$/u;
 
 function stripGritRangeTokens(raw: string): string {
-  return raw.replace(GRIT_RANGE_TOKEN_RE, " ").replace(/\s+/g, " ").trim();
+  return raw
+    .replace(GRIT_RANGE_TOKEN_RE, " ")
+    .replace(/\s*\(\s*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
@@ -437,29 +471,36 @@ export function formatGroupVariantHeading(
 function extractGritFromText(raw: string, stripRanges = false): number | null {
   if (!raw) return null;
   const cleaned = stripRanges ? stripGritRangeTokens(raw) : raw;
-  const m = cleaned.match(/#\s*(\d{1,4})\b/);
+  const m = cleaned.match(stripRanges ? /#\s*(\d{1,6})\b/ : /#\s*(\d{1,4})\b/);
   if (m) return Number(m[1]);
-  const mThai = cleaned.match(stripRanges ? /เบอร์\s*(\d{1,4})(?:\b|[A-Za-z])/ : /เบอร์\s*(\d{1,4})\b/);
+  const mThai = cleaned.match(stripRanges ? /เบอร์\s*(\d{1,6})(?:\b|[A-Za-z])/ : /เบอร์\s*(\d{1,4})\b/);
   if (mThai) return Number(mThai[1]);
   return null;
 }
 
-function extractGritFromSpec(spec: SProduct["spec"] | undefined): number | null {
+function extractGritFromSpec(
+  spec: SProduct["spec"] | undefined,
+  allowHighGrit = false,
+): number | null {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return null;
   const attrs = (spec as Record<string, unknown>).attributes;
   if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return null;
   const attrsRec = attrs as Record<string, unknown>;
+  const maxGrit = allowHighGrit ? 100000 : 9999;
   for (const key of ["ความละเอียด(เบอร์)", "เบอร์"]) {
     const rawVal = attrsRec[key];
-    if (typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal >= 0 && rawVal <= 9999) {
+    if (typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal >= 0 && rawVal <= maxGrit) {
       return Math.trunc(rawVal);
     }
     if (typeof rawVal !== "string") continue;
     const val = rawVal.trim();
     if (!val) continue;
     if (/\d+\s*[-–/]\s*\d+|\d+\s*และ\s*\d+/.test(val)) continue;
-    const m = val.match(/^#?\s*(\d{1,4})(?:\b|[A-Za-z])/);
-    if (m) return Number(m[1]);
+    const m = val.match(allowHighGrit ? /^#?\s*(\d{1,6})(?:\b|[A-Za-z])/ : /^#?\s*(\d{1,4})(?:\b|[A-Za-z])/);
+    if (m) {
+      const n = Number(m[1]);
+      if (n <= maxGrit) return n;
+    }
   }
   return null;
 }
@@ -526,7 +567,7 @@ export function parseVariantAttributes(
     extractSizeFromText(en, accurate) ??
     grpSingleSize ?? { size: "มาตรฐาน", sizeLabel: "มาตรฐาน" };
   const rawGrit = accurate
-    ? extractGritFromText(th, true) ?? extractGritFromSpec(p.spec) ?? extractGritFromText(en, true)
+    ? extractGritFromText(th, true) ?? extractGritFromSpec(p.spec, true) ?? extractGritFromText(en, true)
     : extractGritFromText(th, false) ?? extractGritFromText(en, false);
   const density = extractDensityFromText(th) ?? extractDensityFromText(en);
   const color = extractColorFromText(th) ?? extractColorFromText(en);
@@ -535,7 +576,7 @@ export function parseVariantAttributes(
   return {
     size: sizeInfo.size,
     sizeLabel: sizeInfo.sizeLabel,
-    grit: rawGrit !== null ? rawGrit : 9999,
+    grit: rawGrit !== null ? rawGrit : accurate ? 999999 : 9999,
     hasGrit: rawGrit !== null,
     density,
     color,
@@ -544,7 +585,7 @@ export function parseVariantAttributes(
 }
 
 function extractTrailingModelNumber(size: string): number {
-  const afterHyphen = size.match(/\([^)]*-(\d+)[^-)]*\)$/);
+  const afterHyphen = size.match(/\([^)]*-[^\d)]*(\d+)[^-)]*\)$/);
   if (afterHyphen) return Number(afterHyphen[1]);
   const fallback = size.match(/\([^)]*(\d+)[^0-9)]*\)$/);
   return fallback ? Number(fallback[1]) : 0;
@@ -575,6 +616,16 @@ function sizeSortTuple(size: string): number[] {
   const m2d = size.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm/i);
   if (m2d) {
     return [4, Number(m2d[1]), Number(m2d[2]), modelNum, 0];
+  }
+  // Bare model codes without parentheses (e.g. PF-101-เบอร์120, PF-20-100-CN, PDR-60000, MCP-5000)
+  if (/^[A-Za-z][A-Za-z0-9]*-/.test(size)) {
+    const parts = size.split("-");
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      const dm = parts[i].match(/(\d+)/);
+      if (dm) {
+        return [5, Number(dm[1]), 0, 0, 0];
+      }
+    }
   }
   const firstNum = size.match(/(\d+(?:\.\d+)?)/);
   if (firstNum) {
@@ -657,7 +708,7 @@ export function sortShowcaseVariants(
       rowKey = item.hasGrit ? `dg:${item.density}:${item.grit}` : `density:${item.density}`;
       rowLabel = item.hasGrit ? `${item.density} #${item.grit}` : item.density;
       rowSubLabel = DENSITY_SHORT_LABEL[item.density];
-      rowSortValue = dNum * 10000 + (item.hasGrit ? item.grit : 9999);
+      rowSortValue = dNum * 10000 + (item.hasGrit ? item.grit : pilotMode ? 999999 : 9999);
     } else if (item.hasGrit) {
       rowKey = `grit:${item.grit}`;
       rowLabel = `#${item.grit}`;
@@ -667,7 +718,7 @@ export function sortShowcaseVariants(
       const fallback = item.color ?? item.variantType ?? item.density ?? item.product.sku;
       rowKey = `attr:${fallback}`;
       rowLabel = fallback;
-      rowSortValue = 9999;
+      rowSortValue = pilotMode ? 999999 : 9999;
     }
 
     return {
