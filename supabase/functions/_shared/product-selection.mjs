@@ -36,7 +36,8 @@ export function normalizeProductTypos(value) {
     .replace(/หลังกา+ว/giu, "หลังกาว")
     .replace(/(?:หลัง\s*)?สัก+ลาด/giu, (match) => (/^หลัง/u.test(match) ? "หลังสักหลาด" : "สักหลาด"))
     .replace(/\bMIKA\b/giu, "MIRKA")
-    .replace(/จาานราย/giu, "จานทราย");
+    .replace(/จาานราย/giu, "จานทราย")
+    .replace(/(?<![\p{L}\p{M}])ราา(?=(?:เดิม|เท่า|เหมือน|นี้|กี่|ประมาณ|ต่อ|ขาย|สินค้า|สุทธิ|\s|$|\d))/gu, "ราคา");
 }
 
 /** Customer-authored SKU tokens only; identity still requires an exact DB hit. */

@@ -1,6 +1,8 @@
 import {
+  extractExplicitProductSkus,
   extractModelCodes,
   normalizeProductSearchQuery,
+  normalizeProductTypos,
   productIdentitySearchText,
 } from "./product-selection.mjs";
 import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
@@ -33,7 +35,7 @@ const BARE_PRICE_ANSWER_RE = new RegExp(
 );
 
 const PRODUCT_PRICE_INTENT_RE = /(?:ราคาสินค้า|ราคาขาย|ราคาสุทธิ|ราคาต่อหน่วย|สินค้า.{0,40}ราคา|(?:selling|product|unit)\s+price)/iu;
-const GENERIC_PRICE_INTENT_RE = /(?:เช็ก|เช็ค|สอบถาม|ถาม|ดู|ขอ)?\s*ราคา|กี่บาท|เท่า(?:ไหร่|ไร)|ใบเสนอราคา|ส่วนลด|\bprice\b|\bhow\s+much\b|\bquote\b|\bquotation\b|\bdiscount\b/iu;
+const GENERIC_PRICE_INTENT_RE = /(?:เช็ก|เช็ค|สอบถาม|ถาม|ดู|ขอ)?\s*รา(?:ค)?า|กี่บาท|เท่า(?:ไหร่|ไร)|ใบเสนอราคา|ส่วนลด|\bprice\b|\bhow\s+much\b|\bquote\b|\bquotation\b|\bdiscount\b/iu;
 const NON_PRODUCT_MONEY_INTENT_RE = /(?:ค่าขนส่ง|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ชำระเงิน|แจ้งโอน|โอนเงิน|เลขบัญชี|ยอดเก็บเงิน|ยอด\s*COD|ยืนราคา|อายุ(?:ใบเสนอ)?ราคา|ใช้ได้(?:จน)?ถึง|\b(?:quotation|quote|price)\s+validity\b|\bshipping\s+(?:fee|cost|price)\b|\bdelivery\s+(?:fee|cost|price)\b|\bfreight\b|\bpayment\b|\bbank\s+transfer\b|\bCOD\b|\bfee\b)/iu;
 const NON_PRODUCT_MONEY_ANSWER_RE = /(?:ค่าขนส่ง|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ยอดชำระ|ยอดโอน|\bshipping\b|\bdelivery\b|\bfreight\b|\bpayment\b|\bbank\b|\bCOD\b|\bfee\b)/iu;
 const PRODUCT_PRICE_ANSWER_RE = /(?:ราคาสินค้า|ราคาขาย|ราคาสุทธิ|ราคาต่อหน่วย|ต่อชิ้น|ต่อแผ่น|ต่อกล่อง|(?:selling|product|unit)\s+price|per\s+(?:piece|sheet|box|set|roll|unit))/iu;
@@ -380,8 +382,8 @@ function exactPriceReply(results, lang, specialDiscount = null) {
       : result.sku;
     const unit = result.unit || (lang === "en" ? "unit" : "หน่วย");
     return lang === "en"
-      ? `${product}: THB ${formatMoney(result.unit_price)} per ${unit} for ${result.quantity} ${unit} (THB ${formatMoney(result.line_total)} total)`
-      : `${product}: ${formatMoney(result.unit_price)} บาท/${unit} สำหรับ ${result.quantity} ${unit} (รวม ${formatMoney(result.line_total)} บาท)`;
+      ? `${product}: THB ${formatMoney(result.unit_price)} per ${unit} for ${result.quantity} ${unit} (THB ${formatMoney(result.line_total)} total, excl. 7% VAT)`
+      : `${product}: ${formatMoney(result.unit_price)} บาท/${unit} สำหรับ ${result.quantity} ${unit} (รวม ${formatMoney(result.line_total)} บาท ยังไม่รวม VAT 7%)`;
   });
   const base = lang === "en"
     ? `Current verified price:\n${lines.join("\n")}`
@@ -529,4 +531,107 @@ export function guardNumericSellingPriceAnswer(options = {}) {
     guarded: true,
     reason: "exact_product_and_quantity_required",
   };
+}
+
+const VAT_INCLUSION_QUERY_RE = /(?:(?:ราคา(?:สินค้า|นี้|ขาย)?\s*)?(?:ยัง)?(?:ไม่)?รวม\s*(?:ภาษี(?:มูลค่าเพิ่ม)?|vat|แวต)|(?:คิด|บวก|มี)\s*(?:vat|แวต|ภาษีมูลค่าเพิ่ม)\s*(?:ไหม|มั้ย|มั๊ย|หรือเปล่า|เพิ่ม)|(?:vat|tax)\s*(?:includ|excl)|includ(?:e|es|ing)\s*(?:7%\s*)?vat)/iu;
+const VAT_MENTION_RE = /vat|ภาษี|แวต/iu;
+const QUOTE_KEYWORD_RE = /ใบเสนอราคา|quotation|\bquote\b/iu;
+const CITED_PRICE_AMOUNT_RE = /(?:฿|\bTHB\b)\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:฿|บาท|บ\.|thb)/iu;
+const SAME_PRICE_RE = /ราคา\s*(?:เดิม|เท่าเดิม|เหมือนกัน|เท่ากัน|ยังเท่าเดิม|ยังเหมือนเดิม)/iu;
+const SAME_COMPARISON_QUESTION_RE = /(?:เหมือน(?:กัน|เดิม)|เท่า(?:กัน|เดิม))\s*(?:ไหม|มั้ย|มั๊ย|หรือเปล่า|ป่ะ|ป่าว|คะ|ค่ะ|ครับ)/iu;
+const STAFF_HANDOFF_RE = /(?:คุณเชอร์รี่|ส่งเรื่อง|ตรวจสอบและจัดหา|ทีมงาน)/u;
+const FORMAL_QUOTE_TOTAL_RE = /\bQT-[A-Z0-9-]+\b|ใบเสนอราคาฉบับร่างเลขที่|Draft quotation/iu;
+const VAT_EXCLUSIVE_DISCLOSURE_RE = /ยังไม่รวม\s*(?:vat|ภาษี|แวต)|ไม่รวม\s*(?:vat|ภาษี|แวต)|excl(?:uding|\.)?\s*(?:7%\s*)?vat|exclusive\s+of\s*(?:7%\s*)?vat/iu;
+const NEGATED_VAT_SEGMENT_RE = /(?:ยัง)?ไม่(?:ได้)?\s*รวม\s*(?:ภาษี(?:มูลค่าเพิ่ม)?|vat|แวต)(?:\s*7\s*%)?|(?:not|never)\s+includ(?:e|es|ing)\s*(?:7%\s*)?vat|without\s*(?:7%\s*)?vat|before\s*(?:7%\s*)?vat|excl(?:uding|\.)?\s*(?:7%\s*)?vat|exclusive\s+of\s*(?:7%\s*)?vat/giu;
+const FALSE_VAT_INCLUDED_TH_RE = /รวม\s*(?:ภาษี(?:มูลค่าเพิ่ม)?|vat|แวต)(?:\s*7\s*%)?(?:\s*(?:เรียบร้อย)?(?:แล้ว|ไว้แล้ว))?/iu;
+const FALSE_VAT_INCLUDED_EN_RE = /(?:already\s+)?includ(?:e|es|ing)\s+(?:7%\s*)?vat\b/iu;
+
+/**
+ * Match pure customer questions asking whether product prices include VAT.
+ */
+export function isPureVatInclusionQuestion(query) {
+  const norm = normalizeProductTypos(String(query ?? "")).trim();
+  if (!norm) return false;
+  if (extractExplicitProductSkus(norm).length > 0) return false;
+  if (extractModelCodes(norm).length > 0) return false;
+  if (QUOTE_KEYWORD_RE.test(norm)) return false;
+  return VAT_INCLUSION_QUERY_RE.test(norm);
+}
+
+/**
+ * Match follow-ups asking whether a previously quoted/cited unit price is
+ * still the same (for example "ราาเหมือนกันไหมค่ะ\n1800฿ต่อแพ็ค" right after a
+ * Khun Cherry sourcing handoff).
+ */
+export function isSamePriceConfirmationFollowup(query, history = []) {
+  const norm = normalizeProductTypos(String(query ?? "")).trim();
+  if (!norm) return false;
+  if (VAT_MENTION_RE.test(norm)) return false;
+  if (extractExplicitProductSkus(norm).length > 0) return false;
+  if (extractModelCodes(norm).length > 0) return false;
+  if (PRODUCT_NAME_ANCHOR_RE.test(norm)) return false;
+
+  const hasCitedAmount = CITED_PRICE_AMOUNT_RE.test(norm);
+  const recentHistory = Array.isArray(history) ? history.slice(-6) : [];
+  const hasPriorContext = recentHistory.some((item) => {
+    const content = String(item?.content ?? "");
+    return hasSellingPriceIntent(content) || STAFF_HANDOFF_RE.test(content) || PRODUCT_NAME_ANCHOR_RE.test(content);
+  });
+  const asksSamePrice = SAME_PRICE_RE.test(norm)
+    || (SAME_COMPARISON_QUESTION_RE.test(norm) && (hasCitedAmount || hasPriorContext));
+  if (!asksSamePrice) return false;
+
+  const lastAssistant = [...recentHistory].reverse().find((item) => item?.role === "assistant");
+  const afterHandoff = Boolean(lastAssistant && STAFF_HANDOFF_RE.test(String(lastAssistant.content ?? "")));
+  return afterHandoff || hasCitedAmount;
+}
+
+/**
+ * Last-mile guard ensuring no non-quotation reply claims prices include 7% VAT
+ * and every quoted product price explicitly discloses VAT-exclusive status.
+ */
+export function enforceVatExclusivePolicy(answer, query = "", lang = "th") {
+  const text = String(answer ?? "");
+  if (!text.trim()) return { answer: text, enforced: false, reason: null };
+  if (FORMAL_QUOTE_TOTAL_RE.test(text)) {
+    return { answer: text, enforced: false, reason: null };
+  }
+
+  const withoutNegated = text.replace(NEGATED_VAT_SEGMENT_RE, " ");
+  if (FALSE_VAT_INCLUDED_TH_RE.test(withoutNegated) || FALSE_VAT_INCLUDED_EN_RE.test(withoutNegated)) {
+    const normQuery = normalizeProductTypos(String(query ?? ""));
+    if (isPureVatInclusionQuestion(normQuery) || VAT_MENTION_RE.test(normQuery)) {
+      return {
+        answer: lang === "en"
+          ? "All product prices are exclusive of 7% VAT (tax invoices can be issued for every order)."
+          : "ราคาสินค้าทุกรายการของทางร้านเป็นราคาที่ยังไม่รวม VAT 7% ค่ะ (ออกใบกำกับภาษีได้ทุกออเดอร์นะคะ)",
+        enforced: true,
+        reason: "false_vat_included_corrected",
+      };
+    }
+    return {
+      answer: lang === "en"
+        ? "Let me have Khun Cherry verify and confirm the pricing for you (all product prices are excl. 7% VAT) 😊"
+        : "เรื่องราคาและการยืนยันราคา เอยส่งให้คุณเชอร์รี่ช่วยตรวจสอบและแจ้งกลับให้นะคะ (ราคาสินค้าทุกรายการยังไม่รวม VAT 7% ค่ะ) 😊",
+      enforced: true,
+      reason: "false_vat_included_replaced",
+    };
+  }
+
+  if (
+    hasNumericSellingPrice(text, query, true)
+    && !VAT_EXCLUSIVE_DISCLOSURE_RE.test(text)
+    && (!NON_PRODUCT_MONEY_ANSWER_RE.test(text) || PRODUCT_PRICE_ANSWER_RE.test(text))
+  ) {
+    const suffix = lang === "en"
+      ? "(All product prices are excl. 7% VAT.)"
+      : "(ราคาสินค้ายังไม่รวม VAT 7% ค่ะ)";
+    return {
+      answer: `${text.trimEnd()}\n${suffix}`,
+      enforced: true,
+      reason: "vat_exclusive_note_appended",
+    };
+  }
+
+  return { answer: text, enforced: false, reason: null };
 }

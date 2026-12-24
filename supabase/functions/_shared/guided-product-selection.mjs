@@ -371,8 +371,8 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
   const money = (value) => Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (quantity != null && quantity < minimum) {
     return (lang === "th"
-      ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : ""}${stockText ? ` ${stockText}` : ""} ขั้นต่ำ ${minimum} ${unit} ต้องการปรับจำนวนเป็นเท่าไรคะ`
-      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`)
+      ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit} (ยังไม่รวม VAT 7%)` : ""}${stockText ? ` ${stockText}` : ""} ขั้นต่ำ ${minimum} ${unit} ต้องการปรับจำนวนเป็นเท่าไรคะ`
+      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit} (excl. 7% VAT).` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`)
       + (specialNote ? `\n${specialNote}` : "");
   }
   if (quantity != null && verifiedPrice) {
@@ -380,15 +380,15 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
       ? quoteSelectedItemOnly ? "ให้เอยทำใบเสนอราคาเฉพาะรายการนี้เลยไหมคะ" : "ให้เอยทำใบเสนอราคาให้เลยไหมคะ"
       : quoteSelectedItemOnly ? "Would you like a quotation for this item only?" : "Would you like a quotation?";
     return lang === "th"
-      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็น${zeroLabel}ค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
-      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stock === 0 ? `${name} is ${zeroLabel}.` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
+      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท ยังไม่รวม VAT 7%)${stockText ? `\n${stock === 0 ? `${displayName} เป็น${zeroLabel}ค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
+      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}, excl. 7% VAT).${stockText ? `\n${stock === 0 ? `${name} is ${zeroLabel}.` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
   }
   if (quantity != null) return lang === "th"
     ? `รับจำนวน ${quantity} ${unit} สำหรับ ${displayName} (SKU ${sku}) แล้วค่ะ${stockText ? ` ${stockText}` : ""} แต่ยังตรวจราคาปัจจุบันจากระบบไม่ได้ จึงยังยืนยันยอดและออกใบเสนอราคาไม่ได้ค่ะ`
     : `I have the quantity of ${quantity} ${unit} for ${name} (SKU ${sku}).${stockText ? ` ${stockText}.` : ""} I cannot verify the current price yet, so I cannot confirm the total or issue a quotation.`;
   return (lang === "th"
-    ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : " ยังตรวจราคาปัจจุบันไม่ได้"}${stockText ? ` ${stockText}` : ""} ต้องการกี่${unit}คะ${minimum > 1 ? ` (ขั้นต่ำ ${minimum} ${unit})` : ""}`
-    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`)
+    ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit} (ยังไม่รวม VAT 7%)` : " ยังตรวจราคาปัจจุบันไม่ได้"}${stockText ? ` ${stockText}` : ""} ต้องการกี่${unit}คะ${minimum > 1 ? ` (ขั้นต่ำ ${minimum} ${unit})` : ""}`
+    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit} (excl. 7% VAT).` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`)
     + (specialNote ? `\n${specialNote}` : "");
 }
 

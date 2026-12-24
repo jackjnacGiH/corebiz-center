@@ -1161,7 +1161,7 @@ test("quantity reply keeps the confirmed SKU and quotes only a matching resolver
     ok: true, exact_match: true, sku: "2020003337", quantity: 100, unit_price: 8.5, line_total: 850,
   });
   assert.match(answer, /SKU 2020003337/);
-  assert.match(answer, /8\.50 บาท\/ชิ้น สำหรับ 100 ชิ้น \(รวม 850\.00 บาท\)/);
+  assert.match(answer, /8\.50 บาท\/ชิ้น สำหรับ 100 ชิ้น \(รวม 850\.00 บาท ยังไม่รวม VAT 7%\)/);
   assert.match(answer, /สต็อกที่ตรวจได้ 800 ชิ้น/);
   assert.match(answer, /ให้เอยทำใบเสนอราคาให้เลยไหมคะ/);
   assert.match(answer, /1\. ต้องการใบเสนอราคา\n2\. ไม่ต้องการ/);
@@ -1186,11 +1186,13 @@ test("PS33 exact item shows MOQ price first and uses a short quantity reply for 
   };
   const initial = guidedExactProductAnswer(product, null, minimumPrice);
   assert.match(initial, /SKU 2020006681/);
-  assert.match(initial, /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น/);
+  assert.match(initial, /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น \(ยังไม่รวม VAT 7%\)/);
   assert.match(initial, /\(สินค้าสั่งผลิต\)/);
   assert.doesNotMatch(initial, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
   assert.match(initial, /ต้องการกี่ชิ้นคะ/);
-  assert.match(guidedExactProductAnswer(product, 50, minimumPrice), /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น.*ต้องการปรับจำนวน/);
+  assert.match(guidedExactProductAnswer(product, 50, minimumPrice), /ราคา ณ จำนวนขั้นต่ำ 100 ชิ้น: 8\.50 บาท\/ชิ้น \(ยังไม่รวม VAT 7%\).*ต้องการปรับจำนวน/);
+  assert.match(guidedExactProductAnswer(product, null, minimumPrice, "en"), /THB 8\.50\/ชิ้น \(excl\. 7% VAT\)/);
+  assert.match(guidedExactProductAnswer(product, 50, minimumPrice, "en"), /THB 8\.50\/ชิ้น \(excl\. 7% VAT\)/);
   const history = [
     { role: "user", content: 'กระดาษทรายกลมสักหลาด PS33 5" #180' },
     { role: "assistant", content: initial },
@@ -1203,7 +1205,8 @@ test("PS33 exact item shows MOQ price first and uses a short quantity reply for 
       ...minimumPrice, quantity: 200, unit_price: 8, line_total: 1600,
     };
     const answer = guidedExactProductAnswer(product, quantity, priced);
-    assert.match(answer, new RegExp(`สำหรับ ${quantity} ชิ้น \\(รวม ${quantity === 100 ? "850\\.00" : "1,600\\.00"} บาท\\)`));
+    assert.match(answer, new RegExp(`สำหรับ ${quantity} ชิ้น \\(รวม ${quantity === 100 ? "850\\.00" : "1,600\\.00"} บาท ยังไม่รวม VAT 7%\\)`));
+    assert.match(guidedExactProductAnswer(product, quantity, priced, "en"), /\(total THB [0-9,]+\.00, excl\. 7% VAT\)/);
     assert.match(answer, /เป็นสินค้าสั่งผลิตค่ะ/);
     assert.match(answer, /ให้เอยทำใบเสนอราคาให้เลยไหมคะ\n1\. ต้องการใบเสนอราคา\n2\. ไม่ต้องการ/);
     assert.deepEqual(confirmedGuidedQuoteRequest("1", [{ role: "assistant", content: answer }]), {
