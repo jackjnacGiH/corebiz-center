@@ -970,12 +970,14 @@ test('BKK pilot group (a3cb5791) labels size+model dropdown and preserves accura
 test('BKK 95-group rollout: pilot set count, shorthand compound inch, and numeric multi-segment model sorting with non-pilot zero drift', () => {
   const gs = loadGroupShowcase();
 
-  assert.equal(gs.PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.size, 111);
+  assert.equal(gs.PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.size, 130);
   assert.equal(gs.isBkkModelDropdownPilot('a3cb5791-b9df-4110-8b0f-96d10ef25b31'), true);
   assert.equal(gs.isBkkModelDropdownPilot('01a27e0c-b6b6-4d78-9953-c3d718a8b51d'), true);
   assert.equal(gs.isBkkModelDropdownPilot('252851a8-8cf3-4efa-ae02-52e5f2bf29b3'), true);
-  assert.equal(gs.isBkkModelDropdownPilot('144e6a51-c649-408d-a2c2-cb0d509b81c8'), false);
-  assert.equal(gs.isBkkModelDropdownPilot('9eb6bf78-2504-4ba8-b4b5-d6e250e3ce55'), false);
+  assert.equal(gs.isBkkModelDropdownPilot('9eb6bf78-2504-4ba8-b4b5-d6e250e3ce55'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('144e6a51-c649-408d-a2c2-cb0d509b81c8'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('761d97ce-5170-4650-a35f-e660df9dccd3'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('9d32119d-3d28-4f88-90b7-67f9a0d0a27b'), false);
   assert.equal(gs.isBkkModelDropdownPilot('non-pilot-group'), false);
 
   // Shorthand compound inch (12x2นิ้ว) + numeric W-46..W-100 sorting
@@ -1251,6 +1253,179 @@ test('BKK Subgroup 1A (16 groups): digit/lowercase/Thai model tokens via extract
       ['8" (w-60)', 60],
       ['8" (w-80)', 80],
       ['8" (w-100)', 100],
+    ],
+  );
+});
+
+test('BKK remaining all (1B/1C/2A/2B-grit/3A, 130 total): 5-digit grits, bare model sorting, Thai/color tokens, and non-pilot zero drift', () => {
+  const gs = loadGroupShowcase();
+
+  // 1B: 9eb6bf78 (#200..#60000 5-digit grits + clean heading without "(เบอร์ 200-60,000)")
+  assert.equal(
+    gs.formatGroupVariantHeading('ครีมขัดเพชร รุ่น Best Diamond (เบอร์ 200-60,000)'),
+    'ครีมขัดเพชร รุ่น Best Diamond',
+  );
+  assert.equal(
+    gs.formatGroupVariantHeading('ครีมขัดเพชร รุ่น Best Diamond เบอร์ 60000'),
+    'ครีมขัดเพชร รุ่น Best Diamond',
+  );
+  const pdrProducts = ['60000', '14000', '200', '400'].map((g, i) => ({
+    id: `pdr-${i}`,
+    sku: `BKK-06-PDR-${g}`,
+    name_th: `ครีมขัดเพชร รุ่น Best Diamond เบอร์ ${g}`,
+    name_en: `Diamond Paste #${g} 06-PDR-${g}`,
+    brand: 'Best Diamond',
+    price: 1150,
+    unit: 'หลอด',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': g } },
+  }));
+  const pdrSorted = gs.sortShowcaseVariants(pdrProducts, '9eb6bf78-2504-4ba8-b4b5-d6e250e3ce55');
+  assert.deepEqual(
+    pdrSorted.map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['PDR-200', 200, '#200'],
+      ['PDR-400', 400, '#400'],
+      ['PDR-14000', 14000, '#14000'],
+      ['PDR-60000', 60000, '#60000'],
+    ],
+  );
+  // Non-pilot still caps spec grit at 9999 (zero drift)
+  const pdrNonPilot = gs.sortShowcaseVariants(
+    [{ ...pdrProducts[0], name_th: 'ครีมขัดเพชร รุ่น Best Diamond', name_en: 'Diamond Paste' }],
+    'non-pilot-group',
+  );
+  assert.equal(pdrNonPilot[0].hasGrit, false);
+
+  // 1C: 144e6a51 (D60J8-46/60/เบอร์100 sorted 46, 60, 100)
+  const g144e = [
+    { sku: 'BKK-9-3053212-D60J8-เบอร์100', grit: '100' },
+    { sku: 'BKK-9-3053212-D60J8-60', grit: '60' },
+    { sku: 'BKK-9-3053212-D60J8-46', grit: '46' },
+  ].map((x, i) => ({
+    id: `144e-${i}`,
+    sku: x.sku,
+    name_th: `12นิ้ว 305x32x127 หินเจียรราบ สีฟ้า เบอร์ ${x.grit}`,
+    name_en: `Grinding Wheel 305x32x127 #${x.grit}`,
+    brand: 'Phoenix',
+    price: 3310,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': x.grit } },
+  }));
+  const sorted144e = gs.sortShowcaseVariants(g144e, '144e6a51-c649-408d-a2c2-cb0d509b81c8');
+  assert.deepEqual(
+    sorted144e.map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['12" (D60J8-46)', 46],
+      ['12" (D60J8-60)', 60],
+      ['12" (D60J8-เบอร์100)', 100],
+    ],
+  );
+
+  // 1C: c3d5e90b (MCP-400..5000)
+  const mcpProducts = ['5000', '1200', '400', '800', '600'].map((g, i) => ({
+    id: `mcp-${i}`,
+    sku: `BKK-06-MCP-${g}`,
+    name_th: `ผงเพชร เบอร์ ${g}`,
+    name_en: `Abrasive Compounds #${g} 06-MCP-${g}`,
+    brand: 'Best Diamond',
+    price: 600,
+    unit: 'ขวด',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': g } },
+  }));
+  assert.deepEqual(
+    gs.sortShowcaseVariants(mcpProducts, 'c3d5e90b-d616-4fa1-8921-a09d8da81be3').map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['MCP-400', 400],
+      ['MCP-600', 600],
+      ['MCP-800', 800],
+      ['MCP-1200', 1200],
+      ['MCP-5000', 5000],
+    ],
+  );
+
+  // 2B-grit: ab50df6f (PF-101-เบอร์120..800 sorted 120..800)
+  const pf101Products = ['800', '200', 'เบอร์120', '600', '400'].map((suf, i) => {
+    const g = suf.replace(/\D/g, '');
+    return {
+      id: `pf101-${i}`,
+      sku: `BKK-04-PF-101-${suf}`,
+      name_th: `ตะไบเพชรแบน PF-101 รุ่น Best Diamond (บรรจุ 1 ชิ้น) เบอร์ ${g}`,
+      name_en: `Diamond Files #${g} 04-PF-101-${suf}`,
+      brand: 'Best Diamond',
+      price: 160,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': g } },
+    };
+  });
+  assert.deepEqual(
+    gs.sortShowcaseVariants(pf101Products, 'ab50df6f-26f6-4085-80fb-16d8c88c7c70').map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['PF-101-เบอร์120', 120],
+      ['PF-101-200', 200],
+      ['PF-101-400', 400],
+      ['PF-101-600', 600],
+      ['PF-101-800', 800],
+    ],
+  );
+
+  // 2B-grit: da0542d9 (60-ขาว / 60-ส้ม zero collision)
+  const da05Products = [
+    { sku: 'BKK-9-2552576-60-ส้ม', name: '10 นิ้ว 255x25x76.2 หินเจียรราบ เบอร์ 60 สีส้ม' },
+    { sku: 'BKK-9-2552576-60-ขาว', name: '10 นิ้ว 255x25x76.2 หินเจียรราบ เบอร์ 60 สีขาว' },
+  ].map((x, i) => ({
+    id: `da05-${i}`,
+    sku: x.sku,
+    name_th: x.name,
+    name_en: 'Grinding Wheel 255x25x76.2 #60',
+    brand: 'Phoenix',
+    price: 1100,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': '60' } },
+  }));
+  assert.deepEqual(
+    gs.sortShowcaseVariants(da05Products, 'da0542d9-28ba-4fcc-8ab7-72aec95218ba').map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['10" (60-ขาว)', 60, '#60'],
+      ['10" (60-ส้ม)', 60, '#60'],
+    ],
+  );
+
+  // 2A: 165ef566 (UHT30-80/100/150)
+  const uhtProducts = ['150', '80', '100'].map((g, i) => ({
+    id: `uht-${i}`,
+    sku: `BKK-09-UHT30-${g}`,
+    name_th: `แปรงทองเหลือง UHT30 เบอร์ ${g}`,
+    name_en: `Brass Brush UHT30 #${g}`,
+    brand: 'BKK',
+    price: 180,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': g } },
+  }));
+  assert.deepEqual(
+    gs.sortShowcaseVariants(uhtProducts, '165ef566-46ed-403e-964a-be74ecec0711').map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['UHT30-80', 80],
+      ['UHT30-100', 100],
+      ['UHT30-150', 150],
+    ],
+  );
+
+  // 3A: 0c9c3a72 (PF-20-100-CN / PF-20-120-CN)
+  const pf20Products = ['120', '100'].map((g, i) => ({
+    id: `pf20-${i}`,
+    sku: `BKK-04-PF-20-${g}-CN`,
+    name_th: `ตะไบเพชร PF-20 (5 ชิ้น/ชุด) เบอร์ ${g}`,
+    name_en: `Diamond Files #${g} 04-PF-20-${g}-CN`,
+    brand: 'Best Diamond',
+    price: 1300,
+    unit: 'ชุด',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': g } },
+  }));
+  assert.deepEqual(
+    gs.sortShowcaseVariants(pf20Products, '0c9c3a72-1a00-4cff-832b-42c2e44b82a9').map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['PF-20-100-CN', 100],
+      ['PF-20-120-CN', 120],
     ],
   );
 });
