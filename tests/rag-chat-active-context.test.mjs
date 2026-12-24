@@ -356,10 +356,42 @@ test("bare quantity and ก้อน replies after an image-identified exact-SKU
     });
     const { data } = await runtime.request({ query: reply, history, conversation_id: conversationId, channel: "line", stream: false });
     assert.equal(data.model, "catalog:active_item");
-    assert.match(data.answer, /สำหรับ 6 ชิ้น \(รวม 29,100\.00 บาท\)/u);
+    assert.match(data.answer, /สำหรับ 6 ชิ้น \(รวม 29,100\.00 บาท ยังไม่รวม VAT 7%\)/u);
     assert.match(data.answer, /เป็นสินค้าเช็คโรงงานค่ะ/u);
     assert.match(data.answer, /1\. ต้องการใบเสนอราคา\n2\. ไม่ต้องการ/u);
     assert.doesNotMatch(data.answer, /ต้องการกี่ชิ้นคะ|สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/u);
     assert.equal(runtime.trace.modelCalls, 0);
   }
+});
+
+test("UnoBKK Jin replay routes price-confirmation follow-up without hallucinating VAT inclusion", async () => {
+  const history = [
+    { role: "user", content: 'ขอราคา "MT" กระดาษทรายแบบกลมหลังกาวWED/DRY Silicon carbide (100pcs/pack)\nMODEL : MT  CC41P #240 SIZE 8" = 2 Pack' },
+    { role: "assistant", content: "เอยส่งเรื่องให้คุณเชอร์รี่ตรวจสอบและจัดหาให้แล้วนะคะ เดี๋ยวรีบแจ้งกลับค่ะ 😊" },
+  ];
+  const runtime = await ragRuntime(database(), []);
+  const { data } = await runtime.request({
+    query: "ราาเหมือนกันไหมค่ะ\n1800฿ต่อแพ็ค",
+    history,
+    channel: "line",
+    stream: false,
+    read_only: true,
+  });
+  assert.equal(data.model, "guardrail:price_confirmation_followup");
+  assert.match(data.answer, /คุณเชอร์รี่/u);
+  assert.match(data.answer, /ยังไม่รวม VAT 7%/u);
+  assert.doesNotMatch(data.answer, /รวมภาษีมูลค่าเพิ่ม 7% เรียบร้อยแล้ว/u);
+  assert.equal(runtime.trace.modelCalls, 0);
+
+  const vatRuntime = await ragRuntime(database(), []);
+  const vatRes = await vatRuntime.request({
+    query: "ราคานี้รวม VAT ไหมคะ",
+    history,
+    channel: "line",
+    stream: false,
+    read_only: true,
+  });
+  assert.equal(vatRes.data.model, "guardrail:vat_policy_fastpath");
+  assert.match(vatRes.data.answer, /ยังไม่รวม VAT 7%/u);
+  assert.equal(vatRuntime.trace.modelCalls, 0);
 });

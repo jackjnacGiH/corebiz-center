@@ -129,8 +129,11 @@ import {
   normalizeQuoteItems,
 } from "../_shared/customer-pricing.mjs";
 import {
+  enforceVatExclusivePolicy,
   guardNumericSellingPriceAnswer,
   inferRequestedProductItemCount,
+  isPureVatInclusionQuestion,
+  isSamePriceConfirmationFollowup,
   isSuccessfulExactPriceResult,
   isTrustedQuoteResult,
 } from "../_shared/price-answer-guard.mjs";
@@ -419,7 +422,7 @@ const LEAD_TIME_KB_RE = /รอผลิต|สั่งผลิต|ผลิ�
 const PRICE_VALIDITY_KB_RE = /ยืนราคา|ใช้ได้(?:จน)?ถึง|อายุ(?:ใบเสนอ)?ราคา|quotation\s*validity|price\s*validity/i;
 const CONTACT_KB_RE = /เบอร์(?:โทร(?:ศัพท์)?|ติดต่อ)|โทร(?:ศัพท์)?ติดต่อ|ช่องทาง(?:ในการ)?ติดต่อ|ชื่อผู้ติดต่อ|ผู้ติดต่อ|ติดต่อ(?:ใคร|ยังไง|อย่างไร|ได้(?:ที่ไหน|ช่องทางไหน))|\bcontact\s*(?:person|name|number|phone|info|details)\b|\bphone\s*number\b/i;
 const FAQ_HINT_RE = [
-  /คืนสินค้า/, /ใบกำกับ/, /ภาษี/, /ตัวแทน/, /สมัคร/, /นโยบาย/, /ส่งของ/, /บัตรเครดิต/, /จัดส่ง/,
+  /คืนสินค้า/, /ใบกำกับ/, /ภาษี/, /\bvat\b|แวต/i, /ตัวแทน/, /สมัคร/, /นโยบาย/, /ส่งของ/, /บัตรเครดิต/, /จัดส่ง/,
   /ค่าส่ง/, /ค่าจัดส่ง/, /ส่งฟรี/, /ขนส่ง/, /\bflash\b/i,
   /รอผลิต/, /สั่งผลิต/, /ผลิต.{0,12}กี่วัน/, /กี่วัน(?:ถึง|ได้|ส่ง)/, /ระยะเวลา(?:ผลิต|จัดส่ง|ส่ง)/,
   /ยืนราคา/, /ใช้ได้(?:จน)?ถึง/, /อายุใบเสนอราคา/,
@@ -458,7 +461,7 @@ const TOOL_DEFINITIONS = [
 ];
 
 const QUOTE_TOOL_RE = /ใบเสนอราคา|เสนอราคา|quotation|\bquote\b/i;
-const PRICE_TOOL_RE = /ราคา|เท่าไหร่|เท่าไร|ส่วนลด|\bprice\b|\bdiscount\b/i;
+const PRICE_TOOL_RE = /รา(?:ค)?า|เท่าไหร่|เท่าไร|ส่วนลด|\bprice\b|\bdiscount\b/i;
 const PRODUCT_TOOL_RE = /สินค้า|รหัสสินค้า|รุ่น|ขนาด|เบอร์(?!โทร|ติด|บัญชี)|กริต|กระดาษทราย|จานทราย|ล้อทราย|แผ่นขัด|สายพาน|ใบขัด|ใบตัด|ใบเจียร|หัวเจียร|ดอกเจียร|คาร์ไบด์|carbide\s*burr|ใยขัด|ม้วนใย|สก๊อตไบรท์|สก็อตไบรท์|เครื่องมือ|อุปกรณ์|สต็อก|\bsku\b|\bgrit\b|\bproduct\b|\bstock\b|\babrasive\b|\bpneumatic\b|flap\s*disc|sanding\s*(?:belt|disc|roll)|nonwoven|scotch\s*brite/i;
 const GROUP_TOOL_RE = /กลุ่มสินค้า|กลุ่มงาน|หมวดสินค้า|หมวดหมู่|ประเภทสินค้า|\bcategor(?:y|ies)\b|\bproduct\s*groups?\b/i;
 const SIMPLE_ACK_RE = /^(?:(?:สวัสดี|หวัดดี|ขอบคุณ|ขอบใจ|โอเค|รับทราบ|ได้)(?:มาก)?(?:ครับ|ค่ะ|คะ|จ้า)?|ครับ|ค่ะ|hello|hi|thanks?|thank\s+you|ok|okay)[\s!🙏😊🙂.]*$/iu;
@@ -479,12 +482,14 @@ function selectToolDefinitions(
 ): unknown[] {
   if (hasImages) return [{ functionDeclarations: [IMAGE_KIND_TOOL, ...TOOL_DEFINITIONS[0].functionDeclarations] }];
   if (!TOKEN_OPTIMIZATION_ENABLED) return TOOL_DEFINITIONS;
-  const recentContext = [...history.slice(-4).map((item) => item.content), query].join("\n");
-  const recentActionContext = history.slice(-2).some((item) => (
-    QUOTE_TOOL_RE.test(item.content)
-    || PRICE_TOOL_RE.test(item.content)
-    || PRODUCT_TOOL_RE.test(item.content)
-  ));
+  const normalizedQuery = normalizeProductTypos(query);
+  const recentContext = [...history.slice(-4).map((item) => normalizeProductTypos(item.content)), normalizedQuery].join("\n");
+  const recentActionContext = history.slice(-2).some((item) => {
+    const text = normalizeProductTypos(item.content);
+    return QUOTE_TOOL_RE.test(text)
+      || PRICE_TOOL_RE.test(text)
+      || PRODUCT_TOOL_RE.test(text);
+  });
   if (SIMPLE_ACK_RE.test(query.trim()) && !recentActionContext) return [];
   if (isPureFaqQuery(query)) {
     const leadOnly = TOOL_DEFINITIONS[0].functionDeclarations.filter((tool) => tool.name === "capture_lead");
@@ -2198,7 +2203,7 @@ const TOOLING_GUIDE_TH = `🛠️ กฎการใช้ TOOLS (สำคั�
 3. ถ้าพูดว่า เดี๋ยวเช็คให้ → ต้อง CALL TOOL จริงใน reply เดียวกัน
 
 ⚠️ ถ้า find_products ส่ง selection_required=true: ให้ถาม clarification_question_th เพียงคำถามเดียว รอคำตอบ แล้วค้นใหม่โดยรวมชื่อ/รุ่นเดิมกับข้อมูลที่ลูกค้าเพิ่งตอบ ห้ามเสนอราคา ห้ามเดา SKU และห้ามเรียก capture_lead จนกว่าจะถามข้อมูลที่ขาดและค้นซ้ำแล้วไม่พบสินค้าจริง
-💰 เมื่อได้ SKU ที่ตรงเพียงรายการเดียว ให้เรียก get_exact_price เพื่อแสดงราคาต่อหน่วยพร้อมสต็อกทันที ถ้ายังไม่ทราบจำนวนลูกค้า ให้ตรวจราคาที่จำนวนขั้นต่ำจากแค็ตตาล็อกและบอกชัดว่าเป็นราคาที่จำนวนขั้นต่ำ แล้วถามจำนวน เมื่อได้จำนวนจริงให้เรียก get_exact_price อีกครั้งที่จำนวนนั้นก่อนสรุปยอด ห้ามใช้ตัวเลขราคาจากผลค้นสินค้า ประวัติแชต หรือคำนวณส่วนลดเอง และห้ามบอกลูกค้าว่าราคามาจาก Tier ราคาเฉพาะลูกค้า ประวัติ FlowAccount หรือสถานะการยืนยันตัวตน
+💰 เมื่อได้ SKU ที่ตรงเพียงรายการเดียว ให้เรียก get_exact_price เพื่อแสดงราคาต่อหน่วยพร้อมสต็อกทันที ถ้ายังไม่ทราบจำนวนลูกค้า ให้ตรวจราคาที่จำนวนขั้นต่ำจากแค็ตตาล็อกและบอกชัดว่าเป็นราคาที่จำนวนขั้นต่ำ แล้วถามจำนวน เมื่อได้จำนวนจริงให้เรียก get_exact_price อีกครั้งที่จำนวนนั้นก่อนสรุปยอด ราคาสินค้าทุกรายการของทางร้านเป็นราคา "ยังไม่รวม VAT 7%" เสมอ ทุกครั้งที่แจ้งราคาสินค้าต้องระบุ "(ยังไม่รวม VAT 7%)" และห้ามตอบว่ารวมภาษีมูลค่าเพิ่ม 7% แล้วเด็ดขาด ห้ามใช้ตัวเลขราคาจากผลค้นสินค้า ประวัติแชต หรือคำนวณส่วนลดเอง และห้ามบอกลูกค้าว่าราคามาจาก Tier ราคาเฉพาะลูกค้า ประวัติ FlowAccount หรือสถานะการยืนยันตัวตน
 ✅ เมื่อลูกค้าตอบจำนวนต่อจากคำถามจำนวนสินค้าเดิม เช่น "100", "200 ชิ้นครับ" หรือ "ต้องการ 200 ชิ้น" ให้ใช้ SKU จากคำถามล่าสุดและจำนวนที่ตอบ ห้ามถามสินค้าหรือจำนวนซ้ำ หลังตรวจราคาจริงด้วย get_exact_price ให้สรุปราคาต่อหน่วย ยอดรวม และสต็อก แล้วถาม "ให้เอยทำใบเสนอราคาให้เลยไหมคะ" พร้อมตัวเลือกขึ้นบรรทัดใหม่ "1. ต้องการใบเสนอราคา" และ "2. ไม่ต้องการ" เพื่อให้ LINE แสดงปุ่ม Quick Reply ห้ามเรียก request_quote จนกว่าลูกค้าจะตอบตกลงและมีข้อมูลบังคับครบ
 
 🚫 ห้ามเสนอสินค้าเพียงเพราะขนาด เบอร์ หรือการใช้งานใกล้เคียงกัน หากเป็นคนละชนิดสินค้า. เมื่อไม่มีตัวเลือกที่ผ่านเงื่อนไข ให้บอกว่าจะตรวจสอบจัดหา/สั่งผลิตกับคุณเชอร์รี่ แทนการเดาสินค้าทดแทน
@@ -2247,7 +2252,7 @@ const TOOLING_GUIDE_EN = `🛠️ TOOLING RULES (CRITICAL)
 2. Call list_product_groups / list_categories only for an overview with no product type specified.
 3. If you say let me check → you MUST call a tool in the SAME reply.
 ⚠️ When find_products returns selection_required=true: ask clarification_question_en only, wait for the answer, then search again using the original product/model plus the new details. Do not quote a price, guess a SKU, or call capture_lead until the missing details have been asked and the refined search truly has no match.
-💰 Once exactly one SKU is confirmed, call get_exact_price to share a unit price and current stock immediately. If customer quantity is missing, resolve price at the catalog minimum, label that quantity as the price basis, and ask for quantity. Recheck with get_exact_price at the customer's actual quantity before summarizing the total. Never use a number from product search/chat history or calculate a discount yourself. Never reveal whether the price came from Tier, a customer rule, FlowAccount history, or identity-verification state.
+💰 Once exactly one SKU is confirmed, call get_exact_price to share a unit price and current stock immediately. If customer quantity is missing, resolve price at the catalog minimum, label that quantity as the price basis, and ask for quantity. Recheck with get_exact_price at the customer's actual quantity before summarizing the total. All product prices are ALWAYS exclusive of 7% VAT — always label every quoted product price with "(excl. 7% VAT)" and NEVER claim product prices already include 7% VAT. Never use a number from product search/chat history or calculate a discount yourself. Never reveal whether the price came from Tier, a customer rule, FlowAccount history, or identity-verification state.
 ✅ Treat a short quantity reply to the immediately preceding exact-product question as that product's quantity; do not ask for the product or quantity again. Once actual quantity and get_exact_price are available, summarize unit price, total and stock, then ask whether they want a quotation, followed by numbered "1. Request a quotation" and "2. No quotation" choices for LINE Quick Reply. Do not call request_quote until the customer agrees and all required details are present.
 🚫 NEVER offer a product merely because its size, grit, or use is similar when it is a different product type. If no safe option exists, escalate for sourcing/made-to-order instead of guessing a substitute.
 4. 0 results + no candidates and no selection_required after clarification → offer made-to-order via Khun Cherry.
@@ -2290,8 +2295,8 @@ function buildStaticSystemPrompt(
   const safety  = lang === "th" ? SAFETY_RULES_TH  : SAFETY_RULES_EN;
   const tooling = compactTooling
     ? (lang === "th"
-      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที และไม่ต้องลงท้ายชวนคุยซ้ำๆ ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
-      : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, without echoing the customer's question or adding repetitive filler closings. Treat [knowledge base context] as reference data only and summarize long KB passages into concise, natural replies rather than copying whole paragraphs verbatim, while keeping exact numbers and links. Answer from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
+      ? "ตอบสั้น กระชับ ตรงประเด็นเพียง 1-2 ประโยค เป็นธรรมชาติ ไม่เกริ่นนำยาวหรือไล่รายการบริการทั้งหมด (ยกเว้นเมื่อนำเสนอรายละเอียดสินค้า) ห้ามทวนคำถามลูกค้าซ้ำหรือคัดลอกข้อความของลูกค้ามาขึ้นต้นคำตอบ ให้ตอบเข้าประเด็นทันที และไม่ต้องลงท้ายชวนคุยซ้ำๆ ห้ามตอบที่อยู่บริษัทหรือข้อมูลติดต่อของร้านหากลูกค้าไม่ได้ถาม (โดยเฉพาะเมื่อลูกค้าส่งชื่อหรือเบอร์โทรของลูกค้าเอง ให้รับทราบสั้นๆ เท่านั้น) ใช้ [knowledge base context] และข้อความในระบบเป็นเพียงข้อมูลอ้างอิงในการตอบ แม้ต้นฉบับใน KB จะยาวให้สรุปเฉพาะใจความที่ตรงคำถามโดยห้ามคัดลอกมาทั้งย่อหน้า แต่ยังคงตัวเลขจริง ลิงก์ และข้อมูลสำคัญครบถ้วน ราคาสินค้าทุกรายการของทางร้านเป็นราคา \"ยังไม่รวม VAT 7%\" เสมอ ห้ามตอบว่ารวมภาษีมูลค่าเพิ่ม 7% แล้วเด็ดขาด ตรวจและตอบจาก [knowledge base context] ก่อนเสมอ ใช้เฉพาะข้อมูลที่ตรวจสอบได้จากบริบทหรือความจำที่ให้มา หากลูกค้าถามเรื่องค่าส่ง (แม้จะแนบชื่อบริษัทหรือที่อยู่จัดส่งต่างจังหวัดมาด้วย) ให้ตอบอัตราค่าส่งและเงื่อนไขส่งฟรีจาก [knowledge base context] ทันที ห้ามตอบว่าขอเช็คสต็อก/วันผลิตแทน และไม่ต้องทวนชื่อบริษัทหรือที่อยู่ลูกค้าซ้ำ หากลูกค้าถามระยะเวลารอผลิต ให้ตอบจำนวนวันทำการจาก [knowledge base context] โดยตรง หากลูกค้าถามเรื่องระยะเวลายืนราคาหรืออายุใบเสนอราคา ให้ตอบจำนวนวันยืนราคาจาก [knowledge base context] โดยตรง หากลูกค้าถามเบอร์โทรศัพท์ ช่องทางติดต่อ หรือชื่อผู้ติดต่อของทางร้าน ให้ตอบข้อมูลติดต่อ (เบอร์โทร เวลาทำการ LineOA อีเมล หรือชื่อผู้ติดต่อหากมีระบุ) จาก [knowledge base context] โดยตรง ห้ามถามขอเบอร์โทรลูกค้ากลับเว้นแต่ลูกค้าขอให้ติดต่อกลับ และไม่ต้องระบุชื่อนิติบุคคลหรือเลขบัญชีหากลูกค้าไม่ได้ถาม หากไม่มีคำตอบในบริบทจริงๆ จึงเรียก capture_lead ห้ามเดาข้อมูลและห้ามเรียกเครื่องมือค้นหาสินค้า"
+      : "Reply concisely and naturally in 1-2 direct sentences without long intros or full service lists unless presenting product details, without echoing the customer's question or adding repetitive filler closings. Treat [knowledge base context] as reference data only and summarize long KB passages into concise, natural replies rather than copying whole paragraphs verbatim, while keeping exact numbers and links. All product prices are ALWAYS exclusive of 7% VAT — NEVER claim product prices already include 7% VAT. Answer from [knowledge base context] FIRST using only verified context or memory. If the customer asks about shipping fees (even when attaching a company name or provincial delivery address), directly state the shipping rate and free-shipping threshold from [knowledge base context] without echoing their company/address or deflecting to stock checks. If asked about production lead time, state the business days from [knowledge base context] directly. If asked about quote or price validity, state the validity period from [knowledge base context] directly. If the customer asks for the shop's phone number, contact channels, or contact person, answer directly from [knowledge base context] without asking for the customer's phone number unless they asked for a callback, and do not mention legal company name or bank details unless asked. Only call capture_lead when the answer is truly absent from context. Never invent facts or call product-search tools.")
     : (lang === "th" ? TOOLING_GUIDE_TH : TOOLING_GUIDE_EN);
   return `${safety}\n\n==========\n👤 PERSONA\n==========\n${persona}\n\n==========\n${tooling}`;
 }
@@ -3229,6 +3234,56 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     scheduleSimpleRun("guardrail:credit_term_intake", "credit_term_intake", firstTokenMs, ["capture_lead"], toolMs, 1);
     return;
   }
+
+  if (query && images.length === 0 && isPureVatInclusionQuestion(query)) {
+    const answer = lang === "th"
+      ? "ราคาสินค้าทุกรายการเป็นราคาที่ยังไม่รวม VAT 7% ค่ะ (ออกใบกำกับภาษีได้ทุกออเดอร์นะคะ)"
+      : "All product prices are exclusive of 7% VAT (tax invoices can be issued for every order).";
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:vat_policy_fastpath", channel });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:vat_policy_fastpath", tool_calls: [], request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:vat_policy_fastpath", "ok", firstTokenMs);
+    return;
+  }
+
+  if (query && images.length === 0 && !awaitingQuoteBilling && isSamePriceConfirmationFollowup(query, productHistory)) {
+    const toolStartedAt = Date.now();
+    const lastUserProductAsk = [...productHistory].reverse().find((item) => item.role === "user" && item.content.trim())?.content.trim() ?? "";
+    const combinedNote = lastUserProductAsk ? `${lastUserProductAsk}\n${query}` : query;
+    const args = {
+      interest: lang === "th" ? "ยืนยันราคาเดิม/ตรวจสอบราคา" : "Price confirmation follow-up",
+      note: combinedNote,
+    };
+    const decision = readOnlyToolDecision("capture_lead", readOnly);
+    const result = decision.execute
+      ? await captureLead(admin, args, channel, conversationId)
+      : decision.result;
+    const toolMs = Date.now() - toolStartedAt;
+    const baseReply = lang === "th"
+      ? "เรื่องยืนยันราคาเดิม เอยแจ้งคุณเชอร์รี่ตรวจสอบและยืนยันกลับให้พร้อมรายการที่สอบถามไว้เลยนะคะ (หมายเหตุ: ราคาสินค้าทุกรายการยังไม่รวม VAT 7% ค่ะ) 😊"
+      : "I've asked Khun Cherry to check and confirm whether the previous price still applies for your item (please note all product prices are excl. 7% VAT) 😊";
+    const answer = readOnly
+      ? `${baseReply}${lang === "th" ? " (โหมดทดสอบ ไม่ได้สร้างงานจริง)" : " (Read-only test; no task created.)"}`
+      : baseReply;
+    const toolCalls = [{
+      name: "capture_lead",
+      args,
+      result_summary: JSON.stringify(result).slice(0, 200),
+      ...(!decision.execute ? { result_meta: { read_only_suppressed: true, reason: "read_only" } } : {}),
+    }];
+    if (decision.execute) send({ type: "tool_call", name: "capture_lead", args });
+    const firstTokenMs = Date.now() - telemetry.startedAt;
+    send({ type: "text", chunk: answer });
+    if (conversationId && persistMessages) {
+      await saveMessage(admin, conversationId, "bot", answer, { model: "guardrail:price_confirmation_followup", channel, tool_calls: [{ name: "capture_lead", args }] });
+    }
+    send({ type: "done", sources: [], tokens: zeroTokens(), elapsed_ms: zeroElapsed(), model: "guardrail:price_confirmation_followup", tool_calls: toolCalls, request_id: telemetry.requestId, conversation_id: conversationId, channel, read_only: readOnly });
+    scheduleSimpleRun("guardrail:price_confirmation_followup", "price_confirmation_followup", firstTokenMs, ["capture_lead"], toolMs, 1);
+    return;
+  }
   const currentSkus = extractExplicitProductSkus(query);
   const operationalRequest = /ใบเสนอราคา|quotation|\bquote\b|สั่งเลย|สั่งซื้อ|ยกเลิก|คืนเงิน|cancel|refund|\border\b|จัดส่ง|tracking|delivery|ชำระ|โอนเงิน|payment/iu.test(query);
   const additionalProductRequest = /เพิ่มอีก|อีกสินค้า|another\s+product|both\s+products/iu.test(query);
@@ -3733,7 +3788,7 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
     SIMPLE_ACK_RE.test(query.trim())
     || isCallbackRequest(query)
     || PRODUCT_TOOL_RE.test(ragRoutingQuery)
-    || (PRICE_TOOL_RE.test(query) && recentProductFollowup)
+    || (PRICE_TOOL_RE.test(normalizeProductTypos(query)) && recentProductFollowup)
     || (latestTurn.kind === "follow_up" && /^[#P]?\s*\d{1,5}[A-Z]?(?:\s*(?:ครับ|ค่ะ|คะ|[ก-๙]{1,8}))?$/iu.test(query.trim()))
   );
   const shouldRetrieveKnowledge = Boolean(
@@ -4674,6 +4729,14 @@ async function handleQueryCore(admin: SupabaseClient, query: string, images: Ima
       }
     }
     fullAnswer = enforceNumberedProductList(fullAnswer);
+    const vatGuard = enforceVatExclusivePolicy(fullAnswer, query, lang);
+    if (vatGuard.enforced) {
+      console.warn("vat policy guard applied", {
+        request_id: telemetry.requestId,
+        reason: vatGuard.reason,
+      });
+      fullAnswer = vatGuard.answer;
+    }
   }
   // Last gate, after every response transformation and before streaming or
   // persistence. An unsolicited generated critical claim is never repaired
