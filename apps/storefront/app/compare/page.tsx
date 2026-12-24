@@ -2,20 +2,28 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Breadcrumb } from "@/components/ui";
 import { COMPARISONS } from "@/lib/comparisons";
-import { breadcrumbLd, ld, SHOP } from "@/lib/seo";
+import { breadcrumbLd, DEFAULT_OG_IMAGE, ld, pageOpenGraph, SHOP } from "@/lib/seo";
+
+const CMP_TITLE = "เปรียบเทียบวัสดุขัดและเลือกสินค้าให้ตรงงาน";
+const CMP_DESC =
+  "คู่มือเปรียบเทียบ Fiber Disc, Flap Disc, กระดาษทรายน้ำ-แห้ง, PSA, Hook & Loop และเม็ดขัด Aluminum Oxide, Zirconia, Ceramic สำหรับงานอุตสาหกรรม";
 
 export const metadata: Metadata = {
-  title: "เปรียบเทียบวัสดุขัดและเลือกสินค้าให้ตรงงาน",
-  description:
-    "คู่มือเปรียบเทียบ Fiber Disc, Flap Disc, กระดาษทรายน้ำ-แห้ง, PSA, Hook & Loop และเม็ดขัด Aluminum Oxide, Zirconia, Ceramic สำหรับงานอุตสาหกรรม",
+  title: CMP_TITLE,
+  description: CMP_DESC,
   alternates: { canonical: "/compare" },
-  openGraph: {
+  openGraph: pageOpenGraph({
     type: "website",
     url: "/compare",
     title: "เปรียบเทียบวัสดุขัดและเลือกสินค้า | JNAC",
     description: "คำตอบแบบ Answer-first และตารางเปรียบเทียบ ช่วยเลือกวัสดุขัดให้ตรงกับชิ้นงาน เครื่องมือ และขั้นตอนผลิต",
+  }),
+  twitter: {
+    card: "summary_large_image",
+    title: "เปรียบเทียบวัสดุขัดและเลือกสินค้า | JNAC",
+    description: "คำตอบแบบ Answer-first และตารางเปรียบเทียบ ช่วยเลือกวัสดุขัดให้ตรงกับชิ้นงาน เครื่องมือ และขั้นตอนผลิต",
+    images: [DEFAULT_OG_IMAGE],
   },
-  twitter: { card: "summary_large_image" },
 };
 
 export default function ComparisonHubPage() {

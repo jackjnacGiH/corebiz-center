@@ -7,7 +7,7 @@ import CardAddButton from "@/components/cart/CardAddButton";
 import { StockBadge } from "@/components/ui";
 import { useCatalogBatch } from "@/components/useCatalogBatch";
 import type { CatalogImageVariant } from "@/lib/catalogImages";
-import { formatTHB } from "@/lib/format";
+import { formatTHB, normalizeSku } from "@/lib/format";
 import type { SCategory } from "@/lib/products";
 
 const BRAND = "#0879BD";
@@ -247,7 +247,8 @@ export default function ProductsCatalogClient({
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
               {visibleEntries.map((entry, index) => {
-                const priority = index < 2;
+                const priority = index === 0;
+                const eager = index === 1;
                 if (entry.kind === "group") {
                   const priceLabel =
                     entry.priceMin == null || entry.priceMax == null
@@ -268,6 +269,7 @@ export default function ProductsCatalogClient({
                             alt={entry.name}
                             variant={entry.cardImage}
                             priority={priority}
+                            eager={eager}
                             className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300"
                           />
                         ) : (
@@ -323,7 +325,7 @@ export default function ProductsCatalogClient({
                     key={entry.key}
                     className="group relative rounded-xl border border-neutral-200 bg-white overflow-hidden hover:shadow-md transition"
                   >
-                    <Link href={`/p/${encodeURIComponent(entry.sku.trim())}`} className="block">
+                    <Link href={`/p/${encodeURIComponent(normalizeSku(entry.sku))}`} className="block">
                       <div className="aspect-square bg-neutral-50 grid place-items-center overflow-hidden">
                         {entry.image ? (
                           <CatalogImage
@@ -331,6 +333,7 @@ export default function ProductsCatalogClient({
                             alt={entry.name}
                             variant={entry.cardImage}
                             priority={priority}
+                            eager={eager}
                             className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300"
                           />
                         ) : (

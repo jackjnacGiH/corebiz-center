@@ -36,7 +36,7 @@ export async function GET() {
     groupCount = activeGroups.length;
     topGroupLines = activeGroups
       .slice(0, 20)
-      .map((g) => `- [${g.name}](${groupUrl(g.id)}): ${counts.get(g.id)} รายการ`);
+      .map((g) => `- [${g.name.replace(/\s+/g, " ").trim()}](${groupUrl(g.id)}): ${counts.get(g.id)} รายการ`);
   } catch {
     // Serve static company and guide metadata cleanly if database read fails.
   }
@@ -77,7 +77,9 @@ export async function GET() {
     ...COMPARISONS.map((c) => `- [${c.title}](${SITE}/compare/${c.slug}): ${c.description}`),
     ...(topGroupLines.length ? ["", "## Top Active Product Groups", ...topGroupLines] : []),
     "",
-    "## Full Catalog Index",
+    "## Sitemaps & Full Catalog Index",
+    `- [XML Sitemap](${SITE}/sitemap.xml): Complete index of products, groups, categories, brands, guides, and comparisons.`,
+    `- [Google Image Sitemap](${SITE}/image-sitemap.xml): Product and group image index.`,
     `- [Full Markdown Catalog & Technical Reference](${SITE}/llms-full.txt): Complete product group directory with price ranges, stock counts, and Answer-first technical summaries.`,
     "",
   ];

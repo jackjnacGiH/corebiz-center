@@ -183,16 +183,20 @@ export function imagesOf(p: SProduct): string[] {
     : [];
 }
 
-/** Detect the abrasive product type from the Thai name (factual category). */
-function detectType(name: string): string {
-  const n = name;
-  if (/สก๊อตไบร์ท|ใยสังเคราะห์|non-?woven|แฮร์ไลน์/i.test(n)) return "วัสดุใยขัดสังเคราะห์ (สก๊อตไบร์ท)";
-  if (/กระดาษทราย/i.test(n)) return "กระดาษทราย";
-  if (/จานทราย|flap/i.test(n)) return "จานทรายซ้อน";
-  if (/ล้อขัด|ล้อทราย/i.test(n)) return "ล้อขัด/ล้อทราย";
-  if (/ใบตัด|cut/i.test(n)) return "ใบตัด";
-  if (/ใบเจียร|หินเจียร|grinding/i.test(n)) return "ใบเจียร";
-  return "วัสดุงานขัด/เจียร";
+/** Detect the product type from name + category (factual, avoids calling tools abrasives). */
+function detectType(name: string, category?: string | null): string {
+  const combined = `${name} ${category ?? ""}`;
+  if (/เครื่องยิงซิลิโคน|ปืนยิงซิลิโคน|ปืนยิงกาว|caulking/i.test(combined)) return "เครื่องยิงซิลิโคนและอุปกรณ์ติดตั้ง";
+  if (/ปืนลม|เครื่องมือลม|air\s*tool|air\s*gun|บล็อกลม|ไขควงลม/i.test(combined)) return "เครื่องมือลมและอุปกรณ์โรงงาน";
+  if (/พลาสติกวิศวกรรม|engineering\s*plastic|\b(pom|ptfe|nylon|bakelite|uhmw)\b/i.test(combined)) return "พลาสติกวิศวกรรม";
+  if (/สก๊อตไบร์ท|ใยสังเคราะห์|non-?woven|แฮร์ไลน์/i.test(combined)) return "วัสดุใยขัดสังเคราะห์ (สก๊อตไบร์ท)";
+  if (/กระดาษทราย/i.test(combined)) return "กระดาษทราย";
+  if (/จานทราย|flap/i.test(combined)) return "จานทรายซ้อน";
+  if (/ล้อขัด|ล้อทราย/i.test(combined)) return "ล้อขัด/ล้อทราย";
+  if (/ใบตัด|cut/i.test(combined)) return "ใบตัด";
+  if (/ใบเจียร|หินเจียร|grinding/i.test(combined)) return "ใบเจียร";
+  if (/เครื่องมือ|tool/i.test(category ?? "")) return "เครื่องมือช่างและโรงงาน";
+  return category?.trim() || "วัสดุงานขัด/เจียร";
 }
 
 const SPECISH = /ขนาด|size|qty|box|cnt|rpm|speed|code|grain|backing|grit|^สี|color|ชนิด|type|รุ่น|จำนวน/i;
@@ -242,7 +246,7 @@ export function productSummary(p: SProduct, orgName: string): string {
     return text.length > 300 ? text.slice(0, 300) + "…" : text;
   }
   const mats = (p.feature_tags ?? []).slice(0, 4).join(", ");
-  return `${lead} เป็น${detectType(p.name_th)}${mats ? ` โดยรายการสินค้าระบุแท็กวัสดุ ${mats}` : ""} ควรยืนยันสเปกและความเข้ากันได้กับเครื่องมือก่อนสั่งซื้อ`;
+  return `${lead} เป็น${detectType(p.name_th, p.category_name_th || p.group_name)}${mats ? ` โดยรายการสินค้าระบุแท็กวัสดุ ${mats}` : ""} ควรยืนยันสเปกและความเข้ากันได้กับเครื่องมือก่อนสั่งซื้อ`;
 }
 
 function stockStatusText(p: SProduct): string {
@@ -308,7 +312,7 @@ export function keywordsFromProducts(products: SProduct[], extra: string[] = [])
   const cats = new Set<string>();
   for (const p of products) {
     if (p.brand) brands.add(p.brand);
-    types.add(detectType(p.name_th));
+    types.add(detectType(p.name_th, p.category_name_th || p.group_name));
     if (p.group_name) groups.add(p.group_name);
     if (p.category_name_th) cats.add(p.category_name_th);
   }
@@ -335,19 +339,54 @@ export function keywordsFromProducts(products: SProduct[], extra: string[] = [])
   return out.join(", ");
 }
 
-const PRIVATE_SPEC_KEY = /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|supplier[_-]?code|ต้นทุน|ราคาทุน|กำไร)/i;
-const HIDDEN_DISPLAY_SPEC_KEY = new Set(["is_supplier_item", "supplier_stock_mode", "supplier_code"]);
+const PRIVATE_SPEC_KEY = /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|supplier[_-]|source[_-]|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|manufacturer[_-]?sku|import[_-]?hash|synced[_-]?at|ต้นทุน|ราคาทุน|กำไร)/i;
+const HIDDEN_DISPLAY_SPEC_KEY = new Set([
+  "is_supplier_item",
+  "supplier_stock_mode",
+  "supplier_code",
+  "supplier_group_key",
+  "manufacturer_sku",
+  "source_url",
+  "source_key",
+  "supplier_id",
+  "supplier_name",
+  "import_hash",
+  "synced_at",
+]);
 const VALID_HOLE_PATTERNS = new Set(["none", "5", "6", "8", "multi"]);
 
-/** Internal editing metadata and nested objects are not customer specs. */
+/** Internal editing metadata and nested objects are not customer specs; surface public spec.attributes. */
 export function publicSpecEntries(spec: SProduct["spec"]): [string, string][] {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return [];
-  return Object.entries(spec).flatMap(([key, value]) => {
+  const entries: [string, string][] = [];
+  const seen = new Set<string>();
+  const push = (key: string, value: unknown) => {
     const trimmedKey = key.trim();
-    if (PRIVATE_SPEC_KEY.test(trimmedKey) || HIDDEN_DISPLAY_SPEC_KEY.has(trimmedKey) || !["string", "number", "boolean"].includes(typeof value)) return [];
-    const text = String(value).trim();
-    return text ? [[key, text] as [string, string]] : [];
-  });
+    if (
+      !trimmedKey ||
+      seen.has(trimmedKey.toLowerCase()) ||
+      PRIVATE_SPEC_KEY.test(trimmedKey) ||
+      HIDDEN_DISPLAY_SPEC_KEY.has(trimmedKey.toLowerCase()) ||
+      !["string", "number", "boolean"].includes(typeof value)
+    ) {
+      return;
+    }
+    const text = String(value).replace(/\s+/g, " ").trim();
+    if (!text) return;
+    seen.add(trimmedKey.toLowerCase());
+    entries.push([trimmedKey, text]);
+  };
+  const attrs = spec.attributes;
+  if (attrs && typeof attrs === "object" && !Array.isArray(attrs)) {
+    for (const [k, v] of Object.entries(attrs as Record<string, unknown>)) {
+      push(k, v);
+    }
+  }
+  for (const [key, value] of Object.entries(spec)) {
+    if (key === "attributes") continue;
+    push(key, value);
+  }
+  return entries;
 }
 
 function sanitizeStorefrontOptions(raw: unknown): Record<string, unknown> | undefined {
@@ -384,6 +423,20 @@ function sanitizePublicProduct(product: SProduct): SProduct {
     ? Object.fromEntries(Object.entries(product.spec).filter(([key]) => allowed.has(key)))
     : null;
   if (product.spec && typeof product.spec === "object" && !Array.isArray(product.spec)) {
+    if (cleanSpec && product.spec.attributes && typeof product.spec.attributes === "object" && !Array.isArray(product.spec.attributes)) {
+      const cleanAttrs = Object.fromEntries(
+        Object.entries(product.spec.attributes as Record<string, unknown>).filter(([key, value]) => {
+          const trimmedKey = key.trim();
+          return (
+            Boolean(trimmedKey) &&
+            !PRIVATE_SPEC_KEY.test(trimmedKey) &&
+            !HIDDEN_DISPLAY_SPEC_KEY.has(trimmedKey.toLowerCase()) &&
+            ["string", "number", "boolean"].includes(typeof value)
+          );
+        }),
+      );
+      if (Object.keys(cleanAttrs).length > 0) cleanSpec.attributes = cleanAttrs;
+    }
     if (typeof product.spec.is_supplier_item === "boolean" && cleanSpec) {
       cleanSpec.is_supplier_item = product.spec.is_supplier_item;
     }
@@ -452,7 +505,11 @@ export function featuresOf(p: SProduct): string[] {
   if (p.category_name_th) out.push(`หมวดหมู่: ${p.category_name_th}`);
   for (const t of p.feature_tags ?? []) if (t && String(t).trim()) out.push(String(t));
   for (const t of p.tags ?? []) if (t && String(t).trim()) out.push(String(t));
-  for (const [key, value] of publicSpecEntries(p.spec)) out.push(`${key}: ${value}`);
+  for (const [key, value] of publicSpecEntries(p.spec)) {
+    const k = key.trim().toLowerCase();
+    if (p.brand && (k === "brand" || k === "แบรนด์")) continue;
+    out.push(`${key}: ${value}`);
+  }
   if (p.unit) out.push(`หน่วยจำหน่าย: ${p.unit}`);
   if (p.min_order_qty && p.min_order_qty > 1)
     out.push(`สั่งขั้นต่ำ: ${p.min_order_qty} ${p.unit || "ชิ้น"}`);
@@ -461,7 +518,11 @@ export function featuresOf(p: SProduct): string[] {
 
 export function specRows(p: SProduct): [string, string][] {
   const rows: [string, string][] = [["รหัสสินค้า (SKU)", p.sku]];
-  rows.push(...publicSpecEntries(p.spec));
+  for (const [key, value] of publicSpecEntries(p.spec)) {
+    const k = key.trim().toLowerCase();
+    if (p.brand && (k === "brand" || k === "แบรนด์")) continue;
+    rows.push([key, value]);
+  }
   if (p.brand) rows.push(["แบรนด์", p.brand]);
   if (p.category_name_th) rows.push(["หมวดหมู่", p.category_name_th]);
   if (p.unit) rows.push(["หน่วยจำหน่าย", p.unit]);
@@ -534,7 +595,7 @@ export function productArticle(
 ): { h: string; body: string[] }[] {
   const name = p.name_th;
   const brand = p.brand ? `${p.brand} ` : "";
-  const type = detectType(name);
+  const type = detectType(name, p.category_name_th || p.group_name);
   const unit = p.unit || "ชิ้น";
   const mats = (p.feature_tags ?? []).filter(Boolean);
   const matText = mats.length ? mats.join(", ") : "งานขัด เจียร ตัด และเก็บผิวชิ้นงาน";
@@ -624,7 +685,7 @@ export function collectionArticle(
 ): { h: string; body: string[] }[] {
   const count = products.length;
   const kindWord = kind === "category" ? "หมวดหมู่" : "กลุ่มสินค้า";
-  const types = topValues(products.map((p) => detectType(p.name_th)), 4);
+  const types = topValues(products.map((p) => detectType(p.name_th, p.category_name_th || p.group_name)), 4);
   const brands = topValues(products.map((p) => p.brand), 5);
   const mats = topValues(products.flatMap((p) => p.feature_tags ?? []), 6);
   const inStock = products.filter((p) => p.in_stock).length;

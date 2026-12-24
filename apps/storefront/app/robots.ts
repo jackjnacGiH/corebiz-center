@@ -20,6 +20,6 @@ export default function robots(): MetadataRoute.Robots {
       { userAgent: "*", allow: "/", disallow: PRIVATE_PATHS },
       { userAgent: AI_CRAWLERS, allow: "/", disallow: PRIVATE_PATHS },
     ],
-    sitemap: `${SHOP}/sitemap.xml`,
+    sitemap: [`${SHOP}/sitemap.xml`, `${SHOP}/image-sitemap.xml`],
   };
 }

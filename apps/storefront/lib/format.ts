@@ -5,6 +5,12 @@ const THB_FORMATTER = new Intl.NumberFormat("th-TH", {
   maximumFractionDigits: 2,
 });
 
+export function normalizeSku(sku: string): string {
+  return sku
+    .normalize("NFKC")
+    .replace(/^[\s\u200B-\u200D\u2060\uFEFF]+|[\s\u200B-\u200D\u2060\uFEFF]+$/g, "");
+}
+
 export function formatTHB(v: number): string {
   return THB_FORMATTER.format(Number(v) || 0);
 }

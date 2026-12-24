@@ -1,6 +1,6 @@
 import { extractExplicitProductSkus, extractModelCodes, matchesExplicitProductVariant, normalizeProductSearchQuery, normalizeProductTypos, productMatchFacets, productRollDimensions } from "./product-selection.mjs";
 import { formatProductOptions, numberedChoices, pendingProductQuestion, PRODUCT_OPTIONS_MENU_RE } from "./product-turn-context.mjs";
-import { computeAvailableStock } from "./fact-ledger.mjs";
+import { computeAvailableStock, isFactoryCheckProduct, zeroStockStatusLabel } from "./fact-ledger.mjs";
 import { formatSpecialDiscountNote } from "./customer-pricing.mjs";
 
 const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -11,12 +11,27 @@ const SOFT_SANDING_ROLL_RE = /ผ้าทราย\s*ม้วน\s*นิ่�
 const SOFT_ROLL_BATCH_INTRO = { th: "เอยตรวจผ้าทรายม้วนนิ่มแยกตามเบอร์แล้วค่ะ", en: "I checked each flexible sanding roll separately." };
 const COMPETING_PRODUCT_FORM_RE = /ล้อ(?:ขัด|ทราย)|ลูกขัด|แผ่น(?:ใย|ขัด|สก๊อต)|ใบขัด|จานทราย|ผ้าทราย|กระดาษทราย|สายพาน/iu;
 const OTHER_PRODUCT_RE = /กระดาษทราย|ผ้าทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|(?:ล้อ|ลูก)ขัด|ใบ(?:ขัด|ตัด|เจียร)|หินเจียร|แผ่น(?:ขัด|เจียร)|แปรง(?:ลวด|ขัด)|สายพาน(?:ขัด|ทราย)|สว่านลม|เครื่องมือ(?:ลม)?|ลูกยาง|\b(?:SA331|PS36|MIRKA|MIKA)\b/iu;
+const MENU_CONTROL_RE = /^(?:แสดงเพิ่มเติม|Show more|ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/iu;
+const APPLICATION_QUESTION_RE = /(?:ใช้)?ขัด[^\n]{1,24}(?:ได้ไหม|ได้มั้ย|ได้หรือเปล่า|ได้หรือไม่|เหมาะไหม)|ใช้กับ[^\n]{1,24}(?:ได้ไหม|ได้มั้ย|ได้หรือไม่)|เหมาะกับงาน/iu;
+const isProductOfferMenu = (text) => PRODUCT_OPTIONS_MENU_RE.test(text)
+  || (numberedChoices(text).length >= 2 && /ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match|แสดงเพิ่มเติม|Show more/iu.test(text));
+
+function isFacetOnlyChoice(text) {
+  const remaining = clean(text)
+    .replace(/\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม|cm|ซม|m|เมตร)?(?:\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม|cm|ซม|m|เมตร)?)?/giu, " ")
+    .replace(/(?:#|เบอร์|grit)\s*#?\s*\d{1,5}[A-Z]?/giu, " ")
+    .replace(/หลัง(?:อ่อน|แข็ง|กาว)|สักหลาด|velcro/giu, " ")
+    .replace(/\d+\s*(?:รู|holes?)/giu, " ")
+    .replace(/(?:ชิ้น|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|ม้วน|ใบ|อัน|ตัว|แพ็ค|กล่อง|โหล|ลัง|pcs?)/giu, " ")
+    .replace(/[^A-Za-z\u0E00-\u0E7F]/gu, "");
+  return remaining.length < 3;
+}
 const PRODUCT_SWITCH_RE = /(?:ขอ)?เปลี่ยน(?:สินค้า)?(?:เป็น|ไป(?:หา)?)/iu;
-const FOLLOW_UP_RE = /(?:^|\s)(?:#\s*\d+|(?:เบอร์|grit)\s*#?\s*\d+|(?:ขนาด|ไซซ์|size)\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?))|มีรุ่นไหน|รุ่นไหน|แนะนำ|\bmi(?:r)?ka\b|^\d{1,6}$/iu;
-const QUANTITY_REPLY_RE = /^(?:(?:ต้องการ|เอา|สั่ง|จำนวน)\s*)?(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)?(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
-const QUANTITY_QUESTION_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
+const FOLLOW_UP_RE = /(?:^|\s)(?:#\s*\d+|(?:เบอร์|grit)\s*#?\s*\d+|(?:ขนาด|ไซซ์|size)\s*\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+(?:\.\d+)?\s*(?:"|นิ้ว|mm|มม)|\d+\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?))|มีรุ่นไหน|รุ่นไหน|แนะนำ|\bmi(?:r)?ka\b|^\d{1,6}$/iu;
+const QUANTITY_REPLY_RE = /^(?:(?:ต้องการ|เอา|สั่ง|จำนวน)\s*)?(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)?(?:\s*(?:ครับ|ค่ะ|คะ))?$/iu;
+const QUANTITY_QUESTION_RE = /(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|ต้องการปรับจำนวน|how many|what quantity)/iu;
 const SKU_RE = /\bSKU\s*[:：]?\s*([A-Z0-9._/-]+)/giu;
-const PRODUCT_IN_QUESTION_RE = /(?:กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|ใบ(?:ขัด|ตัด|เจียร))/iu;
+const PRODUCT_IN_QUESTION_RE = /(?:กระดาษทราย|ผ้าทราย|สายพาน(?:ขัด|ทราย)|จานทราย|ม้วน\s*ใย(?:ขัด)?\s*สังเคราะห์|ล้อทราย|ใบ(?:ขัด|ตัด|เจียร)|หินเจียร|แผ่น(?:ขัด|เจียร)|แปรง(?:ลวด|ขัด)|ลูกขัด|ล้อขัด)/iu;
 
 function quantityPrompt(query, history) {
   const match = QUANTITY_REPLY_RE.exec(clean(query));
@@ -30,7 +45,7 @@ function productInQuantityQuestion(question) {
   const start = PRODUCT_IN_QUESTION_RE.exec(text)?.index;
   if (start == null) return null;
   return clean(text.slice(start)
-    .split(/(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|ราคา|สต็อก|ขั้นต่ำ)/iu)[0]
+    .split(/(?:จำนวน\s*กี่|ต้องการ\s*กี่|กี่\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|ราคา|สต็อก|ขั้นต่ำ)/iu)[0]
     .replace(/\(?SKU\s*[:：]?\s*[A-Z0-9._/-]+\)?/giu, "")
     .replace(/\s*(?:ค่ะ|ครับ|คะ)\s*$/u, ""));
 }
@@ -126,7 +141,7 @@ function nextCatalogPage(query, history) {
   }
   const firstOption = /^1\.\s+(.+)$/mu.exec(offer.content)?.[1] ?? "";
   const cleanedOption = firstOption
-    .replace(/\s*·\s*(?:สินค้าสั่งผลิต|made to order)\s*$/iu, "")
+    .replace(/\s*·\s*(?:สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|made to order|factory stock check)\s*$/iu, "")
     .replace(/\s*\(SKU\s+[^)]+\)\s*$/iu, "")
     .trim();
   const rawCatalogQuery = /^(.+?)\s*#\s*\d{1,5}[A-Z]?\s*$/iu.exec(cleanedOption)?.[1]?.trim() || cleanedOption;
@@ -154,16 +169,23 @@ function numberedChoice(query, history) {
   const last = history.at(-1);
   if (last?.role !== "assistant") return query;
   const options = numberedChoices(last.content);
+  const numberedLineMatch = /^(\d{1,2})[.)]\s+(.+)$/u.exec(query);
   const choice = /^\d{1,2}[.)]?$/u.test(query)
     ? options.find(({ number }) => number === Number.parseInt(query, 10))?.label
+    : numberedLineMatch
+    ? options.find(({ number, label }) => {
+      if (number !== Number.parseInt(numberedLineMatch[1], 10)) return false;
+      const target = numberedLineMatch[2].trim();
+      return label === target || label.replace(/\s*\(SKU\s+[^)]+\)\s*$/iu, "").trim() === target;
+    })?.label
     : (() => {
       const term = query.replace(/^(?:ขอ(?:เป็น|เอา)|เอา)\s*/iu, "");
       if (!/^[A-Z][A-Z0-9 ._-]{2,30}$/iu.test(term)) return null;
       const matches = options.filter(({ label }) => label.toUpperCase().includes(term.toUpperCase()));
       return matches.length === 1 ? matches[0].label : null;
     })();
-  const catalogChoice = PRODUCT_OPTIONS_MENU_RE.test(last.content)
-    && choice && !/^(?:แสดงเพิ่มเติม|Show more|ไม่มีสินค้าที่ต้องการในตัวเลือก|None of these products match)$/iu.test(choice);
+  const catalogChoice = isProductOfferMenu(last.content)
+    && choice && !MENU_CONTROL_RE.test(choice);
   return choice && (PRODUCT_RE.test(choice) || OTHER_PRODUCT_RE.test(choice) || catalogChoice) ? choice : query;
 }
 
@@ -222,8 +244,10 @@ export function guidedCatalogQuery(query, history = []) {
   const offeredChoice = numberedChoice(clean(query), history);
   const current = normalized(offeredChoice);
   const offer = String(history.at(-1)?.content ?? "");
-  const fromCatalogMenu = PRODUCT_OPTIONS_MENU_RE.test(offer)
+  const fromCatalogMenu = isProductOfferMenu(offer)
+    && !MENU_CONTROL_RE.test(offeredChoice)
     && numberedChoices(offer).some(({ label }) => label === offeredChoice);
+  if (!fromCatalogMenu && APPLICATION_QUESTION_RE.test(clean(query))) return null;
   const offeredSku = fromCatalogMenu && /\(SKU\s+([A-Z0-9._/-]+)\)\s*$/iu.exec(offeredChoice)?.[1];
   if (offeredSku) return offeredSku;
   if (fromCatalogMenu && /ตัวเลือกสินค้า\s*หน้า|Catalog options page/iu.test(offer)) return normalizeProductSearchQuery(current);
@@ -245,7 +269,7 @@ export function guidedCatalogQuery(query, history = []) {
     : /หลังกาว/iu.test(prior) ? "หลังกาว"
     : /สักหลาด|velcro/iu.test(prior) ? "สักหลาด" : "";
   if (!backingText || !/(?:กระดาษทราย|SA331|PS36|MIRKA)/iu.test(current + " " + prior) && !/หลังกาว/iu.test(current)) {
-    if (OTHER_PRODUCT_RE.test(current) || extractModelCodes(current).length || fromCatalogMenu && !FOLLOW_UP_RE.test(current)) {
+    if (OTHER_PRODUCT_RE.test(current) || extractModelCodes(current).length || fromCatalogMenu && !isFacetOnlyChoice(current)) {
       return normalizeProductSearchQuery(current);
     }
     if (!FOLLOW_UP_RE.test(current)) return null;
@@ -281,7 +305,7 @@ export function guidedRequestedQuantity(query, history = [], resolvedQuery = que
   const current = clean(query);
   const pending = quantityPrompt(current, history);
   if (pending) return pending.qty;
-  const explicit = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(current);
+  const explicit = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(current);
   if (explicit) return Number(explicit[1]);
   const statedQuantity = /(?:จำนวน|qty|quantity)\s*[:：]?\s*(\d{1,6})(?!\d)/iu.exec(current);
   if (statedQuantity) return Number(statedQuantity[1]);
@@ -307,7 +331,7 @@ export function guidedRequestedQuantity(query, history = [], resolvedQuery = que
       }
       if (priorModel && resolvedModel && priorModel !== resolvedModel) break;
       if (priorBacking.length && resolvedBacking.length && !priorBacking.every((backing) => resolvedBacking.includes(backing))) break;
-      const quantity = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(prior);
+      const quantity = /(?:^|\s)(\d{1,6})\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)(?=\s|$|ครับ|ค่ะ|คะ)/iu.exec(prior);
       if (quantity) return Number(quantity[1]);
     }
   }
@@ -332,8 +356,11 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
   const unit = clean(product.unit) || (lang === "th" ? "ชิ้น" : "piece");
   const rawStock = computeAvailableStock(product);
   const stock = rawStock == null ? NaN : rawStock;
+  const zeroLabel = zeroStockStatusLabel(product, lang);
   const stockText = Number.isFinite(stock)
-    ? lang === "th" ? `สต็อกที่ตรวจได้ ${stock} ${unit}${stock === 0 ? " (สินค้าสั่งผลิต)" : ""}` : `Current stock: ${stock} ${unit}${stock === 0 ? " (made to order / สินค้าสั่งผลิต)" : ""}`
+    ? (stock === 0
+      ? `(${zeroLabel})`
+      : (lang === "th" ? `สต็อกที่ตรวจได้ ${stock} ${unit}` : `Current stock: ${stock} ${unit}`))
     : "";
   const minimum = Math.max(1, Math.ceil(Number(product.min_order_qty) || 1));
   const pricedQuantity = quantity == null || quantity < minimum ? minimum : quantity;
@@ -344,8 +371,8 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
   const money = (value) => Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (quantity != null && quantity < minimum) {
     return (lang === "th"
-      ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : ""}${stockText ? ` ${stockText}` : ""} ขั้นต่ำ ${minimum} ${unit} ต้องการปรับจำนวนเป็นเท่าไรคะ`
-      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`)
+      ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit} (ยังไม่รวม VAT 7%)` : ""}${stockText ? ` ${stockText}` : ""} ขั้นต่ำ ${minimum} ${unit} ต้องการปรับจำนวนเป็นเท่าไรคะ`
+      : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit} (excl. 7% VAT).` : ""}${stockText ? ` ${stockText}.` : ""} The minimum is ${minimum} ${unit}. What quantity would you like?`)
       + (specialNote ? `\n${specialNote}` : "");
   }
   if (quantity != null && verifiedPrice) {
@@ -353,15 +380,15 @@ export function guidedExactProductAnswer(product, quantity = null, price = null,
       ? quoteSelectedItemOnly ? "ให้เอยทำใบเสนอราคาเฉพาะรายการนี้เลยไหมคะ" : "ให้เอยทำใบเสนอราคาให้เลยไหมคะ"
       : quoteSelectedItemOnly ? "Would you like a quotation for this item only?" : "Would you like a quotation?";
     return lang === "th"
-      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท)${stockText ? `\n${stock === 0 ? `${displayName} เป็นสินค้าสั่งผลิตค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
-      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}).${stockText ? `\n${stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
+      ? `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n${displayName} (SKU ${sku}): ${money(price.unit_price)} บาท/${unit} สำหรับ ${quantity} ${unit} (รวม ${money(price.line_total)} บาท ยังไม่รวม VAT 7%)${stockText ? `\n${stock === 0 ? `${displayName} เป็น${zeroLabel}ค่ะ` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`
+      : `Current verified price:\n${name} (SKU ${sku}): THB ${money(price.unit_price)}/${unit} for ${quantity} ${unit} (total THB ${money(price.line_total)}, excl. 7% VAT).${stockText ? `\n${stock === 0 ? `${name} is ${zeroLabel}.` : stockText}` : ""}${specialNote ? `\n${specialNote}` : ""}\n${quoteQuestion}\n1. Request a quotation\n2. No quotation`;
   }
   if (quantity != null) return lang === "th"
     ? `รับจำนวน ${quantity} ${unit} สำหรับ ${displayName} (SKU ${sku}) แล้วค่ะ${stockText ? ` ${stockText}` : ""} แต่ยังตรวจราคาปัจจุบันจากระบบไม่ได้ จึงยังยืนยันยอดและออกใบเสนอราคาไม่ได้ค่ะ`
     : `I have the quantity of ${quantity} ${unit} for ${name} (SKU ${sku}).${stockText ? ` ${stockText}.` : ""} I cannot verify the current price yet, so I cannot confirm the total or issue a quotation.`;
   return (lang === "th"
-    ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit}` : " ยังตรวจราคาปัจจุบันไม่ได้"}${stockText ? ` ${stockText}` : ""} ต้องการกี่${unit}คะ${minimum > 1 ? ` (ขั้นต่ำ ${minimum} ${unit})` : ""}`
-    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit}.` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`)
+    ? `พบ ${displayName} (SKU ${sku}) ค่ะ${verifiedPrice ? ` ราคา ณ จำนวนขั้นต่ำ ${minimum} ${unit}: ${money(price.unit_price)} บาท/${unit} (ยังไม่รวม VAT 7%)` : " ยังตรวจราคาปัจจุบันไม่ได้"}${stockText ? ` ${stockText}` : ""} ต้องการกี่${unit}คะ${minimum > 1 ? ` (ขั้นต่ำ ${minimum} ${unit})` : ""}`
+    : `I found ${name} (SKU ${sku}).${verifiedPrice ? ` At ${minimum} ${unit}, the verified price is THB ${money(price.unit_price)}/${unit} (excl. 7% VAT).` : " I cannot verify the current price yet."}${stockText ? ` ${stockText}.` : ""} How many ${unit} would you like?${minimum > 1 ? ` (Minimum ${minimum} ${unit})` : ""}`)
     + (specialNote ? `\n${specialNote}` : "");
 }
 
@@ -379,15 +406,23 @@ export function withQuoteQuickReplies(answer, lang = "th") {
     : "1. Request a quotation\n2. No quotation"}`;
 }
 
-/** Only label a product made-to-order when the current lookup verified zero stock. */
+/** Only label a product made-to-order / factory-check when the current lookup verified zero stock. */
 export function withVerifiedZeroStockLabel(answer, product, lang = "th") {
   const rawStock = computeAvailableStock(product);
   const stock = rawStock == null ? NaN : rawStock;
-  const text = String(answer ?? "");
-  if (stock !== 0 || /สินค้าสั่งผลิต|made.to.order/iu.test(text)) return text;
+  if (stock !== 0) return String(answer ?? "");
+  const zeroLabel = zeroStockStatusLabel(product, lang);
+  const factoryCheck = isFactoryCheckProduct(product);
+  let text = String(answer ?? "")
+    .replace(/สต็อก(?:ที่ตรวจได้|คงเหลือ|พร้อมส่ง)?\s*[:：]?\s*0\s*[ก-๙a-zA-Z.]*(?:\s*\((?:สินค้าสั่งผลิต|สินค้าเช็คโรงงาน)\))?/giu, `(${zeroLabel})`)
+    .replace(/(?:Current|Available)\s+stock\s*[:：]?\s*0\s*[a-zA-Z.]*(?:\s*\([^)]*\))?/giu, `(${zeroLabel})`);
+  if (factoryCheck && lang === "th") {
+    text = text.replace(/สินค้าสั่งผลิต/gu, "สินค้าเช็คโรงงาน");
+  }
+  if (/สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|made.to.order|factory.stock.check/iu.test(text)) return text;
   const name = clean(lang === "th" ? product.name_th || product.name_en : product.name_en || product.name_th);
   if (!name) return text;
-  return `${text.trimEnd()}\n${lang === "th" ? `${name} เป็นสินค้าสั่งผลิตค่ะ` : `${name} is made to order (สินค้าสั่งผลิต).`}`;
+  return `${text.trimEnd()}\n${lang === "th" ? `${name} เป็น${zeroLabel}ค่ะ` : `${name} is ${zeroLabel}.`}`;
 }
 
 const SHORT_QUOTE_CONSENT_RE = /^(?:เอา|ได้|ตกลง|ทำ|ทํา|จัด|โอเค|ต้องการ|yes|please do)(?:เลย)?(?:ครับ|ค่ะ|คะ|ด้วย)?[.!\s]*$/iu;
@@ -405,7 +440,7 @@ const numberedQuoteChoice = (text, history, number) => {
 const bareQuoteRequest = (text) => !QUOTE_DECLINE_RE.test(text) && DIRECT_QUOTE_RE.test(text)
   && !/ใบเสนอราคาใหม่|\bnew\s+(?:quotation|quote)\b|\bQT-\d+\b/iu.test(text)
   && !OTHER_PRODUCT_RE.test(text) && extractModelCodes(text).length === 0
-  && !/(?:\bSKU\s*[:：]?\s*[A-Z0-9._/-]+|\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|pcs?)|#\s*\d+|(?:เบอร์|ขนาด|ไซซ์|size|grit)\s*\d+)/iu.test(text);
+  && !/(?:\bSKU\s*[:：]?\s*[A-Z0-9._/-]+|\d{1,6}\s*(?:ชิ้น|ตัว|อัน|แผ่น|ก้อน|แท่ง|ลูก|ดอก|หัว|คู่|หลอด|แพ็ค|แพ็ก|แพค|ชุด|ถุง|เส้น|ใบ|กล่อง|ม้วน|โหล|ลัง|pcs?)|#\s*\d+|(?:เบอร์|ขนาด|ไซซ์|size|grit)\s*\d+)/iu.test(text);
 
 /** Resolve a confirmed exact offer, including a direct repeat after one short consent. */
 export function confirmedGuidedQuoteRequest(query, history = []) {

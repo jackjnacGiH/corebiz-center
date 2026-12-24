@@ -1,6 +1,5 @@
 import {
   OFFICIAL_ADDRESS,
-  OFFICIAL_ALT_EMAIL,
   OFFICIAL_EMAIL,
   OFFICIAL_PHONES_DISPLAY,
   OFFICIAL_TAX_ID,
@@ -69,7 +68,7 @@ export async function GET() {
             ? `${st.minPrice} THB`
             : `${st.minPrice}-${st.maxPrice} THB`
           : "Quote on request";
-      return `- [${g.name}](${groupUrl(g.id)}) | SKUs: ${st.count} | Ready-stock: ${st.inStock} | Price (ex-VAT): ${priceText} | Sample SKU: ${st.sampleSkus.join(", ")}`;
+      return `- [${g.name.replace(/\s+/g, " ").trim()}](${groupUrl(g.id)}) | SKUs: ${st.count} | Ready-stock: ${st.inStock} | Price (ex-VAT): ${priceText} | Sample SKU: ${st.sampleSkus.join(", ")}`;
     });
   } catch {
     // Graceful fallback if DB snapshot is unavailable.
@@ -88,7 +87,9 @@ export async function GET() {
     `- Address: ${orgAddress}`,
     `- Phones: ${OFFICIAL_PHONES_DISPLAY.join(", ")}`,
     `- LINE Official: @jnac (https://line.me/R/ti/p/@jnac)`,
-    `- Emails: ${OFFICIAL_EMAIL}, ${OFFICIAL_ALT_EMAIL}`,
+    `- Email: ${OFFICIAL_EMAIL}`,
+    `- Sitemap: ${SITE}/sitemap.xml`,
+    `- Image Sitemap: ${SITE}/image-sitemap.xml`,
     `- Map: https://goo.gl/maps/yBSsrexnAi42`,
     `- VAT & Tax Invoice: Prices shown are before 7% VAT; full Thai Tax Invoices issued for corporate buyers.`,
     `- Service Coverage: Nationwide shipping in Thailand; ready-stock dispatch + made-to-order production.`,

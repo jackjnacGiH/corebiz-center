@@ -22,6 +22,16 @@ const nextConfig: NextConfig = {
         hostname: "owoedccmuqnzdtxvywgt.supabase.co",
         pathname: "/storage/v1/object/public/products/**",
       },
+      {
+        protocol: "https",
+        hostname: "owoedccmuqnzdtxvywgt.supabase.co",
+        pathname: "/storage/v1/object/public/products/seo/**",
+      },
+      {
+        protocol: "https",
+        hostname: "owoedccmuqnzdtxvywgt.supabase.co",
+        pathname: "/storage/v1/object/public/product-groups/**",
+      },
     ],
   },
   async headers() {

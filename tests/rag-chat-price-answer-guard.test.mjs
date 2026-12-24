@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  enforceVatExclusivePolicy,
   guardNumericSellingPriceAnswer,
   hasNumericSellingPrice,
   hasSellingPriceIntent,
   inferExplicitRequestedSkuCount,
   inferRequestedProductItemCount,
+  isPureVatInclusionQuestion,
+  isSamePriceConfirmationFollowup,
   isSuccessfulExactPriceResult,
   isTrustedQuoteResult,
 } from "../supabase/functions/_shared/price-answer-guard.mjs";
@@ -193,6 +196,7 @@ test("synthesizes the exact tool price instead of trusting a mismatched model am
   assert.match(guarded.answer, /SA331-120/);
   assert.match(guarded.answer, /125\.00 บาท\/แผ่น/);
   assert.match(guarded.answer, /1,250\.00 บาท/);
+  assert.match(guarded.answer, /ยังไม่รวม VAT 7%/);
   assert.doesNotMatch(guarded.answer, /150 บาท|1,500/);
 });
 
@@ -341,4 +345,121 @@ test("rag-chat binds request-local outcomes and applies the guard before its onl
   assert.match(ragSource.slice(guardCall, finalSend), /expectedExactProductCount: exactPriceEligibleSkus\.size/);
   assert.match(ragSource.slice(guardCall, finalSend), /requestedProductItemCount/);
   assert.match(ragSource.slice(guardCall, finalSend), /trustedQuoteResult/);
+});
+
+test("exactPriceReply includes VAT-exclusive disclosure in TH and EN", () => {
+  const th = guardNumericSellingPriceAnswer({
+    query: "ขอราคา SA331 #120 จำนวน 10 แผ่น",
+    answer: "ราคาต่อแผ่น 150 บาท",
+    lang: "th",
+    exactPriceResults: [exactPrice()],
+    exactPriceAttemptCount: 1,
+    expectedExactProductCount: 1,
+  });
+  assert.match(th.answer, /ยังไม่รวม VAT 7%/);
+
+  const en = guardNumericSellingPriceAnswer({
+    query: "price for SA331 #120 qty 10",
+    answer: "THB 150 per sheet",
+    lang: "en",
+    exactPriceResults: [exactPrice()],
+    exactPriceAttemptCount: 1,
+    expectedExactProductCount: 1,
+  });
+  assert.match(en.answer, /excl\. 7% VAT/i);
+});
+
+test("isPureVatInclusionQuestion matches VAT inclusion asks without catching product or tax-invoice-only asks", () => {
+  for (const q of [
+    "ราคานี้รวม VAT ไหมคะ",
+    "รวมภาษีมูลค่าเพิ่มไหม",
+    "รวมแวตไหมครับ",
+    "ราคาสินค้ายังไม่รวม VAT ใช่ไหม",
+    "Does the price include VAT?",
+    "is VAT included?",
+  ]) {
+    assert.equal(isPureVatInclusionQuestion(q), true, q);
+  }
+  for (const q of [
+    "มีใบกำกับภาษีไหม",
+    "ขอราคา SA331 #120",
+    "SKU 2020000979 รวม VAT ไหม",
+    "ขอใบเสนอราคา VAT 7%",
+  ]) {
+    assert.equal(isPureVatInclusionQuestion(q), false, q);
+  }
+});
+
+test("isSamePriceConfirmationFollowup catches UnoBKK Jin replay and skips normal searches/VAT asks", () => {
+  const handoffHistory = [
+    { role: "user", content: 'ขอราคา "MT" กระดาษทรายแบบกลมหลังกาวWED/DRY Silicon carbide (100pcs/pack)\nMODEL : MT  CC41P #240 SIZE 8" = 2 Pack' },
+    { role: "assistant", content: "เอยส่งเรื่องให้คุณเชอร์รี่ตรวจสอบและจัดหาให้แล้วนะคะ เดี๋ยวรีบแจ้งกลับค่ะ 😊" },
+  ];
+  assert.equal(isSamePriceConfirmationFollowup("ราาเหมือนกันไหมค่ะ\n1800฿ต่อแพ็ค", handoffHistory), true);
+  assert.equal(isSamePriceConfirmationFollowup("ราคาเดิมไหมคะ", handoffHistory), true);
+  assert.equal(isSamePriceConfirmationFollowup("ราคาเท่ากันไหม", handoffHistory), true);
+
+  assert.equal(isSamePriceConfirmationFollowup("ขอราคา SA331 #120", handoffHistory), false);
+  assert.equal(isSamePriceConfirmationFollowup("ราคานี้รวม VAT ไหมคะ", handoffHistory), false);
+  assert.equal(isSamePriceConfirmationFollowup("ราคาเดิมไหมคะ", []), false);
+});
+
+test("enforceVatExclusivePolicy blocks false VAT-included claims and appends missing VAT-exclusive note", () => {
+  const replaced = enforceVatExclusivePolicy(
+    "ราคารวมภาษีมูลค่าเพิ่ม 7% เรียบร้อยแล้วค่ะ 😊",
+    "ราาเหมือนกันไหมค่ะ\n1800฿ต่อแพ็ค",
+    "th",
+  );
+  assert.equal(replaced.enforced, true);
+  assert.equal(replaced.reason, "false_vat_included_replaced");
+  assert.match(replaced.answer, /คุณเชอร์รี่/);
+  assert.match(replaced.answer, /ยังไม่รวม VAT 7%/);
+  assert.doesNotMatch(replaced.answer, /รวมภาษีมูลค่าเพิ่ม 7% เรียบร้อยแล้ว/);
+
+  const corrected = enforceVatExclusivePolicy(
+    "ราคารวมภาษีมูลค่าเพิ่ม 7% เรียบร้อยแล้วค่ะ 😊",
+    "ราคานี้รวม VAT ไหมคะ",
+    "th",
+  );
+  assert.equal(corrected.enforced, true);
+  assert.equal(corrected.reason, "false_vat_included_corrected");
+  assert.match(corrected.answer, /ยังไม่รวม VAT 7%/);
+
+  const appended = enforceVatExclusivePolicy(
+    "ราคาขาย 125.00 บาท/แผ่นค่ะ",
+    "ราคาเท่าไหร่",
+    "th",
+  );
+  assert.equal(appended.enforced, true);
+  assert.equal(appended.reason, "vat_exclusive_note_appended");
+  assert.match(appended.answer, /ยังไม่รวม VAT 7%/);
+
+  const alreadyExclusive = "พบสินค้า SKU 2020006681 ราคา 8.50 บาท/ชิ้น (ยังไม่รวม VAT 7%)";
+  assert.deepEqual(enforceVatExclusivePolicy(alreadyExclusive, "SKU 2020006681", "th"), {
+    answer: alreadyExclusive,
+    enforced: false,
+    reason: null,
+  });
+
+  const formalQuote = "สร้างใบเสนอราคาฉบับร่างเลขที่ QT-2026-00123 เรียบร้อยแล้วค่ะ ยอดรวมตามใบเสนอราคา 1,070.00 บาทค่ะ";
+  assert.deepEqual(enforceVatExclusivePolicy(formalQuote, "ออกใบเสนอราคา", "th"), {
+    answer: formalQuote,
+    enforced: false,
+    reason: null,
+  });
+
+  const shippingOnly = "ค่าส่งทั่วไทย 100 บาท/ครั้ง จัดส่งทางขนส่ง Flash ค่ะ";
+  assert.deepEqual(enforceVatExclusivePolicy(shippingOnly, "ค่าส่งเท่าไหร่", "th"), {
+    answer: shippingOnly,
+    enforced: false,
+    reason: null,
+  });
+});
+
+test("rag-chat wires VAT policy fast-path, price-confirmation follow-up, and last-mile VAT guard", () => {
+  const vatFastpath = ragSource.indexOf("guardrail:vat_policy_fastpath");
+  const confirmFastpath = ragSource.indexOf("guardrail:price_confirmation_followup");
+  const vatGuard = ragSource.indexOf("enforceVatExclusivePolicy(fullAnswer, query, lang)");
+  const finalSend = ragSource.indexOf('send({ type: "text", chunk: fullAnswer })', vatGuard);
+  assert.ok(vatFastpath > 0 && confirmFastpath > vatFastpath && vatGuard > confirmFastpath && finalSend > vatGuard);
 });

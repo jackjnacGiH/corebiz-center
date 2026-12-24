@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://www.corebiz.online/shop/sitemap.xml
+Sitemap: https://www.jnac.online/sitemap.xml
+Sitemap: https://www.jnac.online/image-sitemap.xml

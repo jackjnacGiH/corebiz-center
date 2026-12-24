@@ -1,18 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BRAND_INDUSTRY_PAGES } from "@/lib/brandIndustryPages";
-import { SHOP, breadcrumbLd, compactSeoTitle, getOrg, ld } from "@/lib/seo";
+import { SHOP, DEFAULT_OG_IMAGE, breadcrumbLd, compactSeoTitle, getOrg, ld, pageOpenGraph } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 
 export const revalidate = 3600;
 
 const NAVY = "#0C3C63";
 
+const BRANDS_TITLE = compactSeoTitle("แบรนด์สินค้าและโซลูชันตามกลุ่มอุตสาหกรรม");
+const BRANDS_DESC =
+  "รวมหน้ารวมแบรนด์วัสดุขัดอุตสาหกรรม (MIRKA, KLINGSPOR, DEERFOS SA331) และโซลูชันเฉพาะทาง (งานขัดสเตนเลสแฮร์ไลน์, อู่สีรถยนต์, พลาสติกวิศวกรรม & CNC) จาก JNAC";
+
 export const metadata: Metadata = {
-  title: compactSeoTitle("แบรนด์สินค้าและโซลูชันตามกลุ่มอุตสาหกรรม"),
-  description:
-    "รวมหน้ารวมแบรนด์วัสดุขัดอุตสาหกรรม (MIRKA, KLINGSPOR, DEERFOS SA331) และโซลูชันเฉพาะทาง (งานขัดสแตนเลสแฮร์ไลน์, อู่สีรถยนต์, พลาสติกวิศวกรรม & CNC) จาก JNAC",
+  title: BRANDS_TITLE,
+  description: BRANDS_DESC,
   alternates: { canonical: "/brands" },
+  openGraph: pageOpenGraph({ title: BRANDS_TITLE, description: BRANDS_DESC, url: "/brands" }),
+  twitter: { card: "summary_large_image", title: BRANDS_TITLE, description: BRANDS_DESC, images: [DEFAULT_OG_IMAGE] },
 };
 
 export default async function BrandsHubPage() {

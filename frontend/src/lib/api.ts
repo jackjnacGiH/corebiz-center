@@ -391,15 +391,33 @@ export const productGroupsApi = {
 
   /**
    * Upload a cover image into the `product-groups` storage bucket and return
-   * its public URL. File is renamed to `<groupId>-<timestamp>.<ext>` so
-   * re-uploads don't collide and old images can be safely cleaned up later.
+   * its public URL. Automatically compresses any large upload to the uniform
+   * standard (WebP, max 1200px, <= 200 KB target) using a unified SEO slug path
+   * with `upsert: false` and safe extension mapping.
    */
   async uploadCover(groupId: string, file: File): Promise<string> {
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? 'png';
-    const path = `${groupId}-${Date.now()}.${ext}`;
+    const [{ optimizeProductImage }, { validateImage, validateImageType }, { buildSeoUploadPath, resolveImageExtension }] =
+      await Promise.all([
+        import('./optimize-product-image'),
+        import('./storage'),
+        import('./seo-upload-path'),
+      ]);
+    validateImageType(file);
+    const optimized = await optimizeProductImage(file);
+    validateImage(optimized);
+    const path = buildSeoUploadPath({
+      folder: 'seo',
+      nameEn: groupId,
+      fallback: 'group-cover',
+      ext: resolveImageExtension(optimized),
+    });
     const { error } = await supabase.storage
       .from('product-groups')
-      .upload(path, file, { upsert: true, cacheControl: '3600' });
+      .upload(path, optimized, {
+        upsert: false,
+        cacheControl: '31536000',
+        contentType: optimized.type || undefined,
+      });
     if (error) throw error;
     const { data } = supabase.storage.from('product-groups').getPublicUrl(path);
     return data.publicUrl;
@@ -1122,6 +1140,203 @@ export const scheduleApi = {
     if (error) throw error;
   },
 };
+
+// =========================================================================
+// Proactive LINE Follow-up & Personalized Product Showcase ("ติดตามแชท (AI)")
+// =========================================================================
+export type ProactiveStrategy = 'interested_product' | 'group_high_stock' | 'high_stock_spotlight' | 'generic_checkin';
+
+export interface ProactiveFollowupSettings {
+  enabled: boolean;
+  mode: 'queue' | 'auto';
+  interval_days: number;
+  max_quiet_days: number;
+  max_attempts_per_cycle: number;
+  daily_cap: number;
+  send_hour_start: number;
+  send_hour_end: number;
+  allow_high_stock_spotlight: boolean;
+  high_stock_min_qty: number;
+  product_variants: string[];
+  spotlight_variants: string[];
+  generic_variants: string[];
+  updated_at?: string;
+}
+
+export interface ProactiveFollowupQueueItem {
+  id: string;
+  conversation_id: string;
+  customer_id: string | null;
+  cycle_anchor_at: string;
+  attempt_number: number;
+  strategy: ProactiveStrategy;
+  product_id: string | null;
+  product_sku: string | null;
+  product_name: string | null;
+  product_image_url: string | null;
+  product_spec_summary: string | null;
+  message_text: string;
+  quick_replies: Array<{ label: string; text: string }>;
+  status: 'pending' | 'sent' | 'skipped' | 'cancelled' | 'failed';
+  skip_reason: string | null;
+  error_message: string | null;
+  created_at: string;
+  sent_at: string | null;
+  display_name: string | null;
+  alias_name: string | null;
+  avatar_url: string | null;
+  last_customer_message_at: string | null;
+  last_message_at: string | null;
+  proactive_followup_muted: boolean;
+  bot_enabled: boolean | null;
+  customer_name: string | null;
+  customer_code: string | null;
+  customer_tier: string | null;
+}
+
+export interface ProactiveFollowupScanResult {
+  ok: boolean;
+  scanned: number;
+  queued: number;
+  skipped: number;
+  skipped_reasons: Record<string, number>;
+  sent_today: number;
+  pending_count: number;
+  daily_cap: number;
+}
+
+export interface ProactiveLineRoomOption {
+  id: string;
+  display_name: string | null;
+  alias_name: string | null;
+  last_message_at: string | null;
+}
+
+export const proactiveFollowupApi = {
+  async getSettings(): Promise<ProactiveFollowupSettings> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data, error } = await db.from('proactive_followup_settings').select('*').eq('id', true).single();
+    if (error) throw error;
+    return data as ProactiveFollowupSettings;
+  },
+
+  async saveSettings(patch: Partial<ProactiveFollowupSettings>): Promise<ProactiveFollowupSettings> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data: userData } = await supabase.auth.getUser();
+    const { data, error } = await db
+      .from('proactive_followup_settings')
+      .update({
+        ...patch,
+        updated_at: new Date().toISOString(),
+        updated_by: userData?.user?.id ?? null,
+      })
+      .eq('id', true)
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data as ProactiveFollowupSettings;
+  },
+
+  async listQueue(): Promise<ProactiveFollowupQueueItem[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data, error } = await db
+      .from('proactive_followup_queue_overview')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) throw error;
+    return (data ?? []) as ProactiveFollowupQueueItem[];
+  },
+
+  async listLineRooms(search = ''): Promise<ProactiveLineRoomOption[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    let q = db
+      .from('chat_conversations')
+      .select('id,display_name,alias_name,last_message_at')
+      .eq('channel', 'line')
+      .order('last_message_at', { ascending: false })
+      .limit(40);
+    const s = search.trim().replace(/[,()*%]/g, ' ');
+    if (s) {
+      q = q.or(`display_name.ilike.%${s}%,alias_name.ilike.%${s}%`);
+    }
+    const { data, error } = await q;
+    if (error) throw error;
+    return (data ?? []) as ProactiveLineRoomOption[];
+  },
+
+  async cancelItem(id: string): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { error } = await db
+      .from('proactive_followup_queue')
+      .update({ status: 'cancelled' })
+      .eq('id', id)
+      .eq('status', 'pending');
+    if (error) throw error;
+  },
+
+  async muteConversation(conversationId: string, muted: boolean): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { error } = await db.from('chat_conversations').update({ proactive_followup_muted: muted }).eq('id', conversationId);
+    if (error) throw error;
+    if (muted) {
+      await db.from('proactive_followup_queue').update({ status: 'cancelled', skip_reason: 'muted' }).eq('conversation_id', conversationId).eq('status', 'pending');
+    }
+  },
+
+  async scanNow(): Promise<ProactiveFollowupScanResult> {
+    const { data, error } = await supabase.functions.invoke('proactive-followup', { body: { action: 'scan' } });
+    if (error) throw new Error(await extractInvokeError(error, 'scan_failed'));
+    if (!data?.ok) throw new Error(data?.error ?? 'scan_failed');
+    return data as ProactiveFollowupScanResult;
+  },
+
+  async sendItem(queueId: string): Promise<void> {
+    const { data, error } = await supabase.functions.invoke('proactive-followup', { body: { action: 'send_item', queue_id: queueId } });
+    if (error) throw new Error(await extractInvokeError(error, 'send_failed'));
+    if (!data?.ok) throw new Error(data?.error ?? 'send_failed');
+  },
+
+  async sendBatch(queueIds?: string[]): Promise<{ sent: number; skipped: number; failed: number }> {
+    const { data, error } = await supabase.functions.invoke('proactive-followup', {
+      body: { action: 'send_batch', ...(queueIds && queueIds.length > 0 ? { queue_ids: queueIds } : {}) },
+    });
+    if (error) throw new Error(await extractInvokeError(error, 'send_batch_failed'));
+    if (!data?.ok) throw new Error(data?.error ?? 'send_batch_failed');
+    return { sent: Number(data.sent) || 0, skipped: Number(data.skipped) || 0, failed: Number(data.failed) || 0 };
+  },
+
+  async testSend(conversationId: string): Promise<{ strategy: string; product_name: string | null }> {
+    const { data, error } = await supabase.functions.invoke('proactive-followup', {
+      body: { action: 'test_send', conversation_id: conversationId },
+    });
+    if (error) throw new Error(await extractInvokeError(error, 'test_send_failed'));
+    if (!data?.ok) throw new Error(data?.error ?? 'test_send_failed');
+    return { strategy: String(data.strategy ?? ''), product_name: data.product_name ?? null };
+  },
+};
+
+async function extractInvokeError(error: unknown, fallback: string): Promise<string> {
+  const errObj = error as { message?: string; context?: { clone?: () => Response; json?: () => Promise<unknown> } } | null;
+  try {
+    const payload = typeof errObj?.context?.clone === 'function'
+      ? await errObj.context.clone().json()
+      : typeof errObj?.context?.json === 'function'
+      ? await errObj.context.json()
+      : null;
+    const code = (payload as { error?: unknown } | null)?.error;
+    if (typeof code === 'string' && code.trim()) return code.trim();
+  } catch {
+    // Fall back to SDK error message below.
+  }
+  return errObj?.message?.trim() || fallback;
+}
 
 // =========================================================================
 // Referral program (Phase 3, "แนะนำเพื่อน") — customer-to-customer referrals.
@@ -2264,6 +2479,12 @@ export interface RagChatSource {
   content_preview: string;
 }
 
+export interface RagQuickReply {
+  label: string;
+  text: string;
+  sku?: string;
+}
+
 export interface RagChatResponse {
   answer: string;
   sources: RagChatSource[];
@@ -2275,6 +2496,7 @@ export interface RagChatResponse {
   /** Set when the caller passed `sessionId` — DB row id for the persisted
    *  livechat conversation, useful for setting up a realtime subscription. */
   conversation_id?: string | null;
+  quick_replies?: RagQuickReply[] | null;
 }
 
 /**
@@ -2298,6 +2520,7 @@ export type RagChatEvent =
       model?: string;
       tool_calls?: Array<{ name: string; args: Record<string, unknown>; result_summary?: string }>;
       conversation_id?: string | null;
+      quick_replies?: RagQuickReply[] | null;
     }
   | { type: 'error'; message: string };
 
@@ -2454,6 +2677,7 @@ export const knowledgeChatApi = {
                 model: evt.model ?? 'unknown',
                 tool_calls: evt.tool_calls ?? [],
                 conversation_id: evt.conversation_id ?? null,
+                quick_replies: evt.quick_replies ?? null,
               };
             } else if (evt.type === 'error') {
               throw new Error(evt.message);

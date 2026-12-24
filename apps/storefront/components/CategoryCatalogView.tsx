@@ -144,7 +144,7 @@ export default function CategoryCatalogView({
   const visibleGroups = groups.filter((g) => (counts.get(g.id) ?? 0) > 0);
   const ungrouped = products.filter((p) => !p.group_id);
 
-  const entries: { key: string; sort: string; el: React.ReactElement<{ priority?: boolean }> }[] = [
+  const entries: { key: string; sort: string; el: React.ReactElement<{ priority?: boolean; eager?: boolean }> }[] = [
     ...visibleGroups.map((g) => ({
       key: `g-${g.id}`,
       sort: g.name,
@@ -259,6 +259,8 @@ export default function CategoryCatalogView({
                       <img
                         src={image}
                         alt={child.name_th}
+                        width={56}
+                        height={56}
                         loading="lazy"
                         decoding="async"
                         className="w-full h-full object-contain p-1 group-hover:scale-105 transition duration-300"
@@ -283,7 +285,7 @@ export default function CategoryCatalogView({
         )}
 
         <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {visibleEntries.map((entry, index) => cloneElement(entry.el, { priority: index < 2 }))}
+          {visibleEntries.map((entry, index) => cloneElement(entry.el, { priority: index === 0, eager: index === 1 }))}
         </div>
         {pageCount > 1 && (
           <nav className="mt-8 flex items-center justify-center gap-3" aria-label="หน้ารายการสินค้า">

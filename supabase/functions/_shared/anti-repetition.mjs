@@ -174,6 +174,26 @@ export function stripLeadingCustomerEcho(answer, query) {
   return raw;
 }
 
+/**
+ * Replace a bot reply that merely parrots the customer's entire message verbatim
+ * (e.g. customer: "ไม่ใช่ค่ะ", bot: "ไม่ใช่ค่ะ") with a polite clarifying prompt,
+ * while preserving pure greetings and thank-you acknowledgments.
+ */
+export function replacePureCustomerEcho(answer, query, lang = "th") {
+  const norm = (value) => normalizeEchoCandidate(value)
+    .replace(/(?:\s*(?:นะครับ|นะคะ|ครับผม|ครับ|ค่ะ|คะ|คับ|จ้า|น้า))+$/iu, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+  const normAnswer = norm(answer);
+  const normQuery = norm(query);
+  if (!normAnswer || !normQuery || normAnswer !== normQuery) return answer;
+  if (PURE_GREETING_OR_ACK_CORES.has(normQuery)) return answer;
+  return lang === "en"
+    ? "Sorry about that — could you let me know what you need help with today? 😊"
+    : "ขออภัยค่ะ รบกวนแจ้งสิ่งที่คุณลูกค้าต้องการให้เอยช่วยดูแลเพิ่มเติมได้เลยนะคะ 😊";
+}
+
 /** Check if an answer contains a greeting opening. */
 export function hasLeadingGreeting(answer) {
   const raw = String(answer ?? "").trim();

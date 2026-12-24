@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { imagesOf } from "@/lib/products";
 import { getCategoryCatalog } from "@/lib/categoryCatalog";
 import { catalogImageVariant } from "@/lib/catalogImages";
-import { ld, itemListLd, breadcrumbLd, SHOP } from "@/lib/seo";
+import { ld, itemListLd, breadcrumbLd, pageOpenGraph, SHOP, DEFAULT_OG_IMAGE } from "@/lib/seo";
 import { effectivePrice } from "@/lib/format";
 import { Breadcrumb } from "@/components/ui";
 import SearchBox from "@/components/SearchBox";
@@ -16,6 +16,19 @@ export const metadata: Metadata = {
   keywords:
     "กระดาษทราย, จานทรายซ้อน, ใบตัด, ใบเจียร, ล้อขัด, ใยขัดสังเคราะห์, สก๊อตไบร์ท, หินเจียร, MIRKA, KLINGSPOR, งานขัด ตัด เจียร, เครื่องมือช่าง, Tool, พลาสติกวิศวกรรม, JNAC, ราคาส่ง, สินค้าอุตสาหกรรม",
   alternates: { canonical: "/products" },
+  openGraph: pageOpenGraph({
+    title: "สินค้าทั้งหมด – แคตตาล็อก JNAC",
+    description:
+      "แคตตาล็อกสินค้า JNAC สำหรับงานขัด ตัด เจียร เครื่องมือ และพลาสติกวิศวกรรม พร้อมราคา สเปก สถานะสินค้า และช่องทางขอใบเสนอราคา",
+    url: "/products",
+  }),
+  twitter: {
+    card: "summary_large_image",
+    title: "สินค้าทั้งหมด – แคตตาล็อก JNAC",
+    description:
+      "แคตตาล็อกสินค้า JNAC สำหรับงานขัด ตัด เจียร เครื่องมือ และพลาสติกวิศวกรรม พร้อมราคา สเปก สถานะสินค้า และช่องทางขอใบเสนอราคา",
+    images: [DEFAULT_OG_IMAGE],
+  },
 };
 
 export default async function ProductsCatalog() {

@@ -24,6 +24,30 @@ export function computeAvailableStock(product) {
   return null;
 }
 
+/**
+ * Identify supplier/partner-factory items whose zero stock means "สินค้าเช็คโรงงาน"
+ * rather than JNAC in-house "สินค้าสั่งผลิต".
+ */
+export function isFactoryCheckProduct(product) {
+  if (!product || typeof product !== "object") return false;
+  if (product.is_supplier_item === true || product.is_supplier_item === "true") return true;
+  if (product.supplier_stock_mode || product.supplier_code) return true;
+  const spec = product.spec;
+  if (spec && typeof spec === "object" && !Array.isArray(spec)) {
+    if (spec.is_supplier_item === true || spec.is_supplier_item === "true") return true;
+    if (spec.supplier_stock_mode || spec.supplier_code) return true;
+  }
+  return /^(?:BKK|SR|CTC)-/iu.test(clean(product.sku));
+}
+
+/** Return the customer-facing zero-stock label without mentioning "0 ชิ้น". */
+export function zeroStockStatusLabel(product, lang = "th") {
+  if (isFactoryCheckProduct(product)) {
+    return lang === "th" ? "สินค้าเช็คโรงงาน" : "factory stock check (สินค้าเช็คโรงงาน)";
+  }
+  return lang === "th" ? "สินค้าสั่งผลิต" : "made to order (สินค้าสั่งผลิต)";
+}
+
 /** Strip numbering prefixes, SKU tags, price/stock notes, and markdown clutter to yield a clean product name. */
 export function extractCleanProductName(raw) {
   let text = clean(raw);
@@ -34,7 +58,7 @@ export function extractCleanProductName(raw) {
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\(?\bSKU\s*[:：]?\s*[A-Z0-9._/-]+\)?/giu, "")
     .replace(/\s*(?:[-–—|•:]\s*)?(?:ราคา(?:ขาย|ต่อหน่วย|ปลีก)?\s*[:：]?\s*)?(?:฿|THB\s*)?\d[\d,]*(?:\.\d{1,2})?\s*(?:บาท|THB|฿)(?:\/[^\s,;)]+)?(?:\s*\([^)]*\))?.*$/iu, "")
-    .replace(/\s*(?:[-–—|•:]\s*)?(?:สต็อก(?:คงเหลือ|ที่ตรวจได้)?|stock|สินค้าสั่งผลิต|made to order)\b.*$/iu, "")
+    .replace(/\s*(?:[-–—|•·:]\s*)?(?:สต็อก(?:คงเหลือ|ที่ตรวจได้)?|stock|สินค้าสั่งผลิต|สินค้าเช็คโรงงาน|made to order|factory stock check)\b.*$/iu, "")
     .replace(/\s*[(\[]\s*[)\]]\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -169,6 +193,7 @@ export function recordProductRows(ledger, rows) {
       moq: moq ?? prev.moq ?? 1,
       unit: clean(row.unit) || prev.unit || "ชิ้น",
       availableStock: availableStock ?? prev.availableStock ?? null,
+      isFactoryCheck: isFactoryCheckProduct(row) || prev.isFactoryCheck || false,
     });
   }
 }

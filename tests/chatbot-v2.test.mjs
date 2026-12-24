@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { embedDocumentsBatch, embedQueryWithFallback } from "../supabase/functions/_shared/embeddings.mjs";
 import { buildCorsHeaders, timingSafeEqualStr } from "../supabase/functions/_shared/staff-auth.mjs";
 import { buildCacheFriendlyPrompt, selectGeminiRoute, streamGeminiWithRoute } from "../supabase/functions/_shared/gemini-router.mjs";
-import { computeTextSimilarity, detectRepetition, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../supabase/functions/_shared/anti-repetition.mjs";
+import { computeTextSimilarity, detectRepetition, replacePureCustomerEcho, stripDuplicateGreeting, stripLeadingCustomerEcho } from "../supabase/functions/_shared/anti-repetition.mjs";
 import { mergeFacetOnlyProductQuery, pendingProductQuestion } from "../supabase/functions/_shared/product-turn-context.mjs";
 import { conversationStateSummary, deterministicConversationState, normalizeConversationState } from "../supabase/functions/_shared/conversation-memory.mjs";
 import {
@@ -18,9 +20,21 @@ import {
 } from "../supabase/functions/_shared/fact-ledger.mjs";
 import { verifyAnswerAgainstLedger } from "../supabase/functions/_shared/fact-verifier.mjs";
 import { extractQuickReplies, resolveQuoteCode, textToLineMessages } from "../supabase/functions/_shared/line-quick-reply.mjs";
-import { activeItemContext } from "../supabase/functions/_shared/active-item-context.mjs";
-import { criticalIntent } from "../supabase/functions/_shared/critical-company-info.mjs";
+import { activeItemContext, catalogueQuantity } from "../supabase/functions/_shared/active-item-context.mjs";
+import {
+  criticalIntent,
+  extractStandalonePhoneAndName,
+  hasCriticalClaim,
+  isPoliteFollowupClosing,
+  isPureThankYouText,
+  isStandaloneCustomerInfo,
+  isStandaloneCustomerName,
+  isStandalonePhoneOnly,
+  isStandaloneUrgencyFollowup,
+} from "../supabase/functions/_shared/critical-company-info.mjs";
 import { routeLatestTurn } from "../supabase/functions/_shared/latest-turn-context.mjs";
+import { guidedCatalogQuery, guidedExactProductAnswer, withVerifiedZeroStockLabel } from "../supabase/functions/_shared/guided-product-selection.mjs";
+import { normalizeProductSearchQuery } from "../supabase/functions/_shared/product-selection.mjs";
 
 const vec1536 = (val = 0.01) => Array.from({ length: 1536 }, () => val);
 
@@ -490,5 +504,281 @@ describe("8. _shared/active-item-context.mjs & critical-company-info.mjs regress
     ]);
     assert.equal(switchTurn.kind, "new_product");
     assert.equal(switchTurn.history.length, 0);
+  });
+});
+
+describe("9. _shared/guided-product-selection.mjs & Web Chat Quick Replies (Visitor #2f806a)", () => {
+  const menuWithHeader = [
+    "มีสินค้าในระบบให้เลือกค่ะ เลือกรุ่นที่สนใจได้เลย",
+    "ตัวเลือกสินค้า",
+    '1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    '2. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีครีม 6" x 9"',
+    "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+  ].join("\n");
+
+  const menuWithoutHeader = [
+    '1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    "2. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+  ].join("\n");
+
+  it("resolves numeric choice, copy-pasted numbered line, and full Quick Reply click for nonwoven sheets with dimensions", () => {
+    const history = [
+      { role: "user", content: "แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240 ขัดกระจกได้ไหม" },
+      { role: "assistant", content: menuWithHeader },
+    ];
+    assert.equal(guidedCatalogQuery("1", history), 'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"');
+    assert.equal(
+      guidedCatalogQuery('1. แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"', history),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(
+      guidedCatalogQuery('แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"', history),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(
+      guidedCatalogQuery("1", [
+        { role: "user", content: "แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240" },
+        { role: "assistant", content: menuWithoutHeader },
+      ]),
+      'แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว 6" x 9"',
+    );
+    assert.equal(guidedCatalogQuery("ไม่มีสินค้าที่ต้องการในตัวเลือก", history), null);
+    assert.equal(
+      guidedCatalogQuery("แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240 ใช้ขัดกระจกได้ไหมค่ะ", []),
+      null,
+    );
+    assert.equal(
+      normalizeProductSearchQuery("แผ่นใยขัดสก๊อตไบร์ท ใยขัดสังเคราะห์ สีเขียว #240"),
+      "แผ่นใยขัดสังเคราะห์ สก๊อตไบร์ท สีเขียว #240",
+    );
+  });
+
+  it("keeps facet-only menu selections merged with the prior product", () => {
+    const gritHistory = [
+      { role: "user", content: "มีกระดาษทรายกลมหลังกาว 5 นิ้วไหม" },
+      {
+        role: "assistant",
+        content: [
+          "ตัวเลือกสินค้า",
+          "1. เบอร์ 80",
+          "2. เบอร์ 120",
+          "3. ไม่มีสินค้าที่ต้องการในตัวเลือก",
+        ].join("\n"),
+      },
+    ];
+    assert.equal(guidedCatalogQuery("1", gritHistory), "กระดาษทรายกลมหลังกาว #80");
+  });
+
+  it("wires quick_replies in api.ts and renders clickable Quick Reply buttons in CustomerChat.tsx", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const apiSrc = fs.readFileSync(path.join(root, "frontend/src/lib/api.ts"), "utf8");
+    const chatSrc = fs.readFileSync(path.join(root, "frontend/src/pages/CustomerChat.tsx"), "utf8");
+    assert.match(apiSrc, /export interface RagQuickReply/);
+    assert.match(apiSrc, /quick_replies:\s*evt\.quick_replies\s*\?\?\s*null/);
+    assert.match(chatSrc, /case 'done':/);
+    assert.match(chatSrc, /onClick=\{\(\) => void ask\(qr\.text\)\}/);
+    assert.match(chatSrc, /extractQuickRepliesFromContent/);
+  });
+});
+
+describe("10. Customer contact intake (bare phone/name) & anti-parrot (MyMay^_^)", () => {
+  it("detects standalone Thai phone numbers and rejects SKUs or shop phone questions", () => {
+    assert.equal(isStandalonePhoneOnly("0623604770"), true);
+    assert.equal(isStandalonePhoneOnly("062-360-4770"), true);
+    assert.equal(isStandalonePhoneOnly("เบอร์ 081-234-5678 ค่ะ"), true);
+    assert.equal(isStandalonePhoneOnly("2020002873"), false);
+    assert.equal(isStandalonePhoneOnly("ขอเบอร์โทรร้านหน่อย"), false);
+  });
+
+  it("detects standalone Thai customer names without false positives on negations, products, or questions", () => {
+    assert.equal(isStandaloneCustomerName("ดารารัตน์ บัวแก้ว", []), true);
+    assert.equal(isStandaloneCustomerName("คุณสมชาย ใจดี", []), true);
+    assert.equal(isStandaloneCustomerName("ไม่ใช่ค่ะ", []), false);
+    assert.equal(isStandaloneCustomerName("ผ้าทราย สายพาน", []), false);
+    assert.equal(isStandaloneCustomerName("ได้รับของแล้วค่ะ ขอบคุณค่ะ", []), false);
+    assert.equal(isStandaloneCustomerName("ขัดกระจก ได้ไหม", []), false);
+  });
+
+  it("allows echoing the customer's own phone number while still blocking bank account claims", () => {
+    assert.equal(
+      hasCriticalClaim("ได้รับเบอร์ 0623604770 เรียบร้อยค่ะ", { customerQuery: "0623604770" }),
+      false,
+    );
+    assert.equal(
+      hasCriticalClaim("โอนเข้าบัญชี 0623604770 ได้เลยค่ะ", { customerQuery: "0623604770" }),
+      true,
+    );
+  });
+
+  it("replaces pure verbatim parrot replies like 'ไม่ใช่ค่ะ' while preserving greetings/acks", () => {
+    const replaced = replacePureCustomerEcho("ไม่ใช่ค่ะ", "ไม่ใช่ค่ะ", "th");
+    assert.notEqual(replaced, "ไม่ใช่ค่ะ");
+    assert.match(replaced, /สิ่งที่คุณลูกค้าต้องการ/);
+    assert.equal(replacePureCustomerEcho("ขอบคุณค่ะ", "ขอบคุณค่ะ", "th"), "ขอบคุณค่ะ");
+  });
+
+  it("extracts phone + name on 1 or 2 lines and detects standalone urgency follow-ups (chongrak)", () => {
+    assert.deepEqual(extractStandalonePhoneAndName("0859807826\nจงรักษ์"), {
+      phone: "0859807826",
+      name: "จงรักษ์",
+      phoneOnly: false,
+    });
+    assert.deepEqual(extractStandalonePhoneAndName("จงรักษ์ 085-980-7826"), {
+      phone: "085-980-7826",
+      name: "จงรักษ์",
+      phoneOnly: false,
+    });
+    assert.deepEqual(extractStandalonePhoneAndName("0623604770"), {
+      phone: "0623604770",
+      name: null,
+      phoneOnly: true,
+    });
+    assert.equal(extractStandalonePhoneAndName("ขอเบอร์โทรร้านหน่อย"), null);
+    assert.equal(extractStandalonePhoneAndName("SKU 2020002873"), null);
+    assert.equal(isStandaloneCustomerInfo("0859807826\nจงรักษ์"), true);
+
+    assert.equal(isStandaloneUrgencyFollowup("ด่วนค่ะ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("รบกวนเร่งให้หน่อยค่ะ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("ช่วยตามให้หน่อยครับ"), true);
+    assert.equal(isStandaloneUrgencyFollowup("สั่งของด่วน กระดาษทราย 5 นิ้ว"), false);
+    assert.equal(isStandaloneUrgencyFollowup("สินค้าส่งได้เมื่อไหร่คะ"), false);
+  });
+
+  it("handles pure thank-you, polite follow-up closings, and customer part codes without false review escalation", () => {
+    for (const msg of ["ขอบคุณมากค่ะ", "ขอบคุณค่ะ", "ขอบคุณครับ", "ขอบพระคุณมากค่ะ 🙏", "ได้รับของแล้วค่ะ ขอบคุณค่ะ", "thank you"]) {
+      assert.equal(isPureThankYouText(msg), true, msg);
+    }
+    for (const msg of ["ขอบคุณค่ะ ขอราคาเพิ่ม", "ขอบคุณค่ะ โอนแล้วนะ", "สวัสดีค่ะ"]) {
+      assert.equal(isPureThankYouText(msg), false, msg);
+    }
+    for (const msg of ["รบกวนด้วยค่ะ", "ฝากด้วยครับ", "รบกวนหน่อยนะคะ"]) {
+      assert.equal(isPoliteFollowupClosing(msg), true, msg);
+    }
+    assert.equal(isPoliteFollowupClosing("รบกวนขอราคาค่ะ"), false);
+
+    assert.equal(
+      hasCriticalClaim("เอยส่งเรื่องให้คุณเชอร์รี่เช็คหินขัด Boride Code 16 029519 ให้แล้วนะคะ", {
+        customerQuery: "สอบถามราคา หินขัด Boride #80 Code 16 029519",
+      }),
+      false,
+    );
+    assert.equal(
+      hasCriticalClaim("โอนเข้าบัญชี 16 029519 ได้เลยค่ะ", {
+        customerQuery: "สอบถามราคา หินขัด Boride #80 Code 16 029519",
+      }),
+      true,
+    );
+  });
+});
+
+describe("11. Zero-stock status wording (Montree BKK-9-3553812-DR)", () => {
+  it("reports factory check for supplier items and made-to-order for in-house items without saying 0 ชิ้น", () => {
+    const supplierProduct = {
+      sku: "BKK-9-3553812-DR",
+      name_th: "14นิ้ว 355x38x127 เบอร์46-80 หินเจียรทรงราบ สีชมพู",
+      unit: "ชิ้น",
+      min_order_qty: 1,
+      stock: 0,
+      spec: { is_supplier_item: true, supplier_stock_mode: "inquire_only", supplier_code: "bkkgrinding" },
+    };
+    const inhouseProduct = {
+      sku: "2020006681",
+      name_th: 'กระดาษทรายกลมสักหลาด PS33 5" #180',
+      unit: "ชิ้น",
+      min_order_qty: 100,
+      stock: 0,
+    };
+    const pricedSupplier = { ok: true, exact_match: true, sku: supplierProduct.sku, quantity: 1, unit_price: 1800, line_total: 1800 };
+    const pricedInhouse = { ok: true, exact_match: true, sku: inhouseProduct.sku, quantity: 100, unit_price: 8.5, line_total: 850 };
+
+    const sNoQty = guidedExactProductAnswer(supplierProduct, null, pricedSupplier, "th");
+    assert.match(sNoQty, /\(สินค้าเช็คโรงงาน\)/);
+    assert.doesNotMatch(sNoQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const sWithQty = guidedExactProductAnswer(supplierProduct, 1, pricedSupplier, "th");
+    assert.match(sWithQty, /เป็นสินค้าเช็คโรงงานค่ะ/);
+    assert.doesNotMatch(sWithQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const iNoQty = guidedExactProductAnswer(inhouseProduct, null, pricedInhouse, "th");
+    assert.match(iNoQty, /\(สินค้าสั่งผลิต\)/);
+    assert.doesNotMatch(iNoQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const iWithQty = guidedExactProductAnswer(inhouseProduct, 100, pricedInhouse, "th");
+    assert.match(iWithQty, /เป็นสินค้าสั่งผลิตค่ะ/);
+    assert.doesNotMatch(iWithQty, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const inStock = guidedExactProductAnswer({ ...inhouseProduct, stock: 800 }, 100, pricedInhouse, "th");
+    assert.match(inStock, /สต็อกที่ตรวจได้ 800 ชิ้น/);
+
+    const scrubbedSupplier = withVerifiedZeroStockLabel("พบสินค้าแล้วค่ะ สต็อกที่ตรวจได้ 0 ชิ้น (สินค้าสั่งผลิต)", supplierProduct, "th");
+    assert.match(scrubbedSupplier, /\(สินค้าเช็คโรงงาน\)/);
+    assert.doesNotMatch(scrubbedSupplier, /สต็อกที่ตรวจได้\s*0|(?<!\d)0\s*ชิ้น|สินค้าสั่งผลิต/);
+
+    const scrubbedInhouse = withVerifiedZeroStockLabel("พบสินค้าแล้วค่ะ สต็อกคงเหลือ 0 ชิ้น", inhouseProduct, "th");
+    assert.match(scrubbedInhouse, /\(สินค้าสั่งผลิต\)/);
+    assert.doesNotMatch(scrubbedInhouse, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const supplierLedger = createFactLedger();
+    recordProductRows(supplierLedger, [supplierProduct]);
+    const supplierFallback = verifyAnswerAgainstLedger({ answer: "ราคา 999999 บาท", ledger: supplierLedger, lang: "th" }).fallbackAnswer;
+    assert.match(supplierFallback, /สินค้าเช็คโรงงาน/);
+    assert.doesNotMatch(supplierFallback, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+
+    const inhouseLedger = createFactLedger();
+    recordProductRows(inhouseLedger, [inhouseProduct]);
+    const inhouseFallback = verifyAnswerAgainstLedger({ answer: "ราคา 999999 บาท", ledger: inhouseLedger, lang: "th" }).fallbackAnswer;
+    assert.match(inhouseFallback, /สินค้าสั่งผลิต/);
+    assert.doesNotMatch(inhouseFallback, /สต็อกคงเหลือ\s*0|(?<!\d)0\s*ชิ้น/);
+  });
+});
+
+describe("12. Montree quantity unit & bare grit context preservation", () => {
+  it("keeps verified SKU on bare quantity and industrial classifiers, and keeps bare grit after variant prompt", () => {
+    const sku = "BKK-9-3553812-DR-46";
+    const cardHistory = [
+      { role: "user", content: "[รูปภาพ]" },
+      {
+        role: "assistant",
+        content: `พบ 14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู เบอร์ 46 (SKU ${sku}) ค่ะ ราคา ณ จำนวนขั้นต่ำ 1 ชิ้น: 4,850.00 บาท/ชิ้น (สินค้าเช็คโรงงาน) ต้องการกี่ชิ้นคะ`,
+        verified_product: { source: "catalogue", sku },
+      },
+    ];
+
+    const bareState = activeItemContext("6", cardHistory);
+    assert.equal(bareState.route, "follow_up");
+    assert.equal(bareState.facts.requested_sku.value, sku);
+    assert.equal(bareState.facts.quantity.value, 6);
+    assert.deepEqual(catalogueQuantity(bareState, { unit: "ชิ้น" }), { quantity: 6, needs_review: false });
+
+    for (const [reply, qty] of [["6ก้อน", 6], ["6 ก้อน", 6], ["10 แท่ง", 10], ["5 ลูก", 5]]) {
+      const state = activeItemContext(reply, cardHistory);
+      assert.equal(state.route, "follow_up", reply);
+      assert.equal(state.facts.requested_sku.value, sku, reply);
+      assert.equal(state.facts.quantity.value, qty, reply);
+      assert.equal(state.facts.unit.value, "piece", reply);
+      assert.deepEqual(catalogueQuantity(state, { unit: "ชิ้น" }), { quantity: qty, needs_review: false });
+      assert.deepEqual(catalogueQuantity(state, { unit: "ม้วน" }), { quantity: null, needs_review: true });
+    }
+
+    const quoteOfferHistory = [
+      ...cardHistory,
+      { role: "user", content: "6ก้อน" },
+      {
+        role: "assistant",
+        content: `ราคาปัจจุบันที่ตรวจสอบจากระบบแล้ว:\n14นิ้ว 355x38x127 หินเจียรทรงราบ สีชมพู เบอร์ 46 (SKU ${sku}): 4,850.00 บาท/ชิ้น สำหรับ 6 ชิ้น (รวม 29,100.00 บาท)\nเป็นสินค้าเช็คโรงงานค่ะ\nให้เอยทำใบเสนอราคาให้เลยไหมคะ\n1. ต้องการใบเสนอราคา\n2. ไม่ต้องการ`,
+        verified_product: { source: "catalogue", sku },
+      },
+    ];
+    assert.equal(activeItemContext("1", quoteOfferHistory).quote_pending, true);
+    assert.equal(activeItemContext("เอาเลยครับ", quoteOfferHistory).quote_pending, true);
+
+    const gritPromptHistory = [
+      { role: "assistant", content: "จานทรายเรียงซ้อนมีขนาดหรือเบอร์ที่ต้องการเป็นพิเศษไหมคะ 😊" },
+    ];
+    const gritRoute = routeLatestTurn("46", gritPromptHistory);
+    assert.equal(gritRoute.kind, "follow_up");
+    assert.equal(gritRoute.history.length, 1);
+    const mergedGrit = mergeFacetOnlyProductQuery("46", gritRoute.history);
+    assert.match(mergedGrit, /จานทราย.*#46/u);
   });
 });

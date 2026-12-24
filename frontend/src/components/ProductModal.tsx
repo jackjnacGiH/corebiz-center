@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { Category } from '../lib/database.types';
 import type { ProductWithInventory } from '../lib/api';
-import { uploadProductImage, deleteProductImage, validateImage } from '../lib/storage';
+import { deleteProductImage, uploadProductImage, validateImageType } from '../lib/storage';
 import { useAuth } from '../lib/AuthProvider';
 import { canWrite } from '../lib/permissions';
 import { buildCategoryHierarchyOptions, isSupplierProduct } from '../lib/supplier-sync-api';
@@ -228,9 +228,9 @@ function ProductModalForm({
             setErr(null);
         }
 
-        // Quick client-side validation before kicking off uploads
+        // Quick client-side MIME validation before compression (size is checked after WebP optimization)
         try {
-            for (const f of toUpload) validateImage(f);
+            for (const f of toUpload) validateImageType(f);
         } catch (e) {
             setErr((e as Error).message);
             return;
@@ -238,8 +238,17 @@ function ProductModalForm({
 
         setUploadingCount(toUpload.length);
         try {
+            const baseIndex = form.images.length;
             const urls = await Promise.all(
-                toUpload.map((f) => uploadProductImage(f, productKeyRef.current)),
+                toUpload.map((f, i) =>
+                    uploadProductImage(f, productKeyRef.current, {
+                        brand: form.brand,
+                        nameEn: form.name_en,
+                        nameTh: form.name_th,
+                        sku: form.sku,
+                        index: baseIndex + i,
+                    }),
+                ),
             );
             setForm((prev) => ({ ...prev, images: [...prev.images, ...urls] }));
         } catch (e) {

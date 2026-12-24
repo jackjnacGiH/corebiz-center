@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getOrg, ld, faqLd, SHOP, breadcrumbLd } from "@/lib/seo";
+import { getOrg, ld, faqLd, pageOpenGraph, DEFAULT_OG_IMAGE, SHOP, breadcrumbLd } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
 import { ABRASIVES_TOPIC_GUIDES } from "@/lib/crossSiteGuides";
@@ -10,11 +10,16 @@ export const revalidate = 3600;
 const NAVY = "#0C3C63";
 const BRAND = "#1696F4";
 
+const KB_TITLE = "คู่มือช่วยเลือกวัสดุขัดและสินค้า";
+const KB_DESC =
+  "คู่มือช่วยเลือกวัสดุงานขัด ตัด เจียร เปรียบเทียบสินค้า และเชื่อมไปยังบทความเชิงลึกของ J NAC ก่อนขอใบเสนอราคา";
+
 export const metadata: Metadata = {
-  title: "คู่มือช่วยเลือกวัสดุขัดและสินค้า",
-  description:
-    "คู่มือช่วยเลือกวัสดุงานขัด ตัด เจียร เปรียบเทียบสินค้า และเชื่อมไปยังบทความเชิงลึกของ J NAC ก่อนขอใบเสนอราคา",
+  title: KB_TITLE,
+  description: KB_DESC,
   alternates: { canonical: "/knowledge" },
+  openGraph: pageOpenGraph({ title: KB_TITLE, description: KB_DESC, url: "/knowledge" }),
+  twitter: { card: "summary_large_image", title: KB_TITLE, description: KB_DESC, images: [DEFAULT_OG_IMAGE] },
 };
 
 const KB: { q: string; a: string }[] = [
@@ -23,8 +28,8 @@ const KB: { q: string; a: string }[] = [
     a: "ตัวเลขหลัง # คือความละเอียดของเม็ดทราย — เบอร์ยิ่งน้อย (เช่น #40–#80) ยิ่งหยาบ ลอก/ขัดออกเร็ว เหมาะลบครีบหรือลอกผิวเก่า ส่วนเบอร์ยิ่งมาก (เช่น #240–#600) ยิ่งละเอียด เหมาะเก็บผิวให้เนียนก่อนทำสี/ขัดเงา โดยทั่วไปไล่จากเบอร์หยาบไปเบอร์ละเอียดทีละสเต็ป",
   },
   {
-    q: "ขัดสแตนเลสควรใช้อะไร และต้องระวังอะไร?",
-    a: "งานสแตนเลสนิยมใช้ใยขัดสังเคราะห์ (สก๊อตไบร์ท) และจานทราย/ล้อขัดสำหรับสร้างลายเส้นแฮร์ไลน์ ควรคุมความร้อนไม่ให้ชิ้นงานไหม้ (อย่ากดแรง/รอบสูงเกิน) และเลือกวัสดุที่ไม่ปนเปื้อนเหล็กเพื่อกันสนิม",
+    q: "ขัดสเตนเลสควรใช้อะไร และต้องระวังอะไร?",
+    a: "งานสเตนเลสนิยมใช้ใยขัดสังเคราะห์ (สก๊อตไบร์ท) และจานทราย/ล้อขัดสำหรับสร้างลายเส้นแฮร์ไลน์ ควรคุมความร้อนไม่ให้ชิ้นงานไหม้ (อย่ากดแรง/รอบสูงเกิน) และเลือกวัสดุที่ไม่ปนเปื้อนเหล็กเพื่อกันสนิม",
   },
   {
     q: "ความเร็วรอบสูงสุด (Max Speed / RPM) สำคัญอย่างไร?",

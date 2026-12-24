@@ -126,9 +126,13 @@ function buildFailClosedFallback(ledger, lang) {
   if (items.length === 1) {
     const item = items[0];
     const stockText = item.availableStock != null
-      ? (lang === "th"
-        ? `สต็อกคงเหลือ ${item.availableStock} ${item.unit}${item.availableStock === 0 ? " (สินค้าสั่งผลิต)" : ""}`
-        : `Available stock: ${item.availableStock} ${item.unit}${item.availableStock === 0 ? " (made to order)" : ""}`)
+      ? (item.availableStock === 0
+        ? (lang === "th"
+          ? (item.isFactoryCheck ? "สินค้าเช็คโรงงาน" : "สินค้าสั่งผลิต")
+          : (item.isFactoryCheck ? "Factory stock check (สินค้าเช็คโรงงาน)" : "Made to order (สินค้าสั่งผลิต)"))
+        : (lang === "th"
+          ? `สต็อกคงเหลือ ${item.availableStock} ${item.unit}`
+          : `Available stock: ${item.availableStock} ${item.unit}`))
       : "";
     if (item.unitPriceExVat != null) {
       const priceFmt = Number(item.unitPriceExVat).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

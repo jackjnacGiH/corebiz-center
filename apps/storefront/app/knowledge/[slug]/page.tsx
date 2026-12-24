@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import OpenChatButton from "@/components/OpenChatButton";
 import { Breadcrumb } from "@/components/ui";
 import { KNOWLEDGE_GUIDES, getKnowledgeGuide } from "@/lib/knowledgeGuides";
-import { SHOP, breadcrumbLd, faqLd, getOrg, ld } from "@/lib/seo";
+import { SHOP, DEFAULT_OG_IMAGE, breadcrumbLd, faqLd, getOrg, ld, pageOpenGraph } from "@/lib/seo";
 
 export const dynamicParams = false;
 
@@ -30,13 +30,13 @@ export async function generateMetadata({
     title: guide.shortTitle,
     description: guide.description,
     alternates: { canonical: `/knowledge/${guide.slug}` },
-    openGraph: {
+    openGraph: pageOpenGraph({
       type: "article",
       url: `/knowledge/${guide.slug}`,
       title: `${guide.title} | JNAC`,
       description: guide.description,
-    },
-    twitter: { card: "summary_large_image", title: guide.title, description: guide.description },
+    }),
+    twitter: { card: "summary_large_image", title: guide.title, description: guide.description, images: [DEFAULT_OG_IMAGE] },
   };
 }
 
