@@ -966,3 +966,153 @@ test('BKK pilot group (a3cb5791) labels size+model dropdown and preserves accura
     'กระดาษทรายกลม 5 นิ้ว เบอร์ 120',
   );
 });
+
+test('BKK 95-group rollout: pilot set count, shorthand compound inch, and numeric multi-segment model sorting with non-pilot zero drift', () => {
+  const gs = loadGroupShowcase();
+
+  assert.equal(gs.PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.size, 95);
+  assert.equal(gs.isBkkModelDropdownPilot('a3cb5791-b9df-4110-8b0f-96d10ef25b31'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('01a27e0c-b6b6-4d78-9953-c3d718a8b51d'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('144e6a51-c649-408d-a2c2-cb0d509b81c8'), false);
+  assert.equal(gs.isBkkModelDropdownPilot('non-pilot-group'), false);
+
+  // Shorthand compound inch (12x2นิ้ว) + numeric W-46..W-100 sorting
+  const shorthandProducts = [
+    {
+      id: 's100',
+      sku: 'BKK-9-3055012-W-100',
+      name_th: '12x2นิ้ว 305x50x127 เบอร์46-100 หินเจียรสีขาวทรงราบ',
+      name_en: 'Grinding Wheels Phoenix 305x50x127 #100 9-3055012-W-100',
+      brand: 'Phoenix',
+      price: 2500,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '100' } },
+    },
+    {
+      id: 's46',
+      sku: 'BKK-9-3055012-W-46',
+      name_th: '12x2นิ้ว 305x50x127 เบอร์46-100 หินเจียรสีขาวทรงราบ',
+      name_en: 'Grinding Wheels Phoenix 305x50x127 #46 9-3055012-W-46',
+      brand: 'Phoenix',
+      price: 2500,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '46' } },
+    },
+    {
+      id: 's80',
+      sku: 'BKK-9-3055012-W-80',
+      name_th: '12x2นิ้ว 305x50x127 เบอร์46-100 หินเจียรสีขาวทรงราบ',
+      name_en: 'Grinding Wheels Phoenix 305x50x127 #80 9-3055012-W-80',
+      brand: 'Phoenix',
+      price: 2500,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '80' } },
+    },
+    {
+      id: 's60',
+      sku: 'BKK-9-3055012-W-60',
+      name_th: '12x2นิ้ว 305x50x127 เบอร์46-100 หินเจียรสีขาวทรงราบ',
+      name_en: 'Grinding Wheels Phoenix 305x50x127 #60 9-3055012-W-60',
+      brand: 'Phoenix',
+      price: 2500,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '60' } },
+    },
+  ];
+
+  const shorthandSorted = gs.sortShowcaseVariants(shorthandProducts, '01a27e0c-b6b6-4d78-9953-c3d718a8b51d');
+  assert.deepEqual(
+    shorthandSorted.map((v) => [v.product.sku, v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['BKK-9-3055012-W-46', '12" × 2" (W-46)', 46, '#46'],
+      ['BKK-9-3055012-W-60', '12" × 2" (W-60)', 60, '#60'],
+      ['BKK-9-3055012-W-80', '12" × 2" (W-80)', 80, '#80'],
+      ['BKK-9-3055012-W-100', '12" × 2" (W-100)', 100, '#100'],
+    ],
+  );
+
+  // Non-pilot group with 12x2นิ้ว retains legacy Rule 6 extraction (zero drift)
+  const nonPilotShorthand = gs.sortShowcaseVariants([shorthandProducts[1]], 'non-pilot-group');
+  assert.equal(nonPilotShorthand[0].sizeLabel, '2"');
+
+  // Multi-segment model token sorting: W-81-46/60/80
+  const cupProducts = ['80', '46', '60'].map((grit) => ({
+    id: `cup-${grit}`,
+    sku: `BKK-W-81-${grit}`,
+    name_th: '6x2" 150x50x31.75 เบอร์46-80 หินถ้วยสีขาว',
+    name_en: `Cup Wheel 150x50x31.75 #${grit} W-81-${grit}`,
+    brand: 'Phoenix',
+    price: 900,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': grit } },
+  }));
+  const cupSorted = gs.sortShowcaseVariants(cupProducts, '1253a1c1-4129-4bff-b42b-0046b9570298');
+  assert.deepEqual(
+    cupSorted.map((v) => v.sizeLabel),
+    ['6" × 2" (W-81-46)', '6" × 2" (W-81-60)', '6" × 2" (W-81-80)'],
+  );
+
+  // 3D metric multi-segment model token sorting: RT-2550150-W-80/100/400
+  const stickProducts = ['400', '80', '100'].map((grit) => ({
+    id: `stick-${grit}`,
+    sku: `BKK-RT-${grit}`,
+    name_th: 'หินแท่งสีขาว ขนาด 25x50x150 มิล. Phoenix',
+    name_en: `White Polishing Stone 25x50x150mm #${grit} RT-2550150-W-${grit}`,
+    brand: 'Phoenix',
+    price: 350,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': grit } },
+  }));
+  const stickSorted = gs.sortShowcaseVariants(stickProducts, 'e5687569-552c-464e-843c-e4bba230d9f9');
+  assert.deepEqual(
+    stickSorted.map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['25×50×150 (RT-2550150-W-80)', 80],
+      ['25×50×150 (RT-2550150-W-100)', 100],
+      ['25×50×150 (RT-2550150-W-400)', 400],
+    ],
+  );
+
+  // G-100 vs G-100J5: zero collision & deterministic ascending order
+  const g100Products = [
+    {
+      id: 'g100j5',
+      sku: 'BKK-9-1251031-G-100J5',
+      name_th: '5 นิ้ว 125x10x31.75 มิล. เบอร์ 80-100 หินเจียรราบ สีเขียว',
+      name_en: 'Grinding Wheels 125x10x31.75 #100 9-1251031-G-100J5',
+      brand: 'Phoenix',
+      price: 450,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '100J5' } },
+    },
+    {
+      id: 'g100',
+      sku: 'BKK-9-1251031-G-100',
+      name_th: '5 นิ้ว 125x10x31.75 มิล. เบอร์ 80-100 หินเจียรราบ สีเขียว',
+      name_en: 'Grinding Wheels 125x10x31.75 #100 9-1251031-G-100',
+      brand: 'Phoenix',
+      price: 450,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '100' } },
+    },
+    {
+      id: 'g80',
+      sku: 'BKK-9-1251031-G-80',
+      name_th: '5 นิ้ว 125x10x31.75 มิล. เบอร์ 80-100 หินเจียรราบ สีเขียว',
+      name_en: 'Grinding Wheels 125x10x31.75 #80 9-1251031-G-80',
+      brand: 'Phoenix',
+      price: 450,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '80' } },
+    },
+  ];
+  const g100Sorted = gs.sortShowcaseVariants(g100Products, '207be33c-3721-43bd-84c1-b5f9bab64cb7');
+  assert.deepEqual(
+    g100Sorted.map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['5" (G-80)', 80, '#80'],
+      ['5" (G-100)', 100, '#100'],
+      ['5" (G-100J5)', 100, '#100'],
+    ],
+  );
+});
