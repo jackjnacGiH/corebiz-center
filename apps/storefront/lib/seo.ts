@@ -388,7 +388,12 @@ export function productLd(
     ),
   );
   const additionalProperty = (specs ?? [])
-    .filter(([k, v]) => k !== "รหัสสินค้า (SKU)" && !isInternalSpecKey(k) && v.trim() !== "")
+    .filter(([k, v]) => {
+      const normalizedKey = k.trim().toLowerCase();
+      if (k === "รหัสสินค้า (SKU)" || isInternalSpecKey(k) || v.trim() === "") return false;
+      if (normalizedBrand && (normalizedKey === "brand" || normalizedKey === "แบรนด์")) return false;
+      return true;
+    })
     .map(([name, value]) => ({
       "@type": "PropertyValue",
       name: name.trim(),

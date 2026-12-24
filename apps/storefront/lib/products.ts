@@ -505,7 +505,11 @@ export function featuresOf(p: SProduct): string[] {
   if (p.category_name_th) out.push(`หมวดหมู่: ${p.category_name_th}`);
   for (const t of p.feature_tags ?? []) if (t && String(t).trim()) out.push(String(t));
   for (const t of p.tags ?? []) if (t && String(t).trim()) out.push(String(t));
-  for (const [key, value] of publicSpecEntries(p.spec)) out.push(`${key}: ${value}`);
+  for (const [key, value] of publicSpecEntries(p.spec)) {
+    const k = key.trim().toLowerCase();
+    if (p.brand && (k === "brand" || k === "แบรนด์")) continue;
+    out.push(`${key}: ${value}`);
+  }
   if (p.unit) out.push(`หน่วยจำหน่าย: ${p.unit}`);
   if (p.min_order_qty && p.min_order_qty > 1)
     out.push(`สั่งขั้นต่ำ: ${p.min_order_qty} ${p.unit || "ชิ้น"}`);
@@ -514,7 +518,11 @@ export function featuresOf(p: SProduct): string[] {
 
 export function specRows(p: SProduct): [string, string][] {
   const rows: [string, string][] = [["รหัสสินค้า (SKU)", p.sku]];
-  rows.push(...publicSpecEntries(p.spec));
+  for (const [key, value] of publicSpecEntries(p.spec)) {
+    const k = key.trim().toLowerCase();
+    if (p.brand && (k === "brand" || k === "แบรนด์")) continue;
+    rows.push([key, value]);
+  }
   if (p.brand) rows.push(["แบรนด์", p.brand]);
   if (p.category_name_th) rows.push(["หมวดหมู่", p.category_name_th]);
   if (p.unit) rows.push(["หน่วยจำหน่าย", p.unit]);

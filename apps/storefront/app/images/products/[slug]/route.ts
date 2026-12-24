@@ -78,6 +78,7 @@ async function getDbImageIndex(): Promise<Map<string, string>> {
         const { data: groups, error } = await supabase
           .from("product_groups")
           .select("cover_image")
+          .eq("is_active", true)
           .order("id")
           .range(from, from + PAGE_SIZE - 1);
         if (error) throw error;
