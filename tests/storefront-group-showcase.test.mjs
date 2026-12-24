@@ -970,10 +970,12 @@ test('BKK pilot group (a3cb5791) labels size+model dropdown and preserves accura
 test('BKK 95-group rollout: pilot set count, shorthand compound inch, and numeric multi-segment model sorting with non-pilot zero drift', () => {
   const gs = loadGroupShowcase();
 
-  assert.equal(gs.PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.size, 95);
+  assert.equal(gs.PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS.size, 111);
   assert.equal(gs.isBkkModelDropdownPilot('a3cb5791-b9df-4110-8b0f-96d10ef25b31'), true);
   assert.equal(gs.isBkkModelDropdownPilot('01a27e0c-b6b6-4d78-9953-c3d718a8b51d'), true);
+  assert.equal(gs.isBkkModelDropdownPilot('252851a8-8cf3-4efa-ae02-52e5f2bf29b3'), true);
   assert.equal(gs.isBkkModelDropdownPilot('144e6a51-c649-408d-a2c2-cb0d509b81c8'), false);
+  assert.equal(gs.isBkkModelDropdownPilot('9eb6bf78-2504-4ba8-b4b5-d6e250e3ce55'), false);
   assert.equal(gs.isBkkModelDropdownPilot('non-pilot-group'), false);
 
   // Shorthand compound inch (12x2นิ้ว) + numeric W-46..W-100 sorting
@@ -1113,6 +1115,142 @@ test('BKK 95-group rollout: pilot set count, shorthand compound inch, and numeri
       ['5" (G-80)', 80, '#80'],
       ['5" (G-100)', 100, '#100'],
       ['5" (G-100J5)', 100, '#100'],
+    ],
+  );
+});
+
+test('BKK Subgroup 1A (16 groups): digit/lowercase/Thai model tokens via extractPilotModelToken with zero collisions and non-111 zero drift', () => {
+  const gs = loadGroupShowcase();
+
+  // 252851a8: digit-prefix 38A-* with #60 collision (38A-60 vs 38A-60J6)
+  const g2528 = [
+    { sku: 'BKK-9-1801331-38A-80', grit: '80' },
+    { sku: 'BKK-9-1801331-38A-60J6', grit: '60J6' },
+    { sku: 'BKK-9-1801331-38A-60', grit: '60' },
+    { sku: 'BKK-9-1801331-38A-46', grit: '46' },
+  ].map((x, i) => ({
+    id: `2528-${i}`,
+    sku: x.sku,
+    name_th: '7นิ้ว 180x13x31.75 มิล เบอร์ 46-80 หินเจียราบ สีส้ม',
+    name_en: `Grinding Wheel 180x13x31.75 #${x.grit}`,
+    brand: 'Phoenix',
+    price: 400,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': x.grit } },
+  }));
+  const sorted2528 = gs.sortShowcaseVariants(g2528, '252851a8-8cf3-4efa-ae02-52e5f2bf29b3');
+  assert.deepEqual(
+    sorted2528.map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['7" (38A-46)', 46, '#46'],
+      ['7" (38A-60)', 60, '#60'],
+      ['7" (38A-60J6)', 60, '#60'],
+      ['7" (38A-80)', 80, '#80'],
+    ],
+  );
+
+  // fa39d298: preserves lowercase k6/i8 and avoids #100 collision
+  const gFa39 = [
+    { sku: 'BKK-9-1806431-DA-120', grit: '120' },
+    { sku: 'BKK-9-1806431-DA-100k6', grit: '100k6' },
+    { sku: 'BKK-9-1806431-DA-100i8', grit: '100i8' },
+    { sku: 'BKK-9-1806431-DA-80', grit: '80' },
+    { sku: 'BKK-9-1806431-DA-60', grit: '60' },
+    { sku: 'BKK-9-1806431-DA-46', grit: '46' },
+  ].map((x, i) => ({
+    id: `fa39-${i}`,
+    sku: x.sku,
+    name_th: '7 นิ้ว 180x6.4x31.75 เบอร์46-120 หินเจียรราบ สีฟ้า',
+    name_en: `Grinding Wheel 180x6.4x31.75 #${x.grit}`,
+    brand: 'Phoenix',
+    price: 450,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': x.grit } },
+  }));
+  const sortedFa39 = gs.sortShowcaseVariants(gFa39, 'fa39d298-eb1d-499c-a0a8-aa48c1148949');
+  assert.deepEqual(
+    sortedFa39.map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['7" (DA-46)', 46],
+      ['7" (DA-60)', 60],
+      ['7" (DA-80)', 80],
+      ['7" (DA-100i8)', 100],
+      ['7" (DA-100k6)', 100],
+      ['7" (DA-120)', 120],
+    ],
+  );
+
+  // 54b50ce2: Thai color prefixes with #60 collision
+  const g54b5 = [
+    { sku: 'BKK-9-1502531-เขียว-100', grit: '100', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีเขียว' },
+    { sku: 'BKK-9-1502531-เขียว-80', grit: '80', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีเขียว' },
+    { sku: 'BKK-9-1502531-ส้ม-60', grit: '60', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีส้ม' },
+    { sku: 'BKK-9-1502531-ขาว-60', grit: '60', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีขาว' },
+    { sku: 'BKK-9-1502531-ส้ม-46', grit: '46', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีส้ม' },
+    { sku: 'BKK-9-1502531-ส้ม-36', grit: '36', name: '6 นิ้ว 150x25x31.75 มิล. เบอร์ 36-100 หินเจียรราบ สีส้ม' },
+  ].map((x, i) => ({
+    id: `54b5-${i}`,
+    sku: x.sku,
+    name_th: x.name,
+    name_en: `Grinding Wheel 150x25x31.75 #${x.grit}`,
+    brand: 'Phoenix',
+    price: 380,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': x.grit } },
+  }));
+  const sorted54b5 = gs.sortShowcaseVariants(g54b5, '54b50ce2-799b-4c7c-9411-0c99de735847');
+  assert.deepEqual(
+    sorted54b5.map((v) => [v.sizeLabel, v.grit, v.rowLabel]),
+    [
+      ['6" (ส้ม-36)', 36, '#36'],
+      ['6" (ส้ม-46)', 46, '#46'],
+      ['6" (ขาว-60)', 60, '#60'],
+      ['6" (ส้ม-60)', 60, '#60'],
+      ['6" (เขียว-80)', 80, '#80'],
+      ['6" (เขียว-100)', 100, '#100'],
+    ],
+  );
+
+  // 425612e4: 12x1" W60K5-46..120 & 7c642907: lowercase w-46..100
+  const g4256 = ['120', '46', '80', '60'].map((grit, i) => ({
+    id: `4256-${i}`,
+    sku: `BKK-9-3052576-W60K5-${grit}`,
+    name_th: '12x1"305X25X76.2 เบอร์46-120 หินเจียรสีขาวทรงราบ',
+    name_en: `Grinding Wheel 305x25x76.2 #${grit}`,
+    brand: 'Phoenix',
+    price: 1500,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': grit } },
+  }));
+  const sorted4256 = gs.sortShowcaseVariants(g4256, '425612e4-944d-4856-b85b-231429caa8f6');
+  assert.deepEqual(
+    sorted4256.map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['12" × 1" (W60K5-46)', 46],
+      ['12" × 1" (W60K5-60)', 60],
+      ['12" × 1" (W60K5-80)', 80],
+      ['12" × 1" (W60K5-120)', 120],
+    ],
+  );
+
+  const g7c64 = ['100', '46', '80', '60'].map((grit, i) => ({
+    id: `7c64-${i}`,
+    sku: `BKK-9-2051331-w-${grit}`,
+    name_th: '8นิ้ว 205x13x31.75 เบอร์ 46-100 หินเจียรราบ สีขาว',
+    name_en: `Grinding Wheel 205x13x31.75 #${grit}`,
+    brand: 'Phoenix',
+    price: 520,
+    unit: 'ชิ้น',
+    spec: { attributes: { 'ความละเอียด(เบอร์)': grit } },
+  }));
+  const sorted7c64 = gs.sortShowcaseVariants(g7c64, '7c642907-19f7-46d3-887f-409902faad74');
+  assert.deepEqual(
+    sorted7c64.map((v) => [v.sizeLabel, v.grit]),
+    [
+      ['8" (w-46)', 46],
+      ['8" (w-60)', 60],
+      ['8" (w-80)', 80],
+      ['8" (w-100)', 100],
     ],
   );
 });
