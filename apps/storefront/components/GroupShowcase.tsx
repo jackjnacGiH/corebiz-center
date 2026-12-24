@@ -15,6 +15,8 @@ import type {
 import {
   buildShowcaseMatrix,
   extractProductBullets,
+  formatGroupVariantHeading,
+  isBkkModelDropdownPilot,
   resolveProductOptionPicker,
   shouldShowShowcaseInfographic,
   shouldUseFullWidthGroupLayout,
@@ -170,7 +172,7 @@ export default function GroupShowcase({
   guideSlot?: ReactNode;
 }) {
   const { add } = useCartActions();
-  const variants = useMemo(() => sortShowcaseVariants(products), [products]);
+  const variants = useMemo(() => sortShowcaseVariants(products, group.id), [products, group.id]);
   const matrix = useMemo(
     () => buildShowcaseMatrix(variants, showcase.gritStages),
     [variants, showcase.gritStages],
@@ -403,6 +405,7 @@ export default function GroupShowcase({
 
   function handleSelectRow(nextRowKey: string) {
     setSelectedRowKey(nextRowKey);
+    setActiveSlideIndex(0);
     const candidate = variants.find((v) => v.size === selectedSize && v.rowKey === nextRowKey);
     if (candidate) {
       setQty((prev) => Math.max(candidate.product.min_order_qty ?? 1, prev));
@@ -597,7 +600,7 @@ export default function GroupShowcase({
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 tracking-tight leading-snug">
-              {p.name_th}
+              {isBkkModelDropdownPilot(group.id) ? formatGroupVariantHeading(p.name_th) : p.name_th}
             </h2>
             <p className="mt-1 text-xs text-neutral-500">
               {p.name_en ? `${p.name_en} · ` : ""}
