@@ -2,7 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import type { SProduct } from "@/lib/products";
 import { imagesOf } from "@/lib/products";
-import { effectivePrice, formatTHB } from "@/lib/format";
+import { effectivePrice, formatTHB, normalizeSku } from "@/lib/format";
 import { SITE, type OrgInfo } from "@/lib/seo";
 import CartButton from "@/components/cart/CartButton";
 import CardAddButton from "@/components/cart/CardAddButton";
@@ -94,17 +94,19 @@ export function Price({ p }: { p: SProduct }) {
 export function ProductCard({
   p,
   priority = false,
+  eager = false,
   cardImage,
 }: {
   p: SProduct;
   priority?: boolean;
+  eager?: boolean;
   cardImage?: ReturnType<typeof catalogImageVariant>;
 }) {
   const img = imagesOf(p)[0];
   const hideQty = isSupplierStockHidden(p.spec);
   return (
     <div className="group relative rounded-xl border border-neutral-200 bg-white overflow-hidden hover:shadow-md transition">
-      <Link href={`/p/${encodeURIComponent(p.sku.trim())}`} className="block">
+      <Link href={`/p/${encodeURIComponent(normalizeSku(p.sku))}`} className="block">
         <div className="aspect-square bg-neutral-50 grid place-items-center overflow-hidden">
           {img ? (
             <CatalogImage
@@ -112,6 +114,7 @@ export function ProductCard({
               alt={p.name_th}
               variant={cardImage ?? p.card_image ?? catalogImageVariant(img)}
               priority={priority}
+              eager={eager}
               className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300"
             />
           ) : (
@@ -157,6 +160,7 @@ export function GroupCard({
   inStock,
   inquireOnly = false,
   priority = false,
+  eager = false,
 }: {
   id: string;
   name: string;
@@ -167,6 +171,7 @@ export function GroupCard({
   inStock: boolean;
   inquireOnly?: boolean;
   priority?: boolean;
+  eager?: boolean;
 }) {
   const priceLabel =
     priceMin == null || priceMax == null
@@ -186,6 +191,7 @@ export function GroupCard({
             alt={name}
             variant={catalogImageVariant(cover)}
             priority={priority}
+            eager={eager}
             className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300"
           />
         ) : (

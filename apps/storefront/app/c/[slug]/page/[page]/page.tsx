@@ -3,11 +3,16 @@ import { cache } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
 import { keywordsFromProducts } from "@/lib/products";
 import { getCategoryCatalog } from "@/lib/categoryCatalog";
-import { compactSeoTitle } from "@/lib/seo";
+import { compactSeoTitle, pageOpenGraph, DEFAULT_OG_IMAGE } from "@/lib/seo";
 import CategoryCatalogView, { getDescendantCategorySlugs } from "@/components/CategoryCatalogView";
 
+export const dynamic = "force-static";
 export const revalidate = 1800;
 export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return [];
+}
 
 const readCatalog = cache(getCategoryCatalog);
 
@@ -30,11 +35,16 @@ export async function generateMetadata({
   if (!cat) return { title: "ไม่พบหมวดหมู่" };
   const includedSlugs = getDescendantCategorySlugs(cat, catalog.categories);
   const products = catalog.products.filter((p) => p.category_slug && includedSlugs.has(p.category_slug));
+  const title = compactSeoTitle(`${cat.name_th} – สินค้า หน้า ${currentPage}`);
+  const description = `รวมสินค้าหมวด ${cat.name_th} (หน้า ${currentPage}) จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต`;
+  const canonical = `/c/${encodeURIComponent(slug)}/page/${currentPage}`;
   return {
-    title: compactSeoTitle(`${cat.name_th} – สินค้า หน้า ${currentPage}`),
-    description: `รวมสินค้าหมวด ${cat.name_th} (หน้า ${currentPage}) จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต`,
+    title,
+    description,
     keywords: keywordsFromProducts(products, [cat.name_th, cat.name_en || ""]),
-    alternates: { canonical: `/c/${encodeURIComponent(slug)}/page/${currentPage}` },
+    alternates: { canonical },
+    openGraph: pageOpenGraph({ title, description, url: canonical }),
+    twitter: { card: "summary_large_image", title, description, images: [DEFAULT_OG_IMAGE] },
   };
 }
 

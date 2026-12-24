@@ -460,7 +460,9 @@ function GroupDetailPanel({
     async function handleUploadCover(file: File) {
         setUploading(true);
         try {
-            const url = await productGroupsApi.uploadCover(group.id, file);
+            const { buildSeoSlug } = await import('../lib/seo-upload-path');
+            const seoPrefix = buildSeoSlug([name || group.name], group.id, 64);
+            const url = await productGroupsApi.uploadCover(seoPrefix, file);
             setCoverUrl(url);
             await productGroupsApi.update(group.id, { cover_image: url });
             await onChanged();

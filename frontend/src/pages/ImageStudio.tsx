@@ -345,7 +345,12 @@ export default function ImageStudio() {
         const baseImageUrl = sourceImages[product.id] ?? getStudioProject(product)?.baseImageUrl ?? getImages(product)[0];
         const blob = await renderProduct(product, layers, baseImageUrl);
         const file = new File([blob], `${product.sku}-edited.jpg`, { type: 'image/jpeg' });
-        const publicUrl = await uploadProductImage(file, product.id);
+        const publicUrl = await uploadProductImage(file, product.id, {
+          brand: product.brand,
+          nameEn: product.name_en,
+          nameTh: product.name_th,
+          sku: product.sku,
+        });
         const originals = getImages(product).filter(url => url !== publicUrl);
         const spec = { ...getSpecRecord(product), image_studio: { baseImageUrl, layers: layers.map(normalizeLayer), updatedAt: new Date().toISOString() } };
         await productsApi.update(product.id, { images: [publicUrl, ...originals], spec });

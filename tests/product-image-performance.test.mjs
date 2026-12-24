@@ -5,29 +5,44 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { optimizeProductImage } from '../frontend/src/lib/optimize-product-image.ts';
 
-test('new product images retain good resolution/quality, never upscale and keep the original on encoder failure', async () => {
+test('new product images follow uniform WebP standard (max 1200px, adaptive q=0.86..0.70 targeting <= 200 KB), skip GIF/small WebP, and keep original on encoder failure', async () => {
   const bitmapDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
   const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  let closes = 0, quality, width, height, resultSize = 50_000;
+  let closes = 0, qualities = [], width, height, resultSize = 50_000;
   Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true, value: async () => ({ width: 4000, height: 2000, close() { closes++; } }) });
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => ({
     getContext: () => ({ drawImage(_bitmap, _x, _y, w, h) { width = w; height = h; } }),
-    toBlob(resolve, type, q) { quality = q; resolve(new Blob([new Uint8Array(resultSize)], { type })); },
+    toBlob(resolve, type, q) { qualities.push(q); resolve(new Blob([new Uint8Array(typeof resultSize === 'function' ? resultSize(q) : resultSize)], { type })); },
   }) } });
   try {
-    const original = new File([new Uint8Array(300_000)], 'product.jpg', { type: 'image/jpeg' });
+    const original = new File([new Uint8Array(6_000_000)], 'product.jpg', { type: 'image/jpeg' });
     const result = await optimizeProductImage(original);
     assert.equal(result.type, 'image/webp'); assert.equal(result.name, 'product.webp');
-    assert.equal(width, 1920); assert.equal(height, 960); assert.equal(quality, 0.9); assert.equal(closes, 1);
-    resultSize = 299_999; assert.strictEqual(await optimizeProductImage(original), original);
+    assert.equal(width, 1200); assert.equal(height, 600); assert.deepEqual(qualities, [0.86]); assert.equal(closes, 1);
+
+    // Adaptive quality drops down until <= 200 KB (or hits floor 0.70)
+    qualities = []; resultSize = (q) => q > 0.75 ? 260_000 : 180_000;
+    const adapted = await optimizeProductImage(original);
+    assert.equal(adapted.type, 'image/webp'); assert.equal(adapted.size, 180_000);
+    assert.deepEqual(qualities, [0.86, 0.82, 0.78, 0.74]);
+
+    // Oversized WebP (> 200 KB) is compressed; already small WebP (<= 200 KB) is skipped
+    qualities = []; resultSize = 150_000;
+    const bigWebp = new File([new Uint8Array(3_500_000)], 'cover.webp', { type: 'image/webp' });
+    const shrunkWebp = await optimizeProductImage(bigWebp);
+    assert.equal(shrunkWebp.size, 150_000);
+    const smallWebp = new File([new Uint8Array(150_000)], 'ok.webp', { type: 'image/webp' });
+    assert.strictEqual(await optimizeProductImage(smallWebp), smallWebp);
+
+    // WebP original that does not shrink stays original
+    resultSize = 4_000_000;
+    assert.strictEqual(await optimizeProductImage(bigWebp), bigWebp);
+
+    // GIF stays original; encoder error falls back to original
+    const gif = new File([new Uint8Array(300_000)], 'anim.gif', { type: 'image/gif' });
+    assert.strictEqual(await optimizeProductImage(gif), gif);
     Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true, value: async () => { throw new Error('unsupported'); } });
     assert.strictEqual(await optimizeProductImage(original), original);
-    for (const type of ['image/gif', 'image/webp']) {
-      const animated = new File([new Uint8Array(300_000)], 'animated', { type });
-      assert.strictEqual(await optimizeProductImage(animated), animated);
-    }
-    const small = new File([new Uint8Array(1000)], 'small.jpg', { type: 'image/jpeg' });
-    assert.strictEqual(await optimizeProductImage(small), small);
   } finally {
     if (bitmapDescriptor) Object.defineProperty(globalThis, 'createImageBitmap', bitmapDescriptor); else delete globalThis.createImageBitmap;
     if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor); else delete globalThis.document;

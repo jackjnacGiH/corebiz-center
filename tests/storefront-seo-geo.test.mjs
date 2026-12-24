@@ -192,7 +192,10 @@ test('robots.ts allows major AI crawlers and blocks private paths /account, /api
     '@/lib/seo': { SHOP: 'https://www.jnac.online' },
   });
   const cfg = JSON.parse(JSON.stringify(mod.default()));
-  assert.equal(cfg.sitemap, 'https://www.jnac.online/sitemap.xml');
+  assert.deepEqual(cfg.sitemap, [
+    'https://www.jnac.online/sitemap.xml',
+    'https://www.jnac.online/image-sitemap.xml',
+  ]);
   const aiRule = cfg.rules.find((r) => Array.isArray(r.userAgent));
   for (const bot of ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended']) {
     assert.ok(aiRule.userAgent.includes(bot), `Missing AI bot ${bot}`);
@@ -205,4 +208,58 @@ test('category page route omits searchParams and exports ISR revalidate = 1800',
   const cSlugCode = read('apps/storefront/app/c/[slug]/page.tsx');
   assert.ok(!cSlugCode.includes('searchParams'));
   assert.ok(cSlugCode.includes('export const revalidate = 1800'));
+  const cPageCode = read('apps/storefront/app/c/[slug]/page/[page]/page.tsx');
+  assert.ok(cPageCode.includes('export const dynamic = "force-static"'));
+  assert.ok(cPageCode.includes('export const revalidate = 1800'));
+});
+
+test('P0+P1 seo.ts helpers normalize brands, use E.164 Store telephone, strip internal keys, emit mpn/variesBy, and truncate on boundaries', () => {
+  const seo = load('apps/storefront/lib/seo.ts', {
+    './supabase': { supabase: {} },
+    './format': { effectivePrice: (p) => Number(p.price || 0) },
+    './products': { normalizeSku: (s) => s.trim() },
+    react: { cache: (fn) => fn },
+    'next/cache': { unstable_cache: (fn) => fn },
+  });
+  assert.equal(seo.normalizeBrandName('jnac'), 'JNAC');
+  assert.equal(seo.normalizeBrandName('Boride'), 'BORIDE');
+  assert.equal(seo.normalizeBrandName('\u0E3ABest Diamond'), 'Best Diamond');
+  assert.equal(seo.localBusinessLd({ business_name: 'JNAC', address: null, tax_id: null, phone: '02-101-5587, 08-1144-2000', email: null, website: null, logo_url: null }).telephone, '+66811442000');
+
+  const truncated = seo.compactSeoText('Flap Disc CS310X 4 inch #80 Stainless Steel', 25);
+  assert.ok(truncated.endsWith('…'));
+  assert.ok(!truncated.includes('Stain…'));
+
+  const prod = seo.productLd(
+    {
+      sku: 'SR-16077566',
+      name_th: 'หินขัด Boride T2 #1000',
+      description_th: 'บรรทัด 1\n\n  บรรทัด 2',
+      brand: 'Boride',
+      category_name_th: 'หินขัด',
+      images: ['https://www.jnac.online/a.webp'],
+      price: 100,
+      unit: 'แท่ง',
+      in_stock: true,
+      spec: { manufacturer_sku: 'T2-1000', supplier_group_key: 'internal-1' },
+    },
+    { business_name: 'JNAC', address: null, tax_id: null, phone: null, email: null, website: null, logo_url: null },
+    [['supplier_group_key', 'internal-1'], ['manufacturer_sku', 'T2-1000'], ['เบอร์', '#1000']],
+  );
+  assert.equal(prod.brand.name, 'BORIDE');
+  assert.equal(prod.mpn, 'T2-1000');
+  assert.equal(prod.description, 'บรรทัด 1 บรรทัด 2');
+  assert.deepEqual(JSON.parse(JSON.stringify(prod.additionalProperty)), [{ '@type': 'PropertyValue', name: 'เบอร์', value: '#1000' }]);
+
+  const pg = seo.productGroupLd(
+    { id: 'g1', name: 'Boride T2  Series', cover_image: null, description: null },
+    [
+      { sku: 'A1', name_th: 'หินขัด 4" #80', brand: 'Boride', price: 100, in_stock: true, images: [] },
+      { sku: 'A2', name_th: 'หินขัด 5" #120', brand: 'BORIDE', price: 150, in_stock: true, images: [] },
+    ],
+    { business_name: 'JNAC', address: null, tax_id: null, phone: null, email: null, website: null, logo_url: null },
+  );
+  assert.equal(pg.name, 'Boride T2 Series');
+  assert.equal(pg.brand.name, 'BORIDE');
+  assert.deepEqual(JSON.parse(JSON.stringify(pg.variesBy)), ['https://schema.org/size', 'https://schema.org/pattern']);
 });

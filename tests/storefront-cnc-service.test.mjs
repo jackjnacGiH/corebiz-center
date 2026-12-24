@@ -29,7 +29,7 @@ function sectionBetween(source, startMarker, endMarker) {
 test('CNC service page exists with SEO metadata, JSON-LD, and verified machine groups', () => {
   assert.match(cncPageTsx, /alternates:\s*\{\s*canonical:\s*"\/cnc-service"\s*\}/);
   assert.match(cncPageTsx, /บริการงาน CNC ครบวงจร/);
-  assert.match(cncPageTsx, /"@type":\s*"Service"/);
+  assert.match(cncPageTsx, /serviceLd\(\{/);
   assert.match(cncPageTsx, /faqLd\(FAQS\)/);
   assert.match(cncPageTsx, /breadcrumbLd\(/);
 
@@ -53,12 +53,12 @@ test('Homepage CNC card routes internally to /cnc-service and sitemap lists it',
   assert.match(sitemapTs, /\/cnc-service/);
 });
 
-test('CNC service contact section uses 081-144-2000 directly for Jack and preserves emails', () => {
-  assert.match(cncPageTsx, /081-144-2000/);
-  assert.match(cncPageTsx, /Line ID: 081-144-2000/);
+test('CNC service contact section uses standardized 08-1144-2000 / @jnac and preserves emails', () => {
+  assert.match(cncPageTsx, /08-1144-2000/);
+  assert.match(cncPageTsx, /LINE OA:\s*@jnac/);
   assert.match(cncPageTsx, /ติดต่อคุณแจ็คโดยตรง/);
   assert.match(cncPageTsx, /info@jnac\.co\.th, jnac\.co\.th@gmail\.com/);
-  assert.doesNotMatch(cncPageTsx, /02-101-5587|08-0016-1700|Line ID:\s*@jnac/);
+  assert.doesNotMatch(cncPageTsx, /02-101-5587|08-0016-1700|Line ID:\s*081-144-2000/);
 });
 
 test('vercel.json redirects top-level bare /center/widget navigations to /cnc-service', () => {

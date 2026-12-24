@@ -103,6 +103,11 @@ export function extractImageExtension(
   normalizedUrl: string,
   contentType?: string | null,
 ): string {
+  const ct = String(contentType ?? "").toLowerCase();
+  if (ct.includes("webp")) return "webp";
+  if (ct.includes("png")) return "png";
+  if (ct.includes("gif")) return "gif";
+  if (ct.includes("jpeg") || ct.includes("jpg")) return "jpg";
   try {
     const pathname = new URL(normalizedUrl).pathname.toLowerCase();
     const match = pathname.match(/\.([a-z0-9]{2,5})$/);
@@ -111,13 +116,26 @@ export function extractImageExtension(
       if (["jpg", "jpeg", "png", "webp", "gif"].includes(ext)) return ext;
     }
   } catch {
-    // fall through to content-type check
+    // fall through to default jpg
   }
-  const ct = String(contentType ?? "").toLowerCase();
-  if (ct.includes("png")) return "png";
-  if (ct.includes("webp")) return "webp";
-  if (ct.includes("gif")) return "gif";
   return "jpg";
+}
+
+export const MAX_SUPPLIER_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export function buildSupplierSeoImageFilename(
+  hint: string | null | undefined,
+  hash: string,
+  ext: string,
+): string {
+  const slug = String(hint ?? "")
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "");
+  return slug ? `${slug}-${hash.slice(0, 10)}.${ext}` : `${hash}.${ext}`;
 }
 
 function contentTypeForExt(ext: string, responseType?: string | null): string {
@@ -230,6 +248,9 @@ export class SupplierImageMirror {
     const bodyBytes = new Uint8Array(await res.arrayBuffer());
     if (bodyBytes.byteLength === 0) {
       throw new Error("empty_image_body");
+    }
+    if (bodyBytes.byteLength > MAX_SUPPLIER_IMAGE_BYTES) {
+      throw new Error(`image_too_large_${bodyBytes.byteLength}`);
     }
 
     const finalExt = extractImageExtension(normalized, res.headers.get("content-type"));

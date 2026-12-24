@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { getOrg, ld, faqLd, breadcrumbLd, SHOP } from "@/lib/seo";
+import { getOrg, ld, faqLd, breadcrumbLd, compactSeoTitle, pageOpenGraph, serviceLd, SHOP } from "@/lib/seo";
 import { Breadcrumb } from "@/components/ui";
 import OpenChatButton from "@/components/OpenChatButton";
 import CncPortfolioGallery from "@/components/CncPortfolioGallery";
@@ -14,17 +14,27 @@ const BRAND = "#0879BD";
 const ACCENT = "#1696F4";
 const SHOP_BASE_PATH = process.env.NEXT_PUBLIC_SHOP_BASE_PATH ?? "";
 
+const CNC_OG_IMAGE = `${SHOP}${CNC_PORTFOLIO_CATEGORIES[0].coverSrc}`;
+
 export const metadata: Metadata = {
-  title: "บริการงาน CNC ครบวงจร — กลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ และ ICT Tester",
+  title: compactSeoTitle("บริการงาน CNC ครบวงจร — กลึง กัด โมลด์ จิ๊ก และ ICT"),
   description:
     "JNAC รับผลิตงาน CNC ครบวงจร งานกลึง กัด Double Column, Swiss Type CNC 5 Axis, โมลด์ แม่พิมพ์ จิ๊ก ฟิกซ์เจอร์ (CF), ชุดทดสอบ ICT/Function Test และอะไหล่เครื่องจักรตามแบบ",
   alternates: { canonical: "/cnc-service" },
-  openGraph: {
+  openGraph: pageOpenGraph({
     type: "website",
     url: "/cnc-service",
     title: "บริการงาน CNC ครบวงจร — JNAC",
     description:
       "รับผลิตชิ้นส่วนเครื่องจักรตามแบบด้วยเครื่อง CNC Machining Center, CNC Lathe, Swiss Type 5 Axis, จิ๊ก ฟิกซ์เจอร์ และ ICT Tester",
+    images: [{ url: CNC_OG_IMAGE, alt: "บริการงาน CNC ครบวงจร — JNAC" }],
+  }),
+  twitter: {
+    card: "summary_large_image",
+    title: "บริการงาน CNC ครบวงจร — JNAC",
+    description:
+      "รับผลิตชิ้นส่วนเครื่องจักรตามแบบด้วยเครื่อง CNC Machining Center, CNC Lathe, Swiss Type 5 Axis, จิ๊ก ฟิกซ์เจอร์ และ ICT Tester",
+    images: [CNC_OG_IMAGE],
   },
 };
 
@@ -144,25 +154,18 @@ const FAQS = [
 
 export default async function CncServicePage() {
   const org = await getOrg();
-  const serviceLd = {
-    "@context": "https://schema.org",
-    "@type": "Service",
+  const cncServiceLd = serviceLd({
     name: "บริการงาน CNC ครบวงจร",
-    serviceType: "CNC Machining & Custom Parts Manufacturing",
-    provider: {
-      "@type": "Organization",
-      name: org.business_name,
-      url: SHOP,
-    },
-    areaServed: "TH",
-    url: `${SHOP}/cnc-service`,
     description:
       "รับผลิตงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ (CF) ชุดทดสอบ ICT Tester / Function Test และชิ้นส่วนเครื่องจักรตามแบบ",
-  };
+    url: `${SHOP}/cnc-service`,
+    serviceType: ["CNC Machining & Custom Parts Manufacturing"],
+    org,
+  });
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={ld(serviceLd)} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={ld(cncServiceLd)} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={ld(
@@ -218,7 +221,7 @@ export default async function CncServicePage() {
             ครอบคลุมงานกัด งานกลึง ออกแบบจิ๊กฟิกซ์เจอร์ และชุดทดสอบงานผลิตสำหรับโรงงานอุตสาหกรรม
           </p>
           <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
-            {SERVICES.map((svc) => (
+            {SERVICES.map((svc, idx) => (
               <div
                 key={svc.code}
                 className="flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm transition hover:border-[#1696F4] hover:shadow-md"
@@ -229,6 +232,8 @@ export default async function CncServicePage() {
                     alt={svc.imageAlt}
                     width={1200}
                     height={900}
+                    loading={idx === 0 ? "eager" : "lazy"}
+                    fetchPriority={idx === 0 ? "high" : "auto"}
                     className="h-full w-full object-cover"
                   />
                 </div>
@@ -355,12 +360,14 @@ export default async function CncServicePage() {
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
               <div className="font-semibold" style={{ color: NAVY }}>โทรศัพท์</div>
               <div className="mt-1">
-                <a href="tel:0811442000" className="hover:underline">081-144-2000</a> (ติดต่อคุณแจ็คโดยตรง)
+                <a href="tel:+66811442000" className="hover:underline">08-1144-2000</a> (ติดต่อคุณแจ็คโดยตรง)
               </div>
             </li>
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
-              <div className="font-semibold" style={{ color: NAVY }}>LINE (ติดต่อคุณแจ็คโดยตรง)</div>
-              <div className="mt-1">Line ID: 081-144-2000</div>
+              <div className="font-semibold" style={{ color: NAVY }}>LINE Official Account</div>
+              <div className="mt-1">
+                <a href="https://line.me/R/ti/p/@jnac" target="_blank" rel="noopener noreferrer" className="hover:underline">LINE OA: @jnac</a>
+              </div>
             </li>
             <li className="rounded-xl bg-white p-3.5 border border-sky-100">
               <div className="font-semibold" style={{ color: NAVY }}>อีเมลส่งแบบ</div>

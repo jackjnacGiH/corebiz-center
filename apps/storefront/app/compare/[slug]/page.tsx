@@ -5,7 +5,7 @@ import OpenChatButton from "@/components/OpenChatButton";
 import { Breadcrumb } from "@/components/ui";
 import { COMPARISONS, getComparison } from "@/lib/comparisons";
 import { getComparisonCrossSiteGuides } from "@/lib/crossSiteGuides";
-import { breadcrumbLd, faqLd, getOrg, ld, SHOP } from "@/lib/seo";
+import { breadcrumbLd, DEFAULT_OG_IMAGE, faqLd, getOrg, ld, pageOpenGraph, SHOP } from "@/lib/seo";
 
 export const dynamicParams = false;
 
@@ -35,13 +35,13 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     title: guide.shortTitle,
     description: guide.description,
     alternates: { canonical: `/compare/${guide.slug}` },
-    openGraph: {
+    openGraph: pageOpenGraph({
       type: "article",
       url: `/compare/${guide.slug}`,
       title: `${guide.title} | JNAC`,
       description: guide.description,
-    },
-    twitter: { card: "summary_large_image", title: guide.title, description: guide.description },
+    }),
+    twitter: { card: "summary_large_image", title: guide.title, description: guide.description, images: [DEFAULT_OG_IMAGE] },
   };
 }
 

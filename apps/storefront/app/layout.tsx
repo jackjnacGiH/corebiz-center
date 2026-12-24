@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { getOrg, organizationLd, localBusinessLd, websiteLd, ld, SITE, SHOP } from "@/lib/seo";
+import { getOrg, organizationLd, localBusinessLd, websiteLd, ld, SITE, DEFAULT_OG_IMAGE } from "@/lib/seo";
 import { Nav, Footer } from "@/components/ui";
 import ChatWidget from "@/components/ChatWidget";
 import BackToTop from "@/components/BackToTop";
@@ -22,14 +22,15 @@ export const metadata: Metadata = {
     type: "website",
     locale: "th_TH",
     siteName: "J NAC (Thailand) Co., Ltd.",
-    url: SHOP,
     title: "JNAC – วัสดุงานขัด เจียร ตัด ขัดเงา",
     description: DESC,
+    images: [{ url: DEFAULT_OG_IMAGE, alt: "JNAC — วัสดุงานขัด เจียร ตัด ขัดเงา และบริการ CNC" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "JNAC – วัสดุงานขัด เจียร ตัด ขัดเงา",
     description: DESC,
+    images: [DEFAULT_OG_IMAGE],
   },
   robots: { index: true, follow: true },
   verification: {

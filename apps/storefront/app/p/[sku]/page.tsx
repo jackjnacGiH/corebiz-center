@@ -15,9 +15,13 @@ import {
   productArticle,
 } from "@/lib/products";
 import {
+  buildProductImageAlt,
+  compactSeoText,
   compactSeoTitle,
   getOrg,
   ld,
+  normalizeBrandName,
+  pageOpenGraph,
   productLd,
   faqLd,
   breadcrumbLd,
@@ -50,8 +54,9 @@ export async function generateMetadata({
   const { sku } = await params;
   const [p, org] = await Promise.all([getProductBySku(decodeURIComponent(sku)), getOrg()]);
   if (!p) return { title: "ไม่พบสินค้า" };
-  const desc = productSummary(p, org.business_name).slice(0, 155);
-  const title = compactSeoTitle(`${p.name_th}${p.brand ? ` (${p.brand})` : ""}`);
+  const desc = compactSeoText(productSummary(p, org.business_name), 155);
+  const displayBrand = normalizeBrandName(p.brand);
+  const title = compactSeoTitle(`${p.name_th}${displayBrand ? ` (${displayBrand})` : ""}`);
   const imgs = imagesOf(p);
   const showcase = getProductShowcase(p);
   const infographicUrl = shouldShowShowcaseInfographic(showcase, p) ? `${SHOP}${showcase.infographicSrc}` : null;
@@ -62,17 +67,28 @@ export async function generateMetadata({
       ),
     ),
   );
+  const canonicalSku = normalizeSku(p.sku);
+  const canonicalPath = `/p/${encodeURIComponent(canonicalSku)}`;
+  const ogImageObjects = ogImages.map((url, idx) => ({
+    url,
+    alt: url === infographicUrl ? buildProductImageAlt(p, idx, "infographic") : buildProductImageAlt(p, idx),
+  }));
   return {
     title,
     description: desc,
     keywords: seoKeywords(p),
-    alternates: { canonical: `/p/${encodeURIComponent(p.sku.trim())}` },
-    openGraph: {
+    alternates: { canonical: canonicalPath },
+    openGraph: pageOpenGraph({
       title,
       description: desc,
       url: productUrl(p.sku),
-      type: "website",
-      images: ogImages,
+      images: ogImageObjects,
+    }),
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: desc,
+      ...(ogImages.length ? { images: ogImages } : {}),
     },
   };
 }
@@ -127,7 +143,7 @@ export default async function ProductPage({
   const heroImageNode = imgs[0] ? (
     <CatalogImage
       src={imgs[0]}
-      alt={imageSlides[0]?.alt ?? `${seoImageTitle} — มุมที่ 1`}
+      alt={imageSlides[0]?.alt ?? buildProductImageAlt(p, 0)}
       variant={catalogImageVariant(imgs[0])}
       priority
       sizes="(min-width: 1024px) 600px, 100vw"

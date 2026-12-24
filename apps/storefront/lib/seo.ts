@@ -8,12 +8,14 @@ export const SITE = "https://www.jnac.online";
 // Storefront now lives at the site root (was /shop). Kept as a named export so
 // all the URL builders below stay one-line.
 export const SHOP = SITE;
+export const DEFAULT_OG_IMAGE = `${SHOP}/hero.webp`;
 
 export const OFFICIAL_TAX_ID = "0115561012346";
 export const OFFICIAL_EMAIL = "info@jnac.co.th";
 export const OFFICIAL_ALT_EMAIL = "jnac.co.th@gmail.com";
 export const OFFICIAL_PHONES_DISPLAY = ["02-101-5587", "08-0016-1700", "08-1144-2000"] as const;
 export const OFFICIAL_PHONES_E164 = ["+66-2-101-5587", "+66-80-016-1700", "+66-81-144-2000"] as const;
+export const PRIMARY_PHONE_E164 = "+66811442000";
 export const OFFICIAL_ADDRESS =
   "เลขที่ 84 หมู่ 2 ซ.สุนทรวิภาค ถ.บางพลี - ตำหรุ ต.แพรกษาใหม่ อ.เมือง จ.สมุทรปราการ 10280";
 
@@ -54,11 +56,76 @@ export const KNOWS_ABOUT = [
   "บริการงานกลึง กัด โมลด์ จิ๊ก ฟิกซ์เจอร์ CNC ครบวงจร",
 ] as const;
 
-/** Keep page titles concise enough to fit the global " | JNAC" suffix. */
-export function compactSeoTitle(value: string, maxLength = 55): string {
+const BRAND_DISPLAY_MAP = new Map<string, string>([
+  ["jnac", "JNAC"],
+  ["j nac", "JNAC"],
+  ["boride", "BORIDE"],
+  ["deerfos", "DEERFOS"],
+  ["mirka", "Mirka"],
+  ["klingspor", "Klingspor"],
+  ["red phoenix", "Red Phoenix"],
+  ["jida", "JIDA"],
+  ["phonix", "Phoenix"],
+  ["phoenix", "Phoenix"],
+  ["best diamond", "Best Diamond"],
+]);
+
+/** Normalize brand display casing consistently across SEO metadata, alt text, and JSON-LD. */
+export function normalizeBrandName(brand: string | null | undefined): string {
+  const clean = (brand || "").replace(/\u0E3A/g, "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  return BRAND_DISPLAY_MAP.get(clean.toLowerCase()) ?? clean;
+}
+
+/** Collapse whitespace / blank lines and truncate on a clean word or clause boundary. */
+export function compactSeoText(value: string, maxLength: number): string {
   const clean = value.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLength) return clean;
-  return `${clean.slice(0, maxLength - 1).trimEnd()}…`;
+  const budget = Math.max(1, maxLength - 1);
+  const sliced = clean.slice(0, budget);
+  const minBreak = Math.floor(budget * 0.6);
+  let cut = -1;
+  for (const sep of [" — ", " | ", " ", "·", ",", "،", "-", "/"]) {
+    const idx = sliced.lastIndexOf(sep);
+    if (idx >= minBreak && idx > cut) cut = idx;
+  }
+  const base = (cut >= minBreak ? sliced.slice(0, cut) : sliced).replace(/[\s—–\-·,|/]+$/u, "").trimEnd();
+  return `${base || sliced.trimEnd()}…`;
+}
+
+/** Keep page titles concise enough to fit the global " | JNAC" suffix. */
+export function compactSeoTitle(value: string, maxLength = 55): string {
+  return compactSeoText(value, maxLength);
+}
+
+/** Build consistent OpenGraph metadata with exact canonical URL, Thai locale, and fallback image. */
+export function pageOpenGraph({
+  title,
+  description,
+  url,
+  type = "website",
+  images,
+}: {
+  title: string;
+  description: string;
+  url: string;
+  type?: "website" | "article";
+  images?: { url: string; alt: string }[];
+}) {
+  const resolvedUrl = /^https?:\/\//i.test(url) ? url : `${SHOP}${url.startsWith("/") ? url : `/${url}`}`;
+  const resolvedImages =
+    images && images.length > 0
+      ? images
+      : [{ url: DEFAULT_OG_IMAGE, alt: title }];
+  return {
+    type,
+    locale: "th_TH" as const,
+    siteName: "J NAC (Thailand) Co., Ltd.",
+    url: resolvedUrl,
+    title,
+    description,
+    images: resolvedImages,
+  };
 }
 
 export interface OrgInfo {
@@ -175,7 +242,7 @@ export function localBusinessLd(org: OrgInfo) {
     alternateName: [...COMPANY_ALTERNATE_NAMES],
     url: SHOP,
     ...(org.logo_url ? { image: org.logo_url } : {}),
-    telephone: org.phone || OFFICIAL_PHONES_E164[0],
+    telephone: PRIMARY_PHONE_E164,
     email: org.email || OFFICIAL_EMAIL,
     address: buildPostalAddress(org),
     taxID: org.tax_id || OFFICIAL_TAX_ID,
@@ -201,14 +268,94 @@ export function websiteLd() {
   };
 }
 
-export function seoImageObject(url: string, caption: string) {
+export interface SeoImageObject {
+  "@type": "ImageObject";
+  url: string;
+  contentUrl: string;
+  name: string;
+  caption: string;
+}
+
+const INTERNAL_SPEC_KEYS = new Set([
+  "supplier_group_key",
+  "manufacturer_sku",
+  "source_url",
+  "source_key",
+  "supplier_id",
+  "supplier_name",
+  "supplier_code",
+  "is_supplier_item",
+  "supplier_stock_mode",
+  "import_hash",
+  "synced_at",
+]);
+
+function isInternalSpecKey(key: string): boolean {
+  const normalized = key.trim().toLowerCase();
+  if (!normalized || INTERNAL_SPEC_KEYS.has(normalized)) return true;
+  return /^(?:image[_-]?studio|internal(?:[_-]|$)|metadata|supplier[_-]|source[_-]|cost|margin|buy(?:ing)?[_-]?price|purchase[_-]?price|ต้นทุน|ราคาทุน|กำไร)/i.test(normalized);
+}
+
+const PRODUCT_IMAGE_ROLES = [
+  "ภาพสินค้าหลัก",
+  "ภาพรายละเอียดและมุมมองด้านข้าง",
+  "ภาพรายละเอียดสินค้าเพิ่มเติมมุมมองที่ 3",
+  "ภาพตัวอย่างขนาดและบรรจุภัณฑ์",
+] as const;
+
+/** Build a structured ImageObject for JSON-LD Product / ProductGroup schema. */
+export function seoImageObject(url: string, caption: string): SeoImageObject {
+  const cleanCaption = caption.replace(/\s+/g, " ").trim();
   return {
-    "@type": "ImageObject" as const,
+    "@type": "ImageObject",
     url,
     contentUrl: url,
-    name: caption,
-    caption,
+    name: cleanCaption,
+    caption: cleanCaption,
   };
+}
+
+/** Build descriptive Thai + brand/model alt text for a product gallery image. */
+export function buildProductImageAlt(
+  p: Pick<SProduct, "name_th" | "name_en" | "brand" | "sku">,
+  index = 0,
+  kind?: "infographic",
+): string {
+  const baseName = (p.name_th || p.name_en || p.sku || "สินค้าอุตสาหกรรม JNAC").replace(/\s+/g, " ").trim();
+  const brand = normalizeBrandName(p.brand);
+  const nameEn = (p.name_en || "").replace(/\s+/g, " ").trim();
+  const parts = [baseName];
+  if (brand && !baseName.toLowerCase().includes(brand.toLowerCase())) {
+    parts.push(brand);
+  }
+  if (nameEn && nameEn.toLowerCase() !== baseName.toLowerCase() && !baseName.toLowerCase().includes(nameEn.toLowerCase())) {
+    parts.push(`(${nameEn})`);
+  }
+  const role =
+    kind === "infographic"
+      ? "ภาพอินโฟกราฟิกสเปกและการใช้งาน"
+      : PRODUCT_IMAGE_ROLES[index] ??
+        `ภาพรายละเอียดสินค้าเพิ่มเติมมุมมองที่ ${index + 1}`;
+  return compactSeoText(`${parts.join(" ")} — ${role}`, 220);
+}
+
+/** Build descriptive Thai alt text for a product group cover image. */
+export function buildGroupImageAlt(groupName: string): string {
+  const clean = groupName.replace(/\s+/g, " ").trim();
+  return compactSeoText(`${clean} — ภาพรวมกลุ่มสินค้าอุตสาหกรรม JNAC`, 220);
+}
+
+function resolveProductMpn(p: SProduct): string | undefined {
+  const rawMfg =
+    p.spec && typeof p.spec === "object" && !Array.isArray(p.spec) && typeof p.spec.manufacturer_sku === "string"
+      ? p.spec.manufacturer_sku.trim()
+      : "";
+  if (rawMfg && !/\s/.test(rawMfg) && rawMfg.length <= 64) return rawMfg;
+  const cleanSku = normalizeSku(p.sku);
+  if (cleanSku && /^[A-Za-z0-9._/-]{3,64}$/.test(cleanSku) && !/^\d{10,}$/.test(cleanSku)) {
+    return cleanSku;
+  }
+  return undefined;
 }
 
 export function productLd(
@@ -219,32 +366,41 @@ export function productLd(
 ) {
   const price = effectivePrice(p);
   const url = productUrl(p.sku);
+  const normalizedBrand = normalizeBrandName(p.brand);
+  const baseImages = Array.isArray(p.images)
+    ? p.images.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : [];
+  const baseImageSet = new Set(baseImages);
   const images = Array.from(
     new Set(
       [
-        ...(Array.isArray(p.images) ? p.images : []),
+        ...baseImages,
         ...extraImages,
       ].filter((x): x is string => typeof x === "string" && x.trim().length > 0),
     ),
   );
-  const trimmedBrand = p.brand?.trim() ?? "";
-  const hasBrandInName =
-    Boolean(trimmedBrand) &&
-    (p.name_th || "").toLowerCase().includes(`(${trimmedBrand.toLowerCase()})`);
-  const imageCaptionBase = `${p.name_th}${trimmedBrand && !hasBrandInName ? ` (${trimmedBrand})` : ""}`;
   const imageObjects = images.map((imgUrl, idx) =>
     seoImageObject(
       imgUrl,
-      idx === 0 ? imageCaptionBase : `${imageCaptionBase} — มุมที่ ${idx + 1}`,
+      baseImageSet.has(imgUrl)
+        ? buildProductImageAlt(p, idx)
+        : buildProductImageAlt(p, idx, "infographic"),
     ),
   );
   const additionalProperty = (specs ?? [])
-    .filter(([k, v]) => k !== "รหัสสินค้า (SKU)" && v.trim() !== "")
+    .filter(([k, v]) => {
+      const normalizedKey = k.trim().toLowerCase();
+      if (k === "รหัสสินค้า (SKU)" || isInternalSpecKey(k) || v.trim() === "") return false;
+      if (normalizedBrand && (normalizedKey === "brand" || normalizedKey === "แบรนด์")) return false;
+      return true;
+    })
     .map(([name, value]) => ({
       "@type": "PropertyValue",
-      name,
-      value,
+      name: name.trim(),
+      value: value.replace(/\s+/g, " ").trim(),
     }));
+  const mpn = resolveProductMpn(p);
+  const description = compactSeoText((p.description_th || p.name_th || "").replace(/\s+/g, " "), 500);
 
   return {
     "@context": "https://schema.org/",
@@ -252,9 +408,10 @@ export function productLd(
     name: p.name_th,
     url,
     ...(imageObjects.length ? { image: imageObjects } : {}),
-    description: (p.description_th || p.name_th).slice(0, 500),
+    description,
     sku: normalizeSku(p.sku),
-    ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
+    ...(mpn ? { mpn } : {}),
+    ...(normalizedBrand ? { brand: { "@type": "Brand", name: normalizedBrand } } : {}),
     ...(p.category_name_th ? { category: p.category_name_th } : {}),
     ...(additionalProperty.length ? { additionalProperty } : {}),
     offers: {
@@ -281,6 +438,17 @@ export function productLd(
   };
 }
 
+function inferGroupVariesBy(products: SProduct[]): string[] {
+  if (products.length < 2) return [];
+  const names = products.map((p) => `${p.name_th ?? ""} ${p.name_en ?? ""}`);
+  const variesBy: string[] = [];
+  const sizes = new Set(names.map((n) => n.match(/(\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?){0,2}\s*(?:"|″|in|mm|มม\.?|นิ้ว))/i)?.[1]?.toLowerCase()).filter(Boolean));
+  const grits = new Set(names.map((n) => n.match(/(?:#|P|เบอร์\s*)(\d{2,4})\b/i)?.[1]).filter(Boolean));
+  if (sizes.size > 1) variesBy.push("https://schema.org/size");
+  if (grits.size > 1) variesBy.push("https://schema.org/pattern");
+  return variesBy;
+}
+
 export function productGroupLd(
   group: SGroup,
   products: SProduct[],
@@ -289,8 +457,9 @@ export function productGroupLd(
 ) {
   const url = groupUrl(group.id);
   const prices = products.map((p) => effectivePrice(p)).filter((n) => Number.isFinite(n) && n > 0);
-  const brands = Array.from(new Set(products.map((p) => (p.brand || "").trim()).filter(Boolean)));
+  const brands = Array.from(new Set(products.map((p) => normalizeBrandName(p.brand)).filter(Boolean)));
   const anyInStock = products.some((p) => p.in_stock);
+  const variesBy = inferGroupVariesBy(products);
   const groupImages = Array.from(
     new Set(
       [
@@ -304,25 +473,24 @@ export function productGroupLd(
   const groupImageObjects = groupImages.map((imgUrl, idx) =>
     seoImageObject(
       imgUrl,
-      idx === 0 ? group.name : `${group.name} — มุมที่ ${idx + 1}`,
+      idx === 0 ? buildGroupImageAlt(group.name) : `${buildGroupImageAlt(group.name)} (${idx + 1})`,
     ),
   );
 
   return {
     "@context": "https://schema.org",
     "@type": "ProductGroup",
-    name: group.name,
-    description:
+    name: group.name.replace(/\s+/g, " ").trim(),
+    description: compactSeoText(
       (group.description && group.description.trim()) ||
-      `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
+        `รวมสินค้ากลุ่ม ${group.name} จาก ${org.business_name} จำนวน ${products.length} รายการ`,
+      500,
+    ),
     url,
     productGroupID: group.id,
-    ...(groupImageObjects.length === 1
-      ? { image: groupImageObjects[0] }
-      : groupImageObjects.length > 1
-        ? { image: groupImageObjects }
-        : {}),
+    ...(groupImageObjects.length ? { image: groupImageObjects } : {}),
     ...(brands.length === 1 ? { brand: { "@type": "Brand", name: brands[0] } } : {}),
+    ...(variesBy.length > 0 ? { variesBy } : {}),
     ...(prices.length > 0
       ? {
           offers: {
@@ -339,7 +507,7 @@ export function productGroupLd(
       : {}),
     hasVariant: products.slice(0, 50).map((p) => {
       const variantImages = Array.isArray(p.images)
-        ? (p.images.filter((x) => typeof x === "string") as string[])
+        ? (p.images.filter((x) => typeof x === "string" && x.trim().length > 0) as string[])
         : [];
       return {
         "@type": "Product",
@@ -347,7 +515,7 @@ export function productGroupLd(
         name: p.name_th,
         url: productUrl(p.sku),
         ...(variantImages.length
-          ? { image: [seoImageObject(variantImages[0], `${p.name_th}${p.brand ? ` (${p.brand})` : ""}`)] }
+          ? { image: [seoImageObject(variantImages[0], buildProductImageAlt(p, 0))] }
           : {}),
       };
     }),

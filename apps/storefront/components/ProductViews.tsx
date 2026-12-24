@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode, type MouseEvent } from "react";
 import Link from "next/link";
 import type { SProduct } from "@/lib/products";
-import { effectivePrice, formatTHB } from "@/lib/format";
+import { effectivePrice, formatTHB, normalizeSku } from "@/lib/format";
 import { useCart } from "@/components/cart/CartProvider";
 import CatalogImage from "@/components/CatalogImage";
 import { useCatalogBatch } from "./useCatalogBatch";
@@ -23,7 +23,7 @@ const VIEWS: View[] = ["grid", "compact", "list", "table"];
 const STORAGE_KEY = "jnac:productView";
 
 const img1 = (p: SProduct): string | null => (p.images && p.images.length ? p.images[0] : null);
-const href = (p: SProduct) => `/p/${encodeURIComponent(p.sku.trim())}`;
+const href = (p: SProduct) => `/p/${encodeURIComponent(normalizeSku ? normalizeSku(p.sku) : p.sku.trim())}`;
 
 function isSupplierProduct(p: SProduct): boolean {
   return p.spec?.is_supplier_item === true;
@@ -135,14 +135,14 @@ function AddBtn({ p, variant }: { p: SProduct; variant: "overlay" | "mini" | "fu
 }
 
 // ── individual views ──────────────────────────────────────────────────────
-function GridCard({ p, priority = false }: { p: SProduct; priority?: boolean }) {
+function GridCard({ p, priority = false, eager = false }: { p: SProduct; priority?: boolean; eager?: boolean }) {
   const img = img1(p);
   return (
     <div className="group relative rounded-xl border border-neutral-200 bg-white overflow-hidden hover:shadow-md transition">
       <Link href={href(p)} className="block">
         <div className="aspect-square bg-neutral-50 grid place-items-center overflow-hidden">
           {img ? (
-            <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={priority} className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300" />
+            <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={priority} eager={eager} className="w-full h-full object-contain p-3 group-hover:scale-105 transition duration-300" />
           ) : (
             <span className="text-neutral-300 text-sm">ไม่มีรูป</span>
           )}
@@ -167,7 +167,7 @@ function GridCard({ p, priority = false }: { p: SProduct; priority?: boolean }) 
 function GridView({ products }: { products: SProduct[] }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-      {products.map((p, index) => <GridCard key={p.id} p={p} priority={index < 2} />)}
+      {products.map((p, index) => <GridCard key={p.id} p={p} priority={index === 0} eager={index === 1} />)}
     </div>
   );
 }
@@ -182,7 +182,7 @@ function CompactView({ products }: { products: SProduct[] }) {
             <Link href={href(p)} className="block">
               <div className="aspect-square bg-neutral-50 grid place-items-center overflow-hidden">
                 {img ? (
-                  <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index < 7} sizes="(min-width: 1280px) 170px, (min-width: 768px) 20vw, 33vw" className="w-full h-full object-contain p-2" />
+                  <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index === 0} eager={index > 0 && index < 7} sizes="(min-width: 1280px) 170px, (min-width: 768px) 20vw, 33vw" className="w-full h-full object-contain p-2" />
                 ) : (
                   <span className="text-neutral-300 text-xs">—</span>
                 )}
@@ -225,7 +225,7 @@ function ListView({ products }: { products: SProduct[] }) {
             <Link href={href(p)} className="flex items-center gap-3 flex-1 min-w-0">
               <div className="w-16 h-16 sm:w-20 sm:h-20 flex-shrink-0 rounded-lg bg-neutral-50 grid place-items-center overflow-hidden">
                 {img ? (
-                  <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index < 5} sizes="80px" className="w-full h-full object-contain p-1.5" />
+                  <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index === 0} eager={index > 0 && index < 5} sizes="80px" className="w-full h-full object-contain p-1.5" />
                 ) : (
                   <span className="text-neutral-300 text-xs">—</span>
                 )}
@@ -275,7 +275,7 @@ function TableView({ products }: { products: SProduct[] }) {
                 <td className="hidden sm:table-cell px-3 py-2">
                   <Link href={href(p)} className="block w-10 h-10 rounded bg-neutral-50 grid place-items-center overflow-hidden">
                     {img ? (
-                      <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index < 5} sizes="40px" className="w-full h-full object-contain" />
+                      <CatalogImage src={img} alt={p.name_th} variant={p.card_image} priority={index === 0} eager={index > 0 && index < 5} sizes="40px" className="w-full h-full object-contain" />
                     ) : (
                       <span className="text-neutral-300 text-[10px]">—</span>
                     )}

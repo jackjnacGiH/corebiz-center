@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { getCategories, keywordsFromProducts } from "@/lib/products";
 import { getCategoryCatalog } from "@/lib/categoryCatalog";
-import { compactSeoTitle } from "@/lib/seo";
+import { compactSeoTitle, pageOpenGraph, DEFAULT_OG_IMAGE } from "@/lib/seo";
 import CategoryCatalogView, { getDescendantCategorySlugs } from "@/components/CategoryCatalogView";
 
 export const revalidate = 1800;
@@ -30,11 +30,16 @@ export async function generateMetadata({
   if (!cat) return { title: "ไม่พบหมวดหมู่" };
   const includedSlugs = getDescendantCategorySlugs(cat, catalog.categories);
   const products = catalog.products.filter((p) => p.category_slug && includedSlugs.has(p.category_slug));
+  const title = compactSeoTitle(`${cat.name_th} – สินค้า`);
+  const description = `รวมสินค้าหมวด ${cat.name_th} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`;
+  const canonical = `/c/${encodeURIComponent(slug)}`;
   return {
-    title: compactSeoTitle(`${cat.name_th} – สินค้า`),
-    description: `รวมสินค้าหมวด ${cat.name_th} จาก JNAC ${products.length} รายการ พร้อมราคา สเปก และสถานะพร้อมส่ง/สั่งผลิต — ขอใบเสนอราคาได้ทันที`,
+    title,
+    description,
     keywords: keywordsFromProducts(products, [cat.name_th, cat.name_en || ""]),
-    alternates: { canonical: `/c/${encodeURIComponent(slug)}` },
+    alternates: { canonical },
+    openGraph: pageOpenGraph({ title, description, url: canonical }),
+    twitter: { card: "summary_large_image", title, description, images: [DEFAULT_OG_IMAGE] },
   };
 }
 
