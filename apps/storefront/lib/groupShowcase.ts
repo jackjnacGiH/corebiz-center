@@ -170,6 +170,23 @@ export const PILOT_BKK_MODEL_DROPDOWN_GROUP_IDS = new Set<string>([
   "f99b081f-1964-4e17-b9b6-07eaa2a17121", // 6 นิ้ว 150x20x31.75 เบอร์ 60-100 หินเจียรราบสีขาว (3 SKUs)
   "fd148bed-6c70-4417-883e-f394c6243794", // 8 นิ้ว 205x25x31.75 มิล. เบอร์46-320 หินเจียรราบ สีเขียว (3 SKUs)
   "ffb1aa0b-f77b-4fc2-b892-5d7c834dd4a6", // 8นิ้ว 205x13x50 เบอร์ 60 และ 100 หินเจียรราบ สีขาว (2 SKUs)
+  // Subgroup 1A (16 BKK groups)
+  "252851a8-8cf3-4efa-ae02-52e5f2bf29b3", // 7นิ้ว 180x13x31.75 มิล หินเจียราบ สีส้ม (4 SKUs)
+  "262dd5f9-dbf2-4371-9906-7c04ab5149ef", // 8นิ้ว 205x25x50.8 หินเจียรราบ สีเทา (3 SKUs)
+  "36d64cde-987f-4fb7-a302-a26587f91742", // 8นิ้ว 205x13x31.75 หินเจียรราบ สีเทา (2 SKUs)
+  "3b61a6ec-6423-428c-8381-ad31ce6eee75", // 8นิ้ว 205x20x50.8 มิล หินเจียรราบ สีส้ม (2 SKUs)
+  "425612e4-944d-4856-b85b-231429caa8f6", // 12x1"305X25X76.2 หินเจียรสีขาวทรงราบ (4 SKUs)
+  "4d6fcd43-095d-460a-81cc-c27b30ee1b92", // 14นิ้ว 355x38x76 หินเจียรราบ สีเทา (2 SKUs)
+  "54b50ce2-799b-4c7c-9411-0c99de735847", // 6 นิ้ว 150x25x31.75 มิล. หินเจียรราบ สีขาว-เขียว-ส้ม (6 SKUs)
+  "78ed3ef2-0eda-439a-9607-0ff409b37507", // 8นิ้ว 205x19x31.75 มิล หินเจียราบ สีส้ม (2 SKUs)
+  "7c642907-19f7-46d3-887f-409902faad74", // 8นิ้ว 205x13x31.75 หินเจียรราบ สีขาว (4 SKUs)
+  "9e20769e-1503-446d-97ff-1720e5c5c824", // 6 นิ้ว 150x20x31.75 มิล หินเจียราบ สีส้ม (4 SKUs)
+  "a00b46da-6ced-4a13-821c-d06f552d8685", // 8นิ้ว 205x25x31.75 มิล หินเจียรราบ สีส้ม (3 SKUs)
+  "a0eff469-42b5-45ed-a75d-97e6775ffc48", // 8x1" 205X20X31.75MM หินเจียรสีขาวทรงราบ (4 SKUs)
+  "e61383d0-89bb-4dd9-9e7e-27269e228f7f", // 16x2" 405X50X127 หินเจียรสีเขียวทรงราบ (5 SKUs)
+  "e8c93e9f-9d33-471f-b359-2a1635339c9d", // 8X1" 205x20x31.75 หินเจียรสีส้มทรงราบ (2 SKUs)
+  "f9527692-1a56-4549-87f6-8f815af2eac0", // 7 นิ้ว 180x20x31.75 มิล หินเจียราบ สีส้ม (2 SKUs)
+  "fa39d298-eb1d-499c-a0a8-aa48c1148949", // 7 นิ้ว 180x6.4x31.75 หินเจียรราบ สีฟ้า (6 SKUs)
 ]);
 
 export function isBkkModelDropdownPilot(groupId?: string | null): boolean {
@@ -357,6 +374,17 @@ function extractModelToken(product: Pick<SProduct, "name_th" | "name_en">): stri
   const mEn = en.match(/\b([A-Z]{1,6}-\d+[A-Z0-9-]*)\b/);
   if (mEn) return mEn[1];
   return null;
+}
+
+function extractPilotModelToken(
+  product: Pick<SProduct, "sku" | "name_th" | "name_en">,
+): string | null {
+  const m = product.sku.trim().match(/^BKK-\d+-\d+-(.+)$/i);
+  if (m) {
+    const token = m[1].replace(/^-+/, "").trim();
+    if (token) return token;
+  }
+  return extractModelToken(product);
 }
 
 function extractModelCodeLabel(
@@ -651,6 +679,29 @@ export function sortShowcaseVariants(
     };
   });
 
+  // Pilot single-size multi-model promotion: keep true grit rows (#46, #60, #80) while
+  // differentiating size/model selector options as e.g. 10" (W-46), 10" (W-60), 10" (W-80).
+  // Runs before semantic collision pass 1 so multi-color pilot groups (e.g. 54b50ce2) promote
+  // their model token cleanly instead of splitting base size first.
+  if (pilotMode && variants.length > 1) {
+    const distinctBaseSizes = new Set(variants.map((v) => v.size));
+    if (distinctBaseSizes.size === 1) {
+      const modelTokens = variants.map((v) => extractPilotModelToken(v.product));
+      if (modelTokens.every((t): t is string => Boolean(t)) && new Set(modelTokens).size === variants.length) {
+        variants.forEach((v, idx) => {
+          const token = modelTokens[idx];
+          if (v.size === "มาตรฐาน") {
+            v.size = token;
+            v.sizeLabel = token;
+          } else {
+            v.size = `${v.size} (${token})`;
+            v.sizeLabel = `${v.sizeLabel} (${token})`;
+          }
+        });
+      }
+    }
+  }
+
   // Collision-proof pass 1: disambiguate `size` with semantic attributes when needed
   if (hasMatrixCollisions(variants)) {
     const disambiguators: Array<(v: ParsedGroupVariant) => string | undefined> = [
@@ -706,27 +757,6 @@ export function sortShowcaseVariants(
         const modelInfo = extractModelCodeLabel(v.product);
         v.size = modelInfo.size;
         v.sizeLabel = modelInfo.sizeLabel;
-      }
-    }
-  }
-
-  // Pilot single-size multi-model promotion: keep true grit rows (#46, #60, #80) while
-  // differentiating size/model selector options as e.g. 10" (W-46), 10" (W-60), 10" (W-80).
-  if (pilotMode && variants.length > 1) {
-    const distinctBaseSizes = new Set(variants.map((v) => v.size));
-    if (distinctBaseSizes.size === 1) {
-      const modelTokens = variants.map((v) => extractModelToken(v.product));
-      if (modelTokens.every((t): t is string => Boolean(t)) && new Set(modelTokens).size === variants.length) {
-        variants.forEach((v, idx) => {
-          const token = modelTokens[idx];
-          if (v.size === "มาตรฐาน") {
-            v.size = token;
-            v.sizeLabel = token;
-          } else {
-            v.size = `${v.size} (${token})`;
-            v.sizeLabel = `${v.sizeLabel} (${token})`;
-          }
-        });
       }
     }
   }
