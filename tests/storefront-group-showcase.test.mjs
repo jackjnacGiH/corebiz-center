@@ -815,3 +815,105 @@ test('Diamond File pilot gating, clean model labels, fractional/2D parsing, and 
   const smallSizeSpec = smallFallback.quickSpecs.find((q) => q.label === 'ช่วงขนาด');
   assert.ok(smallSizeSpec && smallSizeSpec.value.includes('3 มม.'), `Expected small list, got ${smallSizeSpec?.value}`);
 });
+
+test('BKK grit-range titles (เบอร์ 46-80) parse per-SKU grit from spec/name_en without fake size collisions and strip range from heading', () => {
+  const gs = loadGroupShowcase();
+
+  const wProducts = [
+    {
+      id: 'w46',
+      sku: 'BKK-9-2552531-W-46',
+      name_th: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว',
+      name_en: 'Grinding Wheels Phoenix 255x25x31.75 #46 9-2552531-W-46',
+      brand: 'Phoenix',
+      price: 1100,
+      unit: 'ชิ้น',
+      category_slug: 'grinding-wheels',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '46' } },
+    },
+    {
+      id: 'w60',
+      sku: 'BKK-9-2552531-W-60',
+      name_th: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว เบอร์ 60',
+      name_en: 'Grinding Wheels Phoenix 255x25x31.75 #60 9-2552531-W-60',
+      brand: 'Phoenix',
+      price: 1100,
+      unit: 'ชิ้น',
+      category_slug: 'grinding-wheels',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '60' } },
+    },
+    {
+      id: 'w80',
+      sku: 'BKK-9-2552531-W-80',
+      name_th: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว',
+      name_en: 'Grinding Wheels Phoenix 255x25x31.75 #80 9-2552531-W-80',
+      brand: 'Phoenix',
+      price: 1100,
+      unit: 'ชิ้น',
+      category_slug: 'grinding-wheels',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '80' } },
+    },
+  ];
+
+  const sorted = gs.sortShowcaseVariants(wProducts);
+  assert.equal(sorted.length, 3);
+  assert.deepEqual(
+    sorted.map((v) => [v.product.sku, v.size, v.rowLabel, v.grit]),
+    [
+      ['BKK-9-2552531-W-46', '10', '#46', 46],
+      ['BKK-9-2552531-W-60', '10', '#60', 60],
+      ['BKK-9-2552531-W-80', '10', '#80', 80],
+    ],
+  );
+
+  const wGroupShowcase = gs.getGroupShowcase(
+    { id: 'a3cb5791-b9df-4110-8b0f-96d10ef25b31', name: '10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว', cover_image: null, description: null },
+    wProducts,
+  );
+  const wGritSpec = wGroupShowcase.quickSpecs.find((q) => q.label === 'ช่วงเบอร์');
+  assert.ok(wGritSpec && wGritSpec.value === '#46 → #80', `Expected ช่วงเบอร์ #46 → #80, got ${JSON.stringify(wGritSpec)}`);
+
+  // Alphanumeric bond suffixes inside name_th / spec.attributes
+  const alphaVariants = gs.sortShowcaseVariants([
+    {
+      id: 'a1',
+      sku: 'BKK-9-4052515-G-80JK10',
+      name_th: '16 นิ้ว 405x25x152.4 มิล. เบอร์60-120 หินเจียรราบ สีเขียว เบอร์ 80JK10',
+      name_en: 'Grinding Wheels Phoenix 405x25x152.4 #80 9-4052515-G-80JK10',
+      brand: 'Phoenix',
+      price: 1000,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '80JK10' } },
+    },
+    {
+      id: 'a2',
+      sku: 'BKK-9-1806431-DA-100k6',
+      name_th: '7 นิ้ว 180x6.4x31.75 เบอร์46-120 หินเจียรราบ สีฟ้า เบอร์ 100k6',
+      name_en: 'Grinding Wheels Phoenix 180x6.4x31.75 #100 9-1806431-DA-100k6',
+      brand: 'Phoenix',
+      price: 1000,
+      unit: 'ชิ้น',
+      spec: { attributes: { 'ความละเอียด(เบอร์)': '100k6' } },
+    },
+  ]);
+  assert.equal(alphaVariants.find((v) => v.product.sku === 'BKK-9-4052515-G-80JK10')?.grit, 80);
+  assert.equal(alphaVariants.find((v) => v.product.sku === 'BKK-9-1806431-DA-100k6')?.grit, 100);
+
+  // Heading formatter strips range tokens while preserving single-grit titles
+  assert.equal(
+    gs.formatGroupVariantHeading('10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว'),
+    '10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว',
+  );
+  assert.equal(
+    gs.formatGroupVariantHeading('10นิ้ว 255x25x31.75 เบอร์ 46-80 หินเจียรราบ สีขาว เบอร์ 60'),
+    '10นิ้ว 255x25x31.75 หินเจียรราบ สีขาว เบอร์ 60',
+  );
+  assert.equal(
+    gs.formatGroupVariantHeading('14 นิ้ว 355x38x127 เบอร์46 และ 100 หินเจียรราบ สีฟ้า'),
+    '14 นิ้ว 355x38x127 หินเจียรราบ สีฟ้า',
+  );
+  assert.equal(
+    gs.formatGroupVariantHeading('กระดาษทรายกลม 5 นิ้ว เบอร์ 120'),
+    'กระดาษทรายกลม 5 นิ้ว เบอร์ 120',
+  );
+});

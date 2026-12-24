@@ -263,12 +263,49 @@ function extractModelCodeLabel(
   return { size: code, sizeLabel: code };
 }
 
+const GRIT_RANGE_TOKEN_RE =
+  /\s*(?:#\s*\d{1,4}\s*[-–/]\s*#?\s*\d{1,4}(?:\s*[-–/]\s*#?\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*[-–/]\s*\d{1,4}(?:\s*[-–/]\s*\d{1,4})*|เบอร์\s*\d{1,4}\s*และ\s*\d{1,4})/gu;
+
+function stripGritRangeTokens(raw: string): string {
+  return raw.replace(GRIT_RANGE_TOKEN_RE, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Strips embedded grit-range spans (e.g. `เบอร์ 46-80`, `เบอร์46 และ 100`, `เบอร์ 46/60/80`)
+ * from a variant heading shown on `/g/[id]` while preserving single-grit labels like `เบอร์ 60`.
+ */
+export function formatGroupVariantHeading(nameTh: string | null | undefined): string {
+  if (!nameTh) return "";
+  return stripGritRangeTokens(nameTh);
+}
+
 function extractGritFromText(raw: string): number | null {
   if (!raw) return null;
-  const m = raw.match(/#\s*(\d{1,4})\b/);
+  const cleaned = stripGritRangeTokens(raw);
+  const m = cleaned.match(/#\s*(\d{1,4})\b/);
   if (m) return Number(m[1]);
-  const mThai = raw.match(/เบอร์\s*(\d{1,4})\b/);
+  const mThai = cleaned.match(/เบอร์\s*(\d{1,4})(?:\b|[A-Za-z])/);
   if (mThai) return Number(mThai[1]);
+  return null;
+}
+
+function extractGritFromSpec(spec: SProduct["spec"] | undefined): number | null {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const attrs = (spec as Record<string, unknown>).attributes;
+  if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return null;
+  const attrsRec = attrs as Record<string, unknown>;
+  for (const key of ["ความละเอียด(เบอร์)", "เบอร์"]) {
+    const rawVal = attrsRec[key];
+    if (typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal >= 0 && rawVal <= 9999) {
+      return Math.trunc(rawVal);
+    }
+    if (typeof rawVal !== "string") continue;
+    const val = rawVal.trim();
+    if (!val) continue;
+    if (/\d+\s*[-–/]\s*\d+|\d+\s*และ\s*\d+/.test(val)) continue;
+    const m = val.match(/^#?\s*(\d{1,4})(?:\b|[A-Za-z])/);
+    if (m) return Number(m[1]);
+  }
   return null;
 }
 
@@ -309,7 +346,7 @@ function extractVariantTypeFromText(raw: string): string | undefined {
  * upstream English translation typos in catalog metadata.
  */
 export function parseVariantAttributes(
-  p: Pick<SProduct, "name_th" | "name_en"> & { group_name?: string | null },
+  p: Pick<SProduct, "name_th" | "name_en"> & { group_name?: string | null; spec?: SProduct["spec"] },
 ): {
   size: string;
   sizeLabel: string;
@@ -328,7 +365,7 @@ export function parseVariantAttributes(
     extractSizeFromText(th) ??
     extractSizeFromText(en) ??
     grpSingleSize ?? { size: "มาตรฐาน", sizeLabel: "มาตรฐาน" };
-  const rawGrit = extractGritFromText(th) ?? extractGritFromText(en);
+  const rawGrit = extractGritFromText(th) ?? extractGritFromSpec(p.spec) ?? extractGritFromText(en);
   const density = extractDensityFromText(th) ?? extractDensityFromText(en);
   const color = extractColorFromText(th) ?? extractColorFromText(en);
   const variantType = extractVariantTypeFromText(th) ?? extractVariantTypeFromText(en);
