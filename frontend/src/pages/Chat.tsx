@@ -747,6 +747,42 @@ export default function Chat() {
 
     const threadScrollRef = useRef<HTMLDivElement>(null);
     const preserveThreadScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+    const messageNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
+    const pendingJumpMessageIdRef = useRef<string | null>(null);
+    const highlightTimerRef = useRef<number | null>(null);
+    const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+
+    const registerMessageNode = useCallback((id: string, node: HTMLDivElement | null) => {
+        if (node) messageNodesRef.current.set(id, node);
+        else messageNodesRef.current.delete(id);
+    }, []);
+
+    const triggerMessageHighlight = useCallback((id: string) => {
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+            highlightTimerRef.current = null;
+        }
+        setHighlightedMsgId(id);
+        highlightTimerRef.current = window.setTimeout(() => {
+            setHighlightedMsgId((cur) => (cur === id ? null : cur));
+            highlightTimerRef.current = null;
+        }, 1800);
+    }, []);
+
+    useEffect(() => {
+        pendingJumpMessageIdRef.current = null;
+        setHighlightedMsgId(null);
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+            highlightTimerRef.current = null;
+        }
+        return () => {
+            if (highlightTimerRef.current !== null) {
+                window.clearTimeout(highlightTimerRef.current);
+                highlightTimerRef.current = null;
+            }
+        };
+    }, [selectedId]);
 
     // Debounce the search box
     useEffect(() => {
@@ -1431,6 +1467,76 @@ export default function Chat() {
         }
     }
 
+    async function jumpToMessage(targetId: string) {
+        if (!targetId) return;
+        const existingNode = messageNodesRef.current.get(targetId);
+        if (existingNode) {
+            if (typeof existingNode.scrollIntoView === 'function') {
+                existingNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            triggerMessageHighlight(targetId);
+            return;
+        }
+        if (!selectedId || loadingOlderMsgs || !hasOlderMessages || messages.length === 0) return;
+
+        const MAX_JUMP_OLDER_PAGES = 5;
+        const conversationId = selectedId;
+        const scrollElement = threadScrollRef.current;
+        const scrollSnapshot = scrollElement
+            ? { scrollHeight: scrollElement.scrollHeight, scrollTop: scrollElement.scrollTop }
+            : null;
+        setLoadingOlderMsgs(true);
+        setMsgErr(null);
+        try {
+            let cursorOldest = messages[0];
+            let hasMore: boolean = hasOlderMessages;
+            let found = false;
+            const accumulated: ChatMessage[] = [];
+            for (let pageIdx = 0; pageIdx < MAX_JUMP_OLDER_PAGES && hasMore && cursorOldest; pageIdx++) {
+                const page = await chatInboxApi.listMessages(conversationId, {
+                    limit: MESSAGE_PAGE_SIZE,
+                    before: { createdAt: cursorOldest.created_at, id: cursorOldest.id },
+                });
+                if (selectedIdRef.current !== conversationId) return;
+                if (page.messages.length === 0) {
+                    hasMore = false;
+                    break;
+                }
+                accumulated.push(...page.messages);
+                hasMore = page.hasMore;
+                if (page.messages.some((m) => m.id === targetId)) {
+                    found = true;
+                    break;
+                }
+                const mergedSoFar = mergeMessages(messages, accumulated);
+                cursorOldest = mergedSoFar[0];
+            }
+            if (selectedIdRef.current !== conversationId) return;
+            if (accumulated.length > 0) {
+                if (found) {
+                    pendingJumpMessageIdRef.current = targetId;
+                    preserveThreadScrollRef.current = null;
+                } else {
+                    preserveThreadScrollRef.current = scrollSnapshot;
+                }
+                setMessages((current) => {
+                    const next = mergeMessages(current, accumulated);
+                    cacheMessagePage(conversationId, { messages: next, hasMore });
+                    return next;
+                });
+                setHasOlderMessages(hasMore);
+            }
+        } catch (e) {
+            if (selectedIdRef.current === conversationId) {
+                setMsgErr((e as Error).message);
+            }
+        } finally {
+            if (selectedIdRef.current === conversationId) {
+                setLoadingOlderMsgs(false);
+            }
+        }
+    }
+
     const syncSelectedMessages = useCallback(async (conversationId: string) => {
         if (!conversationId || selectedIdRef.current !== conversationId) return;
         try {
@@ -1612,11 +1718,24 @@ export default function Chat() {
         };
     }, [loadConvs]);
 
-    // Auto-scroll on new/initial messages, but preserve the viewport when an
-    // older page is prepended above the messages the admin is reading.
+    // Auto-scroll on new/initial messages, jump to quoted target when requested,
+    // or preserve the viewport when an older page is prepended above what is read.
     useLayoutEffect(() => {
         const scrollElement = threadScrollRef.current;
         if (!scrollElement) return;
+        const pendingJumpId = pendingJumpMessageIdRef.current;
+        if (pendingJumpId) {
+            const targetNode = messageNodesRef.current.get(pendingJumpId);
+            if (targetNode) {
+                pendingJumpMessageIdRef.current = null;
+                preserveThreadScrollRef.current = null;
+                if (typeof targetNode.scrollIntoView === 'function') {
+                    targetNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                triggerMessageHighlight(pendingJumpId);
+                return;
+            }
+        }
         const preserve = preserveThreadScrollRef.current;
         if (preserve) {
             preserveThreadScrollRef.current = null;
@@ -1628,7 +1747,7 @@ export default function Chat() {
             top: scrollElement.scrollHeight,
             behavior: 'smooth',
         });
-    }, [messages]);
+    }, [messages, triggerMessageHighlight]);
 
     const selectedConv = selectedConversation;
     const linkedTaxId = (quoteCustomerPreview?.tax_id ?? '').replace(/\D/g, '');
@@ -2400,6 +2519,9 @@ export default function Chat() {
                                         conversationId={selectedId ?? undefined}
                                         feedback={feedbackByMsg[m.id]}
                                         queued={!!queuedMsgIds[m.id]}
+                                        highlighted={highlightedMsgId === m.id}
+                                        onRegisterNode={registerMessageNode}
+                                        onJumpToMessage={(targetId) => { void jumpToMessage(targetId); }}
                                         onFeedbackSaved={(fb) => setFeedbackByMsg((prev) => ({ ...prev, [fb.message_id]: fb }))}
                                         onQueued={(msgId) => setQueuedMsgIds((prev) => ({ ...prev, [msgId]: true }))}
                                         onReply={(rm) => { setReplyingTo(rm); textareaRef.current?.focus(); }}
@@ -2416,12 +2538,17 @@ export default function Chat() {
                                 {replyingTo && (
                                     <div className="flex items-start gap-2 mb-2 rounded-lg border border-indigo-200 bg-indigo-50/60 pl-2 pr-1 py-1.5">
                                         <Reply size={14} className="text-indigo-500 mt-0.5 flex-shrink-0" />
-                                        <div className="min-w-0 flex-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => void jumpToMessage(replyingTo.id)}
+                                            title="ไปที่ข้อความต้นทาง"
+                                            className="min-w-0 flex-1 text-left cursor-pointer hover:opacity-80 transition"
+                                        >
                                             <div className="text-[11px] font-semibold text-indigo-600">
                                                 ตอบกลับ {quotedSenderLabel(replyingTo.sender_type, replyingTo.sender_name)}
                                             </div>
                                             <div className="text-[11px] text-neutral-500 truncate">{msgPreview(replyingTo)}</div>
-                                        </div>
+                                        </button>
                                         <button
                                             type="button"
                                             onClick={() => setReplyingTo(null)}
@@ -2751,6 +2878,9 @@ function MessageRow({
     conversationId,
     feedback,
     queued,
+    highlighted,
+    onRegisterNode,
+    onJumpToMessage,
     onFeedbackSaved,
     onQueued,
     onReply,
@@ -2761,6 +2891,9 @@ function MessageRow({
     conversationId?: string;
     feedback?: ChatMessageFeedback;
     queued?: boolean;
+    highlighted?: boolean;
+    onRegisterNode?: (id: string, node: HTMLDivElement | null) => void;
+    onJumpToMessage?: (messageId: string) => void;
     onFeedbackSaved?: (fb: ChatMessageFeedback) => void;
     onQueued?: (messageId: string) => void;
     onReply?: (m: ChatMessage) => void;
@@ -2769,7 +2902,7 @@ function MessageRow({
     const isCustomer = msg.sender_type === 'customer';
     const isBot = msg.sender_type === 'bot';
     const isSystem = msg.sender_type === 'system';
-    const replyTo = (msg.metadata as { reply_to?: { sender_type: string; sender_name?: string | null; preview: string } } | null)?.reply_to;
+    const replyTo = (msg.metadata as { reply_to?: { id?: string; sender_type: string; sender_name?: string | null; preview: string } } | null)?.reply_to;
     const receiptStatus = getOutboundReceiptStatus({
         channel,
         senderType: msg.sender_type,
@@ -2864,7 +2997,11 @@ function MessageRow({
     }
 
     return (
-        <div className={`group flex gap-2 ${isCustomer ? '' : 'flex-row-reverse'}`}>
+        <div
+            ref={(el) => onRegisterNode?.(msg.id, el)}
+            data-message-id={msg.id}
+            className={`group flex gap-2 ${isCustomer ? '' : 'flex-row-reverse'}`}
+        >
             <div
                 className={cn(
                     'w-7 h-7 rounded-full grid place-items-center flex-shrink-0 mt-0.5',
@@ -2891,22 +3028,37 @@ function MessageRow({
                 <div className={`flex items-center gap-1.5 ${isCustomer ? '' : 'flex-row-reverse'}`}>
                     <div
                         className={cn(
-                            'rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap leading-relaxed',
+                            'rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap leading-relaxed transition-shadow duration-300',
                             isCustomer
                                 ? 'bg-white border border-neutral-200 text-neutral-900 rounded-tl-sm'
                                 : isBot
                                     ? 'bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 text-neutral-900 rounded-tr-sm'
                                     : 'bg-emerald-50 border border-emerald-200 text-neutral-900 rounded-tr-sm',
+                            highlighted && 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-neutral-50 shadow-md',
                         )}
                     >
                         {/* Quoted message this reply is responding to */}
                         {replyTo && (
-                            <div className="mb-1.5 border-l-2 border-indigo-300 bg-black/5 rounded-r px-2 py-1">
-                                <div className="text-[10px] font-semibold text-indigo-600">
-                                    {quotedSenderLabel(replyTo.sender_type, replyTo.sender_name)}
+                            replyTo.id && onJumpToMessage ? (
+                                <button
+                                    type="button"
+                                    onClick={() => onJumpToMessage(replyTo.id!)}
+                                    title="ไปที่ข้อความต้นทาง"
+                                    className="block w-full text-left mb-1.5 border-l-2 border-indigo-400 bg-black/5 hover:bg-black/10 active:bg-black/15 transition rounded-r px-2 py-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                                >
+                                    <div className="text-[10px] font-semibold text-indigo-600">
+                                        {quotedSenderLabel(replyTo.sender_type, replyTo.sender_name)}
+                                    </div>
+                                    <div className="text-[11px] text-neutral-500 line-clamp-2 whitespace-pre-wrap">{replyTo.preview}</div>
+                                </button>
+                            ) : (
+                                <div className="mb-1.5 border-l-2 border-indigo-300 bg-black/5 rounded-r px-2 py-1">
+                                    <div className="text-[10px] font-semibold text-indigo-600">
+                                        {quotedSenderLabel(replyTo.sender_type, replyTo.sender_name)}
+                                    </div>
+                                    <div className="text-[11px] text-neutral-500 line-clamp-2 whitespace-pre-wrap">{replyTo.preview}</div>
                                 </div>
-                                <div className="text-[11px] text-neutral-500 line-clamp-2 whitespace-pre-wrap">{replyTo.preview}</div>
-                            </div>
+                            )
                         )}
                         {msg.content_type === 'file' ? (
                             <FileAttachment meta={msg.metadata} fallback={msg.content} />
